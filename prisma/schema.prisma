@@ -1,0 +1,359 @@
+// ═══════════════════════════════════════════════════════
+// JAGONG API — Prisma Schema
+// 자격증공장 재택근무반
+// ═══════════════════════════════════════════════════════
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ═══════════════════════════════════════════════════════
+// ENUMS
+// ═══════════════════════════════════════════════════════
+
+enum Role {
+  MEMBER
+  STAFF
+  ADMIN
+}
+
+enum StudyType {
+  PHYSICAL
+  REMOTE
+}
+
+enum LeaveType {
+  FULL
+  MORNING
+  AFTERNOON
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum DayOfWeek {
+  MON
+  TUE
+  WED
+  THU
+  FRI
+  SAT
+  SUN
+}
+
+enum TimeSlot {
+  MORNING
+  AFTERNOON
+}
+
+enum ChatStatus {
+  NEW
+  NEEDS_CHECK
+  ANSWERED
+}
+
+enum ConsultationStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+// ═══════════════════════════════════════════════════════
+// BRANCH — 지점
+// ═══════════════════════════════════════════════════════
+
+model Branch {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  location  String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users          User[]
+  staffSchedules StaffSchedule[]
+}
+
+// ═══════════════════════════════════════════════════════
+// USER — 사용자
+// ═══════════════════════════════════════════════════════
+
+model User {
+  id            String    @id @default(uuid())
+  name          String
+  password      String
+  role          Role      @default(MEMBER)
+  studyType     StudyType @default(PHYSICAL)
+  branchId      String?
+
+  seatNumber    Int?
+  examType      String?
+  nameplateText String?
+  beverages     String[]  @default([])
+  beverageNotes String?
+  startDate     DateTime?
+  notes         String?
+  isActive      Boolean   @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  branch         Branch?        @relation(fields: [branchId], references: [id])
+  attendance     Attendance[]
+  leaveRequests  LeaveRequest[]
+  fixedLeaves    FixedLeave[]
+  specialLeaves  SpecialLeave[]
+  workPlans      WorkPlan[]
+  staffSchedules StaffSchedule[]
+  camSessions    CamSession[]
+  chatMessages   ChatMessage[]   @relation("UserMessages")
+  chatReplies    ChatMessage[]   @relation("AdminReplies")
+  consultations  Consultation[]
+  attendanceNotes AttendanceNote[]
+
+  @@unique([name, branchId])
+}
+
+// ═══════════════════════════════════════════════════════
+// ATTENDANCE — 출석
+// ═══════════════════════════════════════════════════════
+
+model Attendance {
+  id        String   @id @default(uuid())
+  userId    String
+  date      DateTime @db.Date
+  slot      Int
+  status    String
+  markedBy  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, date, slot])
+}
+
+// ═══════════════════════════════════════════════════════
+// ATTENDANCE NOTE — 출석 참고사항
+// ═══════════════════════════════════════════════════════
+
+model AttendanceNote {
+  id        String   @id @default(uuid())
+  date      DateTime @db.Date
+  content   String
+  createdBy String
+  branchId  String?
+  createdAt DateTime @default(now())
+
+  author User @relation(fields: [createdBy], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// LEAVE REQUEST — 휴무 신청
+// ═══════════════════════════════════════════════════════
+
+model LeaveRequest {
+  id        String      @id @default(uuid())
+  userId    String
+  date      DateTime    @db.Date
+  leaveType LeaveType
+  reason    String?
+  status    LeaveStatus @default(PENDING)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// FIXED LEAVE — 고정 기타 휴무
+// ═══════════════════════════════════════════════════════
+
+model FixedLeave {
+  id        String    @id @default(uuid())
+  userId    String
+  dayOfWeek DayOfWeek
+  slots     Int[]
+  reason    String
+  isActive  Boolean   @default(true)
+  branchId  String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// SPECIAL LEAVE — 기타 휴무 신청
+// ═══════════════════════════════════════════════════════
+
+model SpecialLeave {
+  id          String   @id @default(uuid())
+  userId      String
+  date        DateTime @db.Date
+  slots       Int[]
+  reason      String
+  isRecurring Boolean  @default(false)
+  createdBy   String
+  branchId    String?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// WORK PLAN — 작업계획
+// ═══════════════════════════════════════════════════════
+
+model WorkPlan {
+  id            String    @id @default(uuid())
+  userId        String
+  weekStart     DateTime  @db.Date
+  weekEnd       DateTime  @db.Date
+  goals         String[]
+  completionPct Float     @default(0)
+  submittedAt   DateTime?
+  branchId      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, weekStart])
+}
+
+// ═══════════════════════════════════════════════════════
+// STAFF SCHEDULE — 스탭 업무 일정
+// ═══════════════════════════════════════════════════════
+
+model StaffSchedule {
+  id        String    @id @default(uuid())
+  staffId   String
+  dayOfWeek DayOfWeek
+  timeSlot  TimeSlot
+  taskType  String
+  weekStart DateTime  @db.Date
+  branchId  String?
+  createdAt DateTime  @default(now())
+
+  staff  User    @relation(fields: [staffId], references: [id])
+  branch Branch? @relation(fields: [branchId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// CAM SESSION — 카메라 세션 (NEW)
+// ═══════════════════════════════════════════════════════
+
+model CamSession {
+  id               String    @id @default(uuid())
+  userId           String
+  date             DateTime  @db.Date
+  slot             Int
+  joinedAt         DateTime
+  leftAt           DateTime?
+  attendanceStatus String?
+  alertCount       Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user   User       @relation(fields: [userId], references: [id])
+  alerts CamAlert[]
+
+  @@unique([userId, date, slot])
+}
+
+// ═══════════════════════════════════════════════════════
+// CAM ALERT — AI 감지 알림 (NEW)
+// ═══════════════════════════════════════════════════════
+
+model CamAlert {
+  id           String   @id @default(uuid())
+  camSessionId String
+  alertType    String   // STOOD_UP | FACE_MISSING | LOOKING_AWAY
+  detectedAt   DateTime
+  duration     Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  camSession CamSession @relation(fields: [camSessionId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// CHAT MESSAGE — 관리자 문의 (NEW)
+// ═══════════════════════════════════════════════════════
+
+model ChatMessage {
+  id        String     @id @default(uuid())
+  userId    String
+  content   String
+  category  String?
+  status    ChatStatus @default(NEW)
+  replyId   String?
+  replyText String?
+  repliedAt DateTime?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  user  User  @relation("UserMessages", fields: [userId], references: [id])
+  admin User? @relation("AdminReplies", fields: [replyId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// CONSULTATION — 1:1 화상 상담 (NEW)
+// ═══════════════════════════════════════════════════════
+
+model Consultation {
+  id          String             @id @default(uuid())
+  userId      String?
+  name        String
+  phone       String
+  examType    String?
+  studyPlace  String?
+  scheduledAt DateTime
+  status      ConsultationStatus @default(PENDING)
+  notes       String?
+  adminNotes  String?
+  agoraRoomId String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  user User? @relation(fields: [userId], references: [id])
+}
+
+// ═══════════════════════════════════════════════════════
+// TIMETABLE — 시간표 (NEW)
+// ═══════════════════════════════════════════════════════
+
+model Timetable {
+  id        String   @id @default(uuid())
+  slot      Int      @unique
+  label     String
+  startTime String
+  endTime   String
+  duration  Int
+  isBreak   Boolean  @default(false)
+  messages  String[] @default([])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ═══════════════════════════════════════════════════════
+// NOTIFICATION — 알림
+// ═══════════════════════════════════════════════════════
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  body      String
+  type      String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
