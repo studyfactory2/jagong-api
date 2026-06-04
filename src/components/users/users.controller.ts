@@ -1,0 +1,109 @@
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Param,
+  UseGuards,
+  Query,
+} from '@nestjs/common';
+import { UsersService } from './users.service';
+import { AuthGuard } from '../auth/guards/auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { AuthUser } from '../auth/decorators/auth-user.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { Role } from '@prisma/client';
+import {
+  LoginInput,
+  RegisterInput,
+  PreRegisterInput,
+  CreateStaffInput,
+} from '../../libs/dto/user/user.input';
+import {
+  UpdateMyProfileInput,
+  UpdateUserInput,
+} from '../../libs/dto/user/user.update';
+
+@Controller('users')
+export class UsersController {
+  constructor(private readonly usersService: UsersService) {}
+
+  @Post('login')
+  public async login(@Body() input: LoginInput) {
+    console.log('POST: login');
+    return await this.usersService.login(input);
+  }
+
+  @Post('register')
+  public async register(@Body() input: RegisterInput) {
+    console.log('POST: register');
+    return await this.usersService.register(input);
+  }
+
+  @Get('online-count')
+  public async getOnlineCount() {
+    console.log('GET: getOnlineCount');
+    return await this.usersService.getOnlineCount();
+  }
+
+  @UseGuards(AuthGuard)
+  @Get('me')
+  public async getMe(@AuthUser('userId') userId: string) {
+    console.log('GET: getMe');
+    return await this.usersService.getUser(userId);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('update-me')
+  public async updateMyProfile(
+    @AuthUser('userId') userId: string,
+    @Body() input: UpdateMyProfileInput,
+  ) {
+    console.log('POST: updateMyProfile');
+    return await this.usersService.updateMyProfile(userId, input);
+  }
+
+  /** ADMIN **/
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('pre-register')
+  public async preRegister(@Body() input: PreRegisterInput) {
+    console.log('POST: preRegister');
+    return await this.usersService.preRegister(input);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('staff')
+  public async createStaff(@Body() input: CreateStaffInput) {
+    console.log('POST: createStaff');
+    return await this.usersService.createStaff(input);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get()
+  public async getUsers(@Query('branchId') branchId?: string) {
+    console.log('GET: getUsers');
+    return await this.usersService.getUsers(branchId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('update/:id')
+  public async updateUser(
+    @Param('id') userId: string,
+    @Body() input: UpdateUserInput,
+  ) {
+    console.log('POST: updateUser');
+    return await this.usersService.updateUser(userId, input);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('delete/:id')
+  public async deleteUser(@Param('id') userId: string) {
+    console.log('POST: deleteUser');
+    return await this.usersService.deleteUser(userId);
+  }
+}

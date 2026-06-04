@@ -20,14 +20,19 @@ export class AuthService {
     return await bcrypt.compare(password, hashedPassword);
   }
 
-  public async createToken(user: Partial<User>): Promise<string> {
+  public async createToken(
+    user: Partial<User>,
+    autoLogin?: boolean,
+  ): Promise<string> {
     const payload: JwtPayload = {
       userId: user.id,
       name: user.name,
       role: user.role,
       branchId: user.branchId,
     };
-    return this.jwtService.signAsync(payload);
+    return this.jwtService.signAsync(payload, {
+      expiresIn: autoLogin ? '30d' : '7d',
+    });
   }
 
   public async verifyToken(token: string): Promise<JwtPayload> {

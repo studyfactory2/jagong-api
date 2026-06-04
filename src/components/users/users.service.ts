@@ -1,0 +1,230 @@
+import {
+  Injectable,
+  BadRequestException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { PrismaService } from '../../database/prisma.service';
+import { AuthService } from '../auth/auth.service';
+import {
+  LoginInput,
+  RegisterInput,
+  PreRegisterInput,
+  CreateStaffInput,
+} from '../../libs/dto/user/user.input';
+import {
+  UpdateMyProfileInput,
+  UpdateUserInput,
+} from '../../libs/dto/user/user.update';
+import { UserDto, UsersDto } from '../../libs/dto/user/user';
+import { Role } from '@prisma/client';
+
+@Injectable()
+export class UsersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authService: AuthService,
+  ) {}
+
+  /** EXCLUDE PASSWORD **/
+  private excludePassword<T extends { password: string }>(
+    user: T,
+  ): Omit<T, 'password'> {
+    const { password: _password, ...rest } = user;
+    return rest;
+  }
+  /** EXCLUDE PASSWORD **/
+
+  public async login(
+    input: LoginInput,
+  ): Promise<{ token: string; user: UserDto }> {
+    const { name, branchId, password, autoLogin } = input;
+
+    const response = await this.prisma.user.findFirst({
+      where: { name, branchId, isActive: true },
+      include: { branch: true },
+    });
+
+    if (!response) {
+      throw new NotFoundException('사용자를 찾을 수 없습니다');
+    }
+
+    if (!response.password) {
+      throw new BadRequestException('먼저 회원가입을 완료해주세요');
+    }
+
+    const isMatch = await this.authService.comparePasswords(
+      password,
+      response.password,
+    );
+
+    if (!isMatch) {
+      throw new UnauthorizedException('비밀번호가 올바르지 않습니다');
+    }
+
+    const token = await this.authService.createToken(response, autoLogin);
+    return { token, user: this.excludePassword(response) };
+  }
+
+  public async register(
+    input: RegisterInput,
+  ): Promise<{ token: string; user: UserDto }> {
+    const { name, branchId, password } = input;
+
+    const response = await this.prisma.user.findFirst({
+      where: { name, branchId, isActive: false, password: '' },
+    });
+
+    if (!response) {
+      throw new NotFoundException(
+        '사전 등록된 사용자를 찾을 수 없습니다. 관리자에게 문의해주세요',
+      );
+    }
+
+    const hashedPassword = await this.authService.hashPassword(password);
+
+    const user = await this.prisma.user.update({
+      where: { id: response.id },
+      data: { password: hashedPassword, isActive: true },
+      include: { branch: true },
+    });
+
+    const token = await this.authService.createToken(user);
+    return { token, user: this.excludePassword(user) };
+  }
+
+  public async getOnlineCount(): Promise<{ count: number }> {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const sessions = await this.prisma.camSession.findMany({
+      where: { date: { gte: today }, leftAt: null },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+
+    return { count: sessions.length };
+  }
+
+  public async getUser(userId: string): Promise<UserDto> {
+    const response = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { branch: true },
+    });
+
+    if (!response) {
+      throw new NotFoundException('사용자를 찾을 수 없습니다');
+    }
+
+    return this.excludePassword(response);
+  }
+
+  public async updateMyProfile(
+    userId: string,
+    input: UpdateMyProfileInput,
+  ): Promise<UserDto> {
+    const data = { ...input };
+
+    if (data.password) {
+      data.password = await this.authService.hashPassword(data.password);
+    }
+
+    const response = await this.prisma.user.update({
+      where: { id: userId },
+      data,
+      include: { branch: true },
+    });
+
+    return this.excludePassword(response);
+  }
+
+  /** ADMIN **/
+  public async preRegister(input: PreRegisterInput): Promise<UserDto> {
+    const { name, branchId } = input;
+
+    const exists = await this.prisma.user.findFirst({
+      where: { name, branchId },
+    });
+
+    if (exists) {
+      throw new BadRequestException('이미 등록된 이름입니다');
+    }
+
+    const response = await this.prisma.user.create({
+      data: {
+        name,
+        branchId,
+        password: '',
+        role: Role.MEMBER,
+        isActive: false,
+      },
+    });
+
+    return this.excludePassword(response);
+  }
+
+  public async createStaff(input: CreateStaffInput): Promise<UserDto> {
+    const { name, password, role, branchId, phone } = input;
+
+    const exists = await this.prisma.user.findFirst({
+      where: { name, branchId },
+    });
+
+    if (exists) {
+      throw new BadRequestException('이미 존재하는 이름입니다');
+    }
+
+    const hashedPassword = await this.authService.hashPassword(password);
+
+    const response = await this.prisma.user.create({
+      data: {
+        name,
+        password: hashedPassword,
+        role,
+        branchId,
+        phone,
+        isActive: true,
+      },
+    });
+
+    return this.excludePassword(response);
+  }
+
+  public async getUsers(branchId?: string): Promise<UsersDto> {
+    const where = branchId ? { branchId } : {};
+
+    const [list, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        include: { branch: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    const cleanList = list.map((user) => this.excludePassword(user));
+    return { list: cleanList, total };
+  }
+
+  public async updateUser(
+    userId: string,
+    input: UpdateUserInput,
+  ): Promise<UserDto> {
+    const response = await this.prisma.user.update({
+      where: { id: userId },
+      data: { ...input },
+      include: { branch: true },
+    });
+
+    return this.excludePassword(response);
+  }
+
+  public async deleteUser(userId: string): Promise<UserDto> {
+    const response = await this.prisma.user.update({
+      where: { id: userId },
+      data: { isActive: false },
+    });
+
+    return this.excludePassword(response);
+  }
+}

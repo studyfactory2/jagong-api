@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsEnum,
   Length,
+  IsBoolean,
 } from 'class-validator';
 import { Role } from '@prisma/client';
 
@@ -16,6 +17,14 @@ export class LoginInput {
   @IsString()
   @Length(4, 4)
   password: string;
+
+  @IsNotEmpty()
+  @IsString()
+  branchId: string;
+
+  @IsOptional()
+  @IsBoolean()
+  autoLogin?: boolean;
 }
 
 export class RegisterInput {

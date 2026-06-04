@@ -1,0 +1,173 @@
+import { PrismaClient, Role } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
+
+const prisma = new PrismaClient();
+
+async function main() {
+  console.log('🌱 Seeding database...');
+
+  /** BRANCH **/
+  const branch = await prisma.branch.upsert({
+    where: { name: '망미점' },
+    update: {},
+    create: {
+      name: '망미점',
+      location: '부산 수영구',
+    },
+  });
+  console.log('✅ Branch created:', branch.name);
+
+  /** ADMIN **/
+  const salt = await bcrypt.genSalt();
+  const hashedPassword = await bcrypt.hash('1234', salt);
+
+  await prisma.user.upsert({
+    where: { name_branchId: { name: 'Admin', branchId: branch.id } },
+    update: {},
+    create: {
+      name: 'Admin',
+      password: hashedPassword,
+      role: Role.ADMIN,
+      branchId: branch.id,
+      isActive: true,
+    },
+  });
+  console.log('✅ Admin created: Admin');
+
+  /** TIMETABLE **/
+  const timetable = [
+    {
+      slot: 0,
+      label: '출근',
+      startTime: '08:00',
+      endTime: '09:00',
+      duration: 60,
+      isBreak: false,
+    },
+    {
+      slot: 1,
+      label: '1교시',
+      startTime: '09:00',
+      endTime: '10:30',
+      duration: 90,
+      isBreak: false,
+    },
+    {
+      slot: 2,
+      label: '쉬는시간',
+      startTime: '10:30',
+      endTime: '10:45',
+      duration: 15,
+      isBreak: true,
+    },
+    {
+      slot: 3,
+      label: '2교시',
+      startTime: '10:45',
+      endTime: '12:05',
+      duration: 80,
+      isBreak: false,
+    },
+    {
+      slot: 4,
+      label: '점심',
+      startTime: '12:05',
+      endTime: '13:20',
+      duration: 75,
+      isBreak: true,
+    },
+    {
+      slot: 5,
+      label: '3교시',
+      startTime: '13:20',
+      endTime: '14:30',
+      duration: 70,
+      isBreak: false,
+    },
+    {
+      slot: 6,
+      label: '쉬는시간',
+      startTime: '14:30',
+      endTime: '14:45',
+      duration: 15,
+      isBreak: true,
+    },
+    {
+      slot: 7,
+      label: '4교시',
+      startTime: '14:45',
+      endTime: '16:15',
+      duration: 90,
+      isBreak: false,
+    },
+    {
+      slot: 8,
+      label: '쉬는시간',
+      startTime: '16:15',
+      endTime: '16:30',
+      duration: 15,
+      isBreak: true,
+    },
+    {
+      slot: 9,
+      label: '5교시',
+      startTime: '16:30',
+      endTime: '17:50',
+      duration: 80,
+      isBreak: false,
+    },
+    {
+      slot: 10,
+      label: '저녁',
+      startTime: '17:50',
+      endTime: '19:05',
+      duration: 75,
+      isBreak: true,
+    },
+    {
+      slot: 11,
+      label: '6교시',
+      startTime: '19:05',
+      endTime: '20:25',
+      duration: 80,
+      isBreak: false,
+    },
+    {
+      slot: 12,
+      label: '쉬는시간',
+      startTime: '20:25',
+      endTime: '20:40',
+      duration: 15,
+      isBreak: true,
+    },
+    {
+      slot: 13,
+      label: '7교시',
+      startTime: '20:40',
+      endTime: '22:00',
+      duration: 80,
+      isBreak: false,
+    },
+  ];
+
+  for (const slot of timetable) {
+    await prisma.timetable.upsert({
+      where: { slot: slot.slot },
+      update: {},
+      create: slot,
+    });
+  }
+  console.log('✅ Timetable created: 14 slots');
+
+  console.log('');
+  console.log('🎉 Seed complete!');
+  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  console.log('Login credentials:');
+  console.log('name: Admin | password: 1234 | role: ADMIN');
+  console.log('branchId:', branch.id);
+  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+}
+
+main()
+  .catch(console.error)
+  .finally(() => prisma.$disconnect());
