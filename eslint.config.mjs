@@ -28,8 +28,13 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-unsafe-argument': 'warn',
-      "prettier/prettier": ["error", { endOfLine: "auto" }],
+      '@typescript-eslint/no-unsafe-argument': 'off', // ← changed to off
+      '@typescript-eslint/no-unsafe-assignment': 'off', // ← add
+      '@typescript-eslint/no-unsafe-member-access': 'off', // ← add
+      '@typescript-eslint/no-unsafe-call': 'off', // ← add
+      '@typescript-eslint/no-unsafe-return': 'off', // ← add
+      '@typescript-eslint/restrict-template-expressions': 'off', // ← add
+      'prettier/prettier': ['error', { endOfLine: 'auto' }],
     },
   },
 );

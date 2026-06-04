@@ -9,7 +9,7 @@ export class PrismaService
   async onModuleInit() {
     await this.$connect();
     console.log(
-      `✅ PostgreSQL connected to ${
+      `PostgreSQL connected to ${
         process.env.NODE_ENV === 'production' ? 'production' : 'development'
       } db`,
     );
