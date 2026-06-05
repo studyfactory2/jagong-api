@@ -26,14 +26,13 @@ export class UsersService {
     private readonly authService: AuthService,
   ) {}
 
-  /** EXCLUDE PASSWORD **/
+  // One place to strip the password hash before returning a user.
   private excludePassword<T extends { password: string }>(
     user: T,
   ): Omit<T, 'password'> {
     const { password: _password, ...rest } = user;
     return rest;
   }
-  /** EXCLUDE PASSWORD **/
 
   public async login(
     input: LoginInput,
@@ -140,7 +139,7 @@ export class UsersService {
 
   /** ADMIN **/
   public async preRegister(input: PreRegisterInput): Promise<UserDto> {
-    const { name, branchId, phone } = input;
+    const { name, branchId, phone, age, examType, notes } = input;
 
     const exists = await this.prisma.user.findFirst({
       where: { name, branchId },
@@ -155,6 +154,9 @@ export class UsersService {
         name,
         branchId,
         phone,
+        age,
+        examType,
+        notes,
         password: '',
         role: Role.MEMBER,
         isActive: false,

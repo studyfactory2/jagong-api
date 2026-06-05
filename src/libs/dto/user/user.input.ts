@@ -5,7 +5,10 @@ import {
   IsEnum,
   Length,
   IsBoolean,
+  IsInt,
+  Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { Role } from '@prisma/client';
 
 export class LoginInput {
@@ -45,15 +48,29 @@ export class RegisterInput {
 export class PreRegisterInput {
   @IsNotEmpty()
   @IsString()
-  name: string;
+  name: string; // 이름
 
   @IsNotEmpty()
   @IsString()
-  branchId: string;
+  branchId: string; // 지점
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  age?: number;
 
   @IsOptional()
   @IsString()
   phone?: string;
+
+  @IsOptional()
+  @IsString()
+  examType?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }
 
 export class CreateStaffInput {

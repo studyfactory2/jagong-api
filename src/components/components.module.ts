@@ -3,8 +3,19 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { AttendanceModule } from './attendance/attendance.module';
 import { BranchModule } from './branch/branch.module';
+import { LeaveModule } from './leave/leave.module';
+import { TimetableModule } from './timetable/timetable.module';
+import { ConsultationModule } from './consultation/consultation.module';
 
 @Module({
-  imports: [AuthModule, UsersModule, AttendanceModule, BranchModule],
+  imports: [
+    AuthModule,
+    UsersModule,
+    AttendanceModule,
+    BranchModule,
+    LeaveModule,
+    TimetableModule,
+    ConsultationModule,
+  ],
 })
 export class ComponentsModule {}

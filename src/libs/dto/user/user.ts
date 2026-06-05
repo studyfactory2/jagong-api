@@ -4,19 +4,21 @@ export class JwtPayload {
   userId: string;
   name: string;
   role: Role;
-  branchId?: string;
+  branchId?: string | null;
 }
 
 export class UserDto {
   id: string;
   name: string;
   role: Role;
-  branchId?: string;
-  examType?: string;
-  phone?: string;
-  notes?: string;
+  branchId?: string | null;
+  age?: number | null;
+  examType?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  notes?: string | null;
   isActive: boolean;
-  startDate?: Date;
+  startDate?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
