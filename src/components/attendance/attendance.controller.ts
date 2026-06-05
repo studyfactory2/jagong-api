@@ -1,0 +1,47 @@
+import { Controller, Post, Get, Body, Query, UseGuards } from '@nestjs/common';
+import { AttendanceService } from './attendance.service';
+import { AuthGuard } from '../auth/guards/auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { AuthUser } from '../auth/decorators/auth-user.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { Role } from '@prisma/client';
+import {
+  MarkAttendanceInput,
+  GetAttendanceInput,
+} from '../../libs/dto/attendance/attendance.input';
+
+@Controller('attendance')
+export class AttendanceController {
+  constructor(private readonly attendanceService: AttendanceService) {}
+
+  /** STUDENT **/
+  @UseGuards(AuthGuard)
+  @Get('me')
+  public async getMyAttendance(
+    @AuthUser('userId') userId: string,
+    @Query('date') date?: string,
+  ) {
+    console.log('GET: getMyAttendance');
+    return await this.attendanceService.getMyAttendance(userId, date);
+  }
+
+  /** ADMIN / STAFF **/
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('mark')
+  public async markAttendance(
+    @AuthUser('userId') markedBy: string,
+    @Body() input: MarkAttendanceInput,
+  ) {
+    console.log('POST: markAttendance');
+    return await this.attendanceService.markAttendance(input, markedBy);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get()
+  public async getAttendance(@Query() input: GetAttendanceInput) {
+    console.log('GET: getAttendance');
+    return await this.attendanceService.getAttendance(input);
+  }
+}

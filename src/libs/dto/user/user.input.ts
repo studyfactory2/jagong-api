@@ -50,6 +50,10 @@ export class PreRegisterInput {
   @IsNotEmpty()
   @IsString()
   branchId: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
 }
 
 export class CreateStaffInput {
