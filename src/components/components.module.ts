@@ -6,6 +6,7 @@ import { BranchModule } from './branch/branch.module';
 import { LeaveModule } from './leave/leave.module';
 import { TimetableModule } from './timetable/timetable.module';
 import { ConsultationModule } from './consultation/consultation.module';
+import { ChatModule } from './chat/chat.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { ConsultationModule } from './consultation/consultation.module';
     LeaveModule,
     TimetableModule,
     ConsultationModule,
+    ChatModule,
   ],
 })
 export class ComponentsModule {}

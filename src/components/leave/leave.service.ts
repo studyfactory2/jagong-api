@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
 import { Prisma, LeaveStatus } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
@@ -17,12 +21,39 @@ export class LeaveService {
     input: CreateLeaveInput,
   ): Promise<LeaveDto> {
     const { date, leaveType, reason } = input;
+    const target = new Date(date);
 
-    // NOTE: business rule "주 1회" (once per week) is NOT enforced yet —
-    // add a weekly-count check here when ready.
-    return this.prisma.leaveRequest.create({
-      data: { userId, date: new Date(date), leaveType, reason },
+    // "주 1회" — a student may have at most ONE leave per week.
+    // Rejected requests don't count, so a student can re-request after a rejection.
+    const { weekStart, weekEnd } = this.getWeekRange(target);
+    const alreadyThisWeek = await this.prisma.leaveRequest.findFirst({
+      where: {
+        userId,
+        date: { gte: weekStart, lt: weekEnd },
+        status: { not: LeaveStatus.REJECTED },
+      },
     });
+    if (alreadyThisWeek) {
+      throw new BadRequestException('휴가는 주 1회만 신청할 수 있습니다');
+    }
+
+    return this.prisma.leaveRequest.create({
+      data: { userId, date: target, leaveType, reason },
+    });
+  }
+
+  // Monday 00:00 (inclusive) → next Monday 00:00 (exclusive) for the given date.
+  // Change `diffToMonday` if the business wants weeks to start on Sunday.
+  private getWeekRange(date: Date): { weekStart: Date; weekEnd: Date } {
+    const d = new Date(date);
+    d.setHours(0, 0, 0, 0);
+    const day = d.getDay(); // 0 = Sun … 6 = Sat
+    const diffToMonday = (day + 6) % 7; // days since Monday
+    const weekStart = new Date(d);
+    weekStart.setDate(d.getDate() - diffToMonday);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekStart.getDate() + 7);
+    return { weekStart, weekEnd };
   }
 
   public async getMyLeaves(userId: string): Promise<LeaveDto[]> {

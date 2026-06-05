@@ -22,13 +22,20 @@ export class AuthGuard implements CanActivate {
     }
 
     const token = bearerToken.split(' ')[1];
-    const authUser = await this.authService.verifyToken(token);
+
+    let authUser;
+    try {
+      authUser = await this.authService.verifyToken(token);
+    } catch {
+      throw new UnauthorizedException('Not Authenticated');
+    }
 
     if (!authUser) {
       throw new UnauthorizedException('Not Authenticated');
     }
 
     console.log('userName[auth] =>', authUser.name);
+    if (!request.body) request.body = {};
     request.body.authUser = authUser;
     return true;
   }

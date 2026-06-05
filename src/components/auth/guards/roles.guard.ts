@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthService } from '../auth.service';
@@ -29,16 +30,21 @@ export class RolesGuard implements CanActivate {
     }
 
     const token = bearerToken.split(' ')[1];
-    const authUser = await this.authService.verifyToken(token);
 
-    const hasRole = () => roles.indexOf(authUser.role) > -1;
-    const hasPermission: boolean = hasRole();
+    let authUser;
+    try {
+      authUser = await this.authService.verifyToken(token);
+    } catch {
+      throw new UnauthorizedException('Not Authenticated');
+    }
 
-    if (!authUser || !hasPermission) {
+    const hasPermission = !!authUser && roles.indexOf(authUser.role) > -1;
+    if (!hasPermission) {
       throw new ForbiddenException('You do not have permission');
     }
 
     console.log('userName[roles] =>', authUser.name);
+    if (!request.body) request.body = {};
     request.body.authUser = authUser;
     return true;
   }

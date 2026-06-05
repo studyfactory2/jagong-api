@@ -1,0 +1,44 @@
+import { IsNotEmpty, IsString, IsOptional, IsEnum } from 'class-validator';
+import { ChatStatus } from '@prisma/client';
+
+// Student sends a question.
+export class SendMessageInput {
+  @IsNotEmpty()
+  @IsString()
+  content: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string; // optional tag, e.g. "결제", "출석", "기타"
+}
+
+// Student edits their own (still-unanswered) question.
+export class UpdateMessageInput {
+  @IsOptional()
+  @IsString()
+  content?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+}
+
+// Manager answers a question — the reply is stored on the same message row.
+export class ReplyMessageInput {
+  @IsNotEmpty()
+  @IsString()
+  replyText: string;
+}
+
+// Manager flags a message (NEW / NEEDS_CHECK / ANSWERED).
+export class UpdateChatStatusInput {
+  @IsEnum(ChatStatus)
+  status: ChatStatus;
+}
+
+// Manager lists messages, optionally filtered by status (e.g. only NEW).
+export class GetMessagesInput {
+  @IsOptional()
+  @IsEnum(ChatStatus)
+  status?: ChatStatus;
+}
