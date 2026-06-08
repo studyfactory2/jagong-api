@@ -357,7 +357,8 @@ Status is `PRESENT`/`ABSENT` only — **no 지각** (entry is blocked once a per
 🔴 POST /api/leaves/reject/:id
 ```
 
-> The "주 1회" (once-per-week) cap is **stubbed with a TODO** in `leave.service.ts`,
+> Weekly rule (대표님 확정): **3 half-day units per Mon–Sun week** — 월차(FULL)=2 units,
+> 반차=1 unit. So 월차1+반차1 or 반차3 (anything ≤ 3). Enforced in `leave.service.ts`.
 > not yet enforced.
 
 ### Timetable — `/api/timetable` ✅
@@ -380,17 +381,18 @@ Status is `PRESENT`/`ABSENT` only — **no 지각** (entry is blocked once a per
 > `meetingLink` is the Google Meet/Zoom URL for 1:1 화상상담 — reusing the `agoraRoomId`
 > column for now.
 
-### Chat — `/api/chat` ⏳ (pending — REST first, Socket.IO later)
+### Chat — `/api/chat` ✅ (Q&A; real-time push via Socket.IO later)
 
 ```
 🔵 POST /api/chat                   { content, category? }
 🔵 GET  /api/chat/me
+🔵 POST /api/chat/update/:id        { content?, category? }  — student edits own, only while NEW
 🔴 GET  /api/chat                   filter by status
 🔴 POST /api/chat/reply/:id         { replyText }
 🔴 POST /api/chat/status/:id        { status }
 ```
 
-### CamSession — `/api/cam` ⏳ (pending — data layer; live counts via Socket.IO later)
+### CamSession — `/api/cam` ✅ (data layer; live counts via Socket.IO later)
 
 ```
 🔵 POST /api/cam/join               { slot } → create session, also write Attendance PRESENT
@@ -550,23 +552,21 @@ Run `npx prisma generate` (client types) **and** `npx prisma migrate dev` (DB). 
 
 ## 13. Roadmap
 
-**Done (backend CRUD):** Auth · Users · Attendance · Branch · Leave · Timetable · Consultation,
-plus seed + guards + DTOs.
+**Done (backend CRUD — COMPLETE):** Auth · Users · Attendance · Branch · Leave (3-unit
+weekly budget) · Timetable · Consultation · Chat · CamSession, plus seed + guards + DTOs.
+All nine modules built and wired.
 
-**Next (finishes the CRUD backend):**
+**In progress:**
 
-- Chat module (REST)
-- CamSession module (REST data layer)
+- Real-time layer — Socket.IO (live 근무현황 counts, 종 alerts, live chat/alert push).
 
 **Then (the big rocks — the actual product):**
 
 1. Wire the leave overlay (월차/반차) into the attendance views.
-2. Enforce the "주 1회" weekly leave cap.
-3. Real-time layer — Socket.IO (live 근무현황, 종 alerts, chat).
-4. Live study-room video — LiveKit or Agora (self-host likely, for all-day cost + PIPA privacy).
-5. AI 자리비움 — MediaPipe (basic rule first, tune thresholds post-launch).
-6. Frontend — React + Vite, implementing the 대표님's 10-screen designs against this API.
-7. Deploy to VPS.
+2. Live study-room video — LiveKit or Agora (self-host likely, for all-day cost + PIPA privacy).
+3. AI 자리비움 — MediaPipe (basic rule first, tune thresholds post-launch).
+4. Frontend — React + Vite, implementing the 대표님's 10-screen designs against this API.
+5. Deploy to VPS.
 
-> The CRUD backend is the fast part and it's nearly done. Real-time + video + AI + the full
-> frontend are the heavy lifts ahead.
+> The CRUD backend is **done**. Real-time + video + AI + the full frontend are the heavy
+> lifts ahead.

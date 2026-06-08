@@ -1,0 +1,21 @@
+export class CamSessionDto {
+  id: string;
+  userId: string;
+  date: Date;
+  slot: number;
+  joinedAt: Date;
+  leftAt?: Date | null;
+  attendanceStatus?: string | null;
+  alertCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export class CamAlertDto {
+  id: string;
+  camSessionId: string;
+  alertType: string;
+  detectedAt: Date;
+  duration: number;
+  createdAt: Date;
+}

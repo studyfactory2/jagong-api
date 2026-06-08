@@ -1,0 +1,58 @@
+import { Controller, Post, Get, Body, Query, UseGuards } from '@nestjs/common';
+import { CamSessionService } from './cam-session.service';
+import { AuthGuard } from '../auth/guards/auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { AuthUser } from '../auth/decorators/auth-user.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { Role } from '@prisma/client';
+import {
+  JoinCamInput,
+  LeaveCamInput,
+  AlertInput,
+  GetSessionsInput,
+} from '../../libs/dto/cam-session/cam-session.input';
+
+@Controller('cam')
+export class CamSessionController {
+  constructor(private readonly camSessionService: CamSessionService) {}
+
+  // ════════════ USER (student) ════════════
+  @UseGuards(AuthGuard)
+  @Post('join')
+  public async join(
+    @AuthUser('userId') userId: string,
+    @Body() input: JoinCamInput,
+  ) {
+    console.log('POST: join');
+    return await this.camSessionService.join(userId, input.slot);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('leave')
+  public async leave(
+    @AuthUser('userId') userId: string,
+    @Body() input: LeaveCamInput,
+  ) {
+    console.log('POST: leave');
+    return await this.camSessionService.leave(userId, input.slot);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('alert')
+  public async alert(
+    @AuthUser('userId') userId: string,
+    @Body() input: AlertInput,
+  ) {
+    console.log('POST: alert');
+    return await this.camSessionService.logAlert(userId, input);
+  }
+
+  // ════════════ ADMIN / STAFF (manager) ════════════
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('sessions')
+  public async getSessions(@Query() input: GetSessionsInput) {
+    console.log('GET: getSessions');
+    return await this.camSessionService.getSessions(input);
+  }
+}
