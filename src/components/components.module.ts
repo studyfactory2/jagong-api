@@ -8,6 +8,7 @@ import { TimetableModule } from './timetable/timetable.module';
 import { ConsultationModule } from './consultation/consultation.module';
 import { ChatModule } from './chat/chat.module';
 import { CamSessionModule } from './cam-session/cam-session.module';
+import { RealtimeModule } from './realtime/realtime.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { CamSessionModule } from './cam-session/cam-session.module';
     ConsultationModule,
     ChatModule,
     CamSessionModule,
+    RealtimeModule,
   ],
 })
 export class ComponentsModule {}
