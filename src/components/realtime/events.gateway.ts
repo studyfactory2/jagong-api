@@ -16,6 +16,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
+  // userId -> number of open sockets (one user may have several tabs open).
   private online = new Map<string, number>();
 
   constructor(private readonly authService: AuthService) {}
@@ -34,6 +35,13 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.data.userId = user.userId;
       client.data.name = user.name;
       client.data.role = user.role;
+
+      // Rooms let us target pushes: a private room per user, and a shared
+      // room for all managers (so we can blast new questions to the desk).
+      client.join(`user:${user.userId}`);
+      if (user.role === 'ADMIN' || user.role === 'STAFF') {
+        client.join('admins');
+      }
 
       this.addOnline(user.userId);
       console.log(
@@ -59,6 +67,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.broadcastOnlineCount();
   }
 
+  // Test event: client emits "ping", we reply with "pong". Proves the pipe works.
   @SubscribeMessage('ping')
   handlePing(
     @ConnectedSocket() client: Socket,
@@ -72,6 +81,22 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
+  // ── Push helpers that other services (e.g. ChatService) call ──
+  // Send an event to one specific user (all their open tabs).
+  emitToUser(userId: string, event: string, payload: unknown): void {
+    this.server.to(`user:${userId}`).emit(event, payload);
+  }
+
+  // Send an event to every connected manager.
+  emitToAdmins(event: string, payload: unknown): void {
+    this.server.to('admins').emit(event, payload);
+  }
+
+  // Send an event to EVERYONE connected (e.g. the bell).
+  broadcast(event: string, payload: unknown): void {
+    this.server.emit(event, payload);
+  }
+
   private addOnline(userId: string): void {
     this.online.set(userId, (this.online.get(userId) ?? 0) + 1);
   }
@@ -82,6 +107,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     else this.online.set(userId, n);
   }
 
+  // Tell everyone the current number of distinct online users (전국 근무현황).
   private broadcastOnlineCount(): void {
     this.server.emit('onlineCount', { count: this.online.size });
   }

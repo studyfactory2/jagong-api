@@ -9,21 +9,29 @@ import {
   CamSessionDto,
   CamAlertDto,
 } from '../../libs/dto/cam-session/cam-session';
+import { EventsGateway } from '../realtime/events.gateway';
 
 @Injectable()
 export class CamSessionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: EventsGateway,
+  ) {}
 
+  // Local midnight — matches the @db.Date columns used for date.
   private today(): Date {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
     return d;
   }
 
-  /** STUDENT(per period) **/
+  // ════════════ USER (student) ════════════
+
+  // Join the study room for a period.
   public async join(userId: string, slot: number): Promise<CamSessionDto> {
     const date = this.today();
 
+    // Open (or re-open) the cam session for this period.
     const session = await this.prisma.camSession.upsert({
       where: { userId_date_slot: { userId, date, slot } },
       create: {
@@ -44,6 +52,9 @@ export class CamSessionService {
       update: {},
     });
 
+    // Push the live "joined the room" event to every manager's grid.
+    this.events.emitToAdmins('cam:join', session);
+
     return session;
   }
 
@@ -56,10 +67,14 @@ export class CamSessionService {
     if (!session) {
       throw new NotFoundException('참여 중인 세션이 없습니다');
     }
-    return this.prisma.camSession.update({
+    const updated = await this.prisma.camSession.update({
       where: { id: session.id },
       data: { leftAt: new Date() },
     });
+
+    this.events.emitToAdmins('cam:leave', { userId, slot });
+
+    return updated;
   }
 
   // The student's browser (MediaPipe) reports a 자리비움 alert.
@@ -79,7 +94,7 @@ export class CamSessionService {
     }
 
     // Create the alert + bump the session's counter atomically.
-    const [alert] = await this.prisma.$transaction([
+    const [alert, updated] = await this.prisma.$transaction([
       this.prisma.camAlert.create({
         data: {
           camSessionId: session.id,
@@ -93,6 +108,14 @@ export class CamSessionService {
         data: { alertCount: { increment: 1 } },
       }),
     ]);
+
+    // Push the 자리비움 alert to managers in real time (attendance stays PRESENT).
+    this.events.emitToAdmins('cam:alert', {
+      userId,
+      slot,
+      alertType,
+      alertCount: updated.alertCount,
+    });
 
     return alert;
   }
