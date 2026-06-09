@@ -28,6 +28,12 @@ export class ConsultationController {
     return await this.consultationService.createConsultation(input);
   }
 
+  @Get('availability')
+  public async getAvailability(@Query('date') date: string) {
+    console.log('GET: getAvailability');
+    return await this.consultationService.getAvailability(date);
+  }
+
   // ════════════ ADMIN / STAFF ════════════
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)

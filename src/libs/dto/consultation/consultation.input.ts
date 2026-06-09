@@ -1,20 +1,25 @@
 import {
-  IsNotEmpty,
-  IsString,
-  IsOptional,
-  IsEnum,
   IsBoolean,
   IsDateString,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
 } from 'class-validator';
-import { ConsultationType, ConsultationStatus } from '@prisma/client';
+import { ConsultationStatus, ConsultationType } from '@prisma/client';
 
-// PHONE / VIDEO / QUESTION / IMMEDIATE  (the 4 buttons on the form)
 export class CreateConsultationInput {
-  @IsNotEmpty()
   @IsString()
   name: string;
 
-  @IsNotEmpty()
+  @IsOptional()
+  @IsInt()
+  @Min(21, { message: '연령은 21세 이상이어야 합니다.' })
+  @Max(40, { message: '연령은 40세 이하여야 합니다.' })
+  age?: number;
+
   @IsString()
   phone: string;
 
@@ -24,7 +29,7 @@ export class CreateConsultationInput {
 
   @IsOptional()
   @IsString()
-  prepDuration?: string;
+  studyPeriod?: string;
 
   @IsOptional()
   @IsString()
@@ -32,18 +37,23 @@ export class CreateConsultationInput {
 
   @IsOptional()
   @IsBoolean()
-  isFullTime?: boolean;
+  fullTime?: boolean;
 
   @IsOptional()
-  @IsBoolean()
-  knowsService?: boolean;
+  @IsString()
+  reason?: string;
 
   @IsOptional()
-  @IsDateString()
-  scheduledAt?: string;
+  @IsString()
+  date?: string; // 희망 상담 날짜 (YYYY-MM-DD) → desiredDate
 
+  @IsOptional()
+  @IsString()
+  timeSlot?: string; // 희망 상담 시간대 ("9-10" 또는 자유 입력)
+
+  @IsOptional()
   @IsEnum(ConsultationType)
-  consultType: ConsultationType;
+  type?: ConsultationType; // PHONE | VIDEO | QUESTION | IMMEDIATE → consultType
 }
 
 export class UpdateConsultationInput {

@@ -55,6 +55,12 @@ enum ConsultationType {
   IMMEDIATE    // 바로시작
 }
 
+enum BellMode {
+  SOUND
+  VIBRATE
+  SILENT
+}
+
 model Branch {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -91,6 +97,7 @@ model User {
   chatMessages  ChatMessage[]  @relation("UserMessages")
   chatReplies   ChatMessage[]  @relation("AdminReplies")
   consultations Consultation[]
+  userPref      UserPref?
 
   @@unique([name, branchId])
 }
@@ -213,6 +220,10 @@ model Consultation {
   agoraRoomId     String?
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
+  age             Int?
+  reason          String?
+  desiredDate     String?
+  timeSlot        String?
 
   user User? @relation(fields: [userId], references: [id])
 }
@@ -238,4 +249,18 @@ model Notification {
   type      String
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
+}
+
+model UserPref {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  bellMode  BellMode @default(SOUND)
+  volume    Int      @default(70)
+  darkMode  Boolean  @default(false)
+  popup     Boolean  @default(true)
+  perSlot   Json?    // 교시별 override: { "1": "VIBRATE", "3": "SILENT" }
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
 }

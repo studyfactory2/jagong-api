@@ -23,6 +23,7 @@ import {
   UpdateMyProfileInput,
   UpdateUserInput,
 } from '../../libs/dto/user/user.update';
+import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
 
 @Controller('users')
 export class UsersController {
@@ -61,6 +62,24 @@ export class UsersController {
   ) {
     console.log('POST: updateMyProfile');
     return await this.usersService.updateMyProfile(userId, input);
+  }
+
+  // PREFS
+  @UseGuards(AuthGuard)
+  @Get('prefs')
+  public async getPrefs(@AuthUser('userId') userId: string) {
+    console.log('GET: getPrefs');
+    return await this.usersService.getPrefs(userId);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('prefs')
+  public async updatePrefs(
+    @AuthUser('userId') userId: string,
+    @Body() input: UpdatePrefsInput,
+  ) {
+    console.log('POST: updatePrefs');
+    return await this.usersService.updatePrefs(userId, input);
   }
 
   /** ADMIN **/

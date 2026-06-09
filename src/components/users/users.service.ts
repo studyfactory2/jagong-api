@@ -16,6 +16,7 @@ import {
   UpdateMyProfileInput,
   UpdateUserInput,
 } from '../../libs/dto/user/user.update';
+import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
 import { UserDto, UsersDto } from '../../libs/dto/user/user';
 import { Role } from '@prisma/client';
 
@@ -135,6 +136,53 @@ export class UsersService {
     });
 
     return this.excludePassword(response);
+  }
+
+  /** PREFS **/
+
+  public async getPrefs(userId: string) {
+    console.log('get prefs');
+    const pref = await this.prisma.userPref.findUnique({ where: { userId } });
+    return pref ?? this.defaultPrefs(userId);
+  }
+
+  public async updatePrefs(userId: string, input: UpdatePrefsInput) {
+    console.log('update prefs');
+
+    const existing = await this.prisma.userPref.findUnique({
+      where: { userId },
+    });
+
+    // 교시별 설정은 기존 값과 병합 (보낸 교시만 덮어씀)
+    const perSlot = {
+      ...((existing?.perSlot as Record<string, string> | null) ?? {}),
+      ...(input.perSlot ?? {}),
+    };
+
+    const fields = {
+      bellMode: input.bellMode,
+      volume: input.volume,
+      darkMode: input.darkMode,
+      popup: input.popup,
+      perSlot,
+    };
+
+    return await this.prisma.userPref.upsert({
+      where: { userId },
+      update: fields,
+      create: { userId, ...fields },
+    });
+  }
+
+  private defaultPrefs(userId: string) {
+    return {
+      userId,
+      bellMode: 'SOUND',
+      volume: 70,
+      darkMode: false,
+      popup: true,
+      perSlot: {},
+    };
   }
 
   /** ADMIN **/

@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
@@ -6,58 +10,80 @@ import {
   UpdateConsultationInput,
   GetConsultationsInput,
 } from '../../libs/dto/consultation/consultation.input';
-import { ConsultationDto } from '../../libs/dto/consultation/consultation';
 
 @Injectable()
 export class ConsultationService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // ════════════ PUBLIC — booking from the consultation form ════════════
-  public async createConsultation(
-    input: CreateConsultationInput,
-  ): Promise<ConsultationDto> {
-    const { scheduledAt, ...rest } = input;
-    return this.prisma.consultation.create({
-      data: {
-        ...rest,
-        scheduledAt: scheduledAt ? new Date(scheduledAt) : undefined,
+  // ════════════ PUBLIC ════════════
+
+  // 입사상담예약 폼 제출 (전화/화상/질문/바로시작)
+  public async createConsultation(input: CreateConsultationInput) {
+    console.log('create consultation');
+    const data: Prisma.ConsultationCreateInput = {
+      name: input.name,
+      phone: input.phone,
+      age: input.age ?? null,
+      examType: input.examType ?? null,
+      prepDuration: input.studyPeriod ?? null, // 공부한 기간
+      studyPlace: input.studyPlace ?? null,
+      isFullTime: input.fullTime ?? null,
+      reason: input.reason ?? null,
+      desiredDate: input.date ?? null,
+      timeSlot: input.timeSlot ?? null,
+      consultType: input.type ?? 'PHONE',
+    };
+    return await this.prisma.consultation.create({ data });
+  }
+
+  // 예약가능/예약완료 표시용: 해당 날짜에 이미 잡힌 시간대 목록
+  public async getAvailability(date: string) {
+    console.log('get consultation availability');
+    if (!date) throw new BadRequestException('날짜를 선택해 주세요.');
+
+    const booked = await this.prisma.consultation.findMany({
+      where: {
+        desiredDate: date,
+        status: { not: 'CANCELLED' },
+        consultType: { in: ['PHONE', 'VIDEO'] },
       },
+      select: { timeSlot: true },
     });
+
+    const takenSlots = [
+      ...new Set(booked.map((b) => b.timeSlot).filter((s): s is string => !!s)),
+    ];
+    return { date, takenSlots };
   }
 
   // ════════════ ADMIN / STAFF ════════════
-  public async getConsultations(
-    input: GetConsultationsInput,
-  ): Promise<ConsultationDto[]> {
-    const { status, consultType } = input;
 
+  public async getConsultations(input: GetConsultationsInput) {
+    console.log('get consultations');
     const where: Prisma.ConsultationWhereInput = {};
-    if (status) where.status = status;
-    if (consultType) where.consultType = consultType;
+    if (input.status) where.status = input.status;
+    if (input.consultType) where.consultType = input.consultType;
 
-    return this.prisma.consultation.findMany({
+    return await this.prisma.consultation.findMany({
       where,
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  public async updateConsultation(
-    id: string,
-    input: UpdateConsultationInput,
-  ): Promise<ConsultationDto> {
-    const exists = await this.prisma.consultation.findUnique({ where: { id } });
-    if (!exists) {
-      throw new NotFoundException('상담 예약을 찾을 수 없습니다');
-    }
+  // 상담 확정/완료/취소 처리 (+ 미팅 링크는 agoraRoomId에 저장)
+  public async updateConsultation(id: string, input: UpdateConsultationInput) {
+    console.log('update consultation');
+    const found = await this.prisma.consultation.findUnique({ where: { id } });
+    if (!found) throw new NotFoundException('상담 예약을 찾을 수 없습니다.');
 
-    const { scheduledAt, meetingLink, ...rest } = input;
-    return this.prisma.consultation.update({
-      where: { id },
-      data: {
-        ...rest,
-        scheduledAt: scheduledAt ? new Date(scheduledAt) : undefined,
-        agoraRoomId: meetingLink, // store the Meet/Zoom link here for now
-      },
-    });
+    const data: Prisma.ConsultationUpdateInput = {};
+    if (input.status !== undefined) data.status = input.status;
+    if (input.adminNotes !== undefined) data.adminNotes = input.adminNotes;
+    if (input.scheduledAt !== undefined) {
+      data.scheduledAt = input.scheduledAt ? new Date(input.scheduledAt) : null;
+    }
+    if (input.meetingLink !== undefined) data.agoraRoomId = input.meetingLink;
+
+    return await this.prisma.consultation.update({ where: { id }, data });
   }
 }
