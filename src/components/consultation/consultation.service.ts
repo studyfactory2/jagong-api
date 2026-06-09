@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { AlimtalkService } from '../notify/alimtalk.service';
 import {
   CreateConsultationInput,
   UpdateConsultationInput,
@@ -13,7 +14,10 @@ import {
 
 @Injectable()
 export class ConsultationService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly alimtalk: AlimtalkService,
+  ) {}
 
   // ════════════ PUBLIC ════════════
 
@@ -84,6 +88,26 @@ export class ConsultationService {
     }
     if (input.meetingLink !== undefined) data.agoraRoomId = input.meetingLink;
 
-    return await this.prisma.consultation.update({ where: { id }, data });
+    const updated = await this.prisma.consultation.update({
+      where: { id },
+      data,
+    });
+
+    // 예약 확정 시 알림톡 발송 (전화/화상만)
+    if (
+      input.status === 'CONFIRMED' &&
+      (updated.consultType === 'PHONE' || updated.consultType === 'VIDEO')
+    ) {
+      const method = updated.consultType === 'VIDEO' ? '화상상담' : '전화상담';
+      await this.alimtalk.sendConsultationConfirm({
+        phone: updated.phone,
+        name: updated.name,
+        date: updated.desiredDate ?? '',
+        time: updated.timeSlot ?? '',
+        method,
+      });
+    }
+
+    return updated;
   }
 }
