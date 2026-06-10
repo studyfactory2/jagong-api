@@ -11,7 +11,7 @@ type ConfirmParams = {
 @Injectable()
 export class AlimtalkService {
   // 예약 확정 알림톡 발송. 자격증공장 템플릿(#{이름}/#{날짜}/#{시간}/#{상담방식}).
-  async sendConsultationConfirm(params: ConfirmParams) {
+  public async sendConsultationConfirm(params: ConfirmParams) {
     const { phone, name, date, time, method } = params;
 
     const apiKey = process.env.SOLAPI_API_KEY;

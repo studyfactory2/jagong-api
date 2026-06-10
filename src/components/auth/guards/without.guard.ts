@@ -5,7 +5,7 @@ import { AuthService } from '../auth.service';
 export class WithoutGuard implements CanActivate {
   constructor(private authService: AuthService) {}
 
-  async canActivate(context: ExecutionContext): Promise<boolean> {
+  public async canActivate(context: ExecutionContext): Promise<boolean> {
     console.info('--- @guard() Authentication [WithoutGuard] ---');
 
     const request = context.switchToHttp().getRequest();
@@ -16,7 +16,7 @@ export class WithoutGuard implements CanActivate {
         const token = bearerToken.split(' ')[1];
         const authUser = await this.authService.verifyToken(token);
         request.body.authUser = authUser;
-      } catch (err) {
+      } catch {
         request.body.authUser = null;
       }
     } else {

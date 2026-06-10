@@ -17,7 +17,7 @@ export class BellService {
   // NOTE: uses the SERVER's local time — make sure the server runs in KST
   // (or set TZ=Asia/Seoul) so the bell matches the timetable.
   @Cron(CronExpression.EVERY_MINUTE)
-  async tick(): Promise<void> {
+  public async tick(): Promise<void> {
     const now = new Date();
     const hhmm = this.toHHMM(now); // "09:00"
     const inOneMin = this.toHHMM(new Date(now.getTime() + 60_000)); // "09:01"

@@ -37,7 +37,7 @@ export class NoticeService {
     });
   }
 
-  async getLatestNotice() {
+  public async getLatestNotice() {
     console.log('get latest notice');
     return await this.prisma.notice.findFirst({
       orderBy: { createdAt: 'desc' },

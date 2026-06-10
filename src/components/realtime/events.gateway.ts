@@ -23,7 +23,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // Runs when a client connects. We authenticate using the JWT the client
   // puts in the handshake — same token your HTTP guards already verify.
-  async handleConnection(client: Socket): Promise<void> {
+  public async handleConnection(client: Socket): Promise<void> {
     try {
       const token =
         client.handshake.auth?.token ||
@@ -38,9 +38,9 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       // Rooms let us target pushes: a private room per user, and a shared
       // room for all managers (so we can blast new questions to the desk).
-      client.join(`user:${user.userId}`);
+      await client.join(`user:${user.userId}`);
       if (user.role === 'ADMIN' || user.role === 'STAFF') {
-        client.join('admins');
+        await client.join('admins');
       }
 
       this.addOnline(user.userId);

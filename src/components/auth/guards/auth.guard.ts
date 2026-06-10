@@ -11,7 +11,7 @@ import { AuthService } from '../auth.service';
 export class AuthGuard implements CanActivate {
   constructor(private authService: AuthService) {}
 
-  async canActivate(context: ExecutionContext): Promise<boolean> {
+  public async canActivate(context: ExecutionContext): Promise<boolean> {
     console.info('--- @guard() Authentication [AuthGuard] ---');
 
     const request = context.switchToHttp().getRequest();

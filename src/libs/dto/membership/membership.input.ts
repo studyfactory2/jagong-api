@@ -1,0 +1,65 @@
+import {
+  IsDateString,
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+} from 'class-validator';
+import { PaymentStatus } from '@prisma/client';
+
+export class CheckoutInput {
+  @IsInt()
+  @IsIn([1, 2, 3], { message: '플랜은 1, 2, 3개월만 가능합니다.' })
+  planMonths: number;
+}
+
+export class ConfirmPaymentInput {
+  @IsString()
+  paymentId: string;
+
+  @IsOptional()
+  @IsString()
+  pgKey?: string; // PG paymentKey / 거래 ID
+}
+
+// 관리자: 계좌이체 등 수동 결제 기록
+export class ManualPaymentInput {
+  @IsString()
+  userId: string;
+
+  @IsInt()
+  @IsIn([1, 2, 3])
+  planMonths: number;
+
+  @IsString()
+  depositorName: string;
+
+  @IsDateString()
+  paidAt: string;
+
+  @IsOptional()
+  @IsString()
+  adminMemo?: string;
+
+  @IsOptional()
+  @IsString()
+  receiptUrl?: string; // Optional uploaded image key or external receipt URL.
+}
+
+// 관리자: 영수증 사진 첨부
+export class AttachReceiptInput {
+  @IsString()
+  receiptUrl: string;
+}
+
+// 관리자: 결제 목록 필터
+export class GetPaymentsInput {
+  @IsOptional()
+  @IsEnum(PaymentStatus)
+  status?: PaymentStatus;
+
+  @IsOptional()
+  @IsString()
+  userId?: string;
+}

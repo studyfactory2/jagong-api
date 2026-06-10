@@ -16,15 +16,16 @@ Keep it open while working in the terminal.
 2. [Tech stack](#2-tech-stack)
 3. [Folder structure](#3-folder-structure)
 4. [How a module is built (the pattern)](#4-how-a-module-is-built-the-pattern)
-5. [Conventions (read before writing any code)](#5-conventions-read-before-writing-any-code)
-6. [Auth & roles — how it actually works](#6-auth--roles--how-it-actually-works)
+5. [Conventions](#5-conventions)
+6. [Auth & roles](#6-auth--roles)
 7. [The two-step registration flow](#7-the-two-step-registration-flow)
 8. [Database schema](#8-database-schema)
 9. [Modules & endpoints](#9-modules--endpoints)
 10. [Confirmed business rules](#10-confirmed-business-rules)
-11. [Setup & commands](#11-setup--commands)
-12. [Troubleshooting / common gotchas](#12-troubleshooting--common-gotchas)
-13. [Roadmap](#13-roadmap)
+11. [External integrations (Kakao / PG / Storage)](#11-external-integrations)
+12. [Setup & commands](#12-setup--commands)
+13. [Troubleshooting / common gotchas](#13-troubleshooting--common-gotchas)
+14. [Roadmap](#14-roadmap)
 
 ---
 
@@ -36,33 +37,46 @@ breaks. The core loop:
 
 ```
 상담 신청 → 결제 → 관리자 회원 등록 → 본인 가입(PIN) → 로그인
-→ 대기창(시간표·진행률·다음 종까지) → (종) 작업장 입장 → 캠 공부 + 관리자 모니터링
+→ 대기창(시간표·진행률·다음 종까지·공지) → (종) 작업장 입장 → 캠 공부 + 관리자 모니터링
 → AI 자리비움 감지 시 관리자 알림(출석은 유지) → 휴게 → 다음 교시 반복
 ```
 
 Supporting features: 휴가 신청 (월차/오전반차/오후반차), 1:1 상담 (전화/화상/문의),
-실시간 채팅, 전국 근무현황.
+실시간 채팅, 전국 근무현황, 공지/알림, 종 설정(소리·진동·무음), 주간 작업계획,
+멤버십/결제/이용내역, 게시판.
+
+**The 11 member screens:** 1 로그인 · 2 가입상담예약 · 3 작업 대기장 · 4 개인작업실 ·
+5 단체작업장 · 6 나의 주간작업계획 · 7 주간학습장 · 8 휴가신청 · 9 게시판 ·
+10 1:1 화상상담 · 11 결제/이용내역.
 
 ---
 
 ## 2. Tech stack
 
-| Layer               | Technology                             | Notes                                       |
+| Layer               | Technology                             | Status / Notes                              |
 | ------------------- | -------------------------------------- | ------------------------------------------- |
 | Framework           | NestJS v11 + TypeScript                | `@nestjs/config@^4.0.0`                     |
 | Database            | PostgreSQL                             |                                             |
 | ORM                 | **Prisma v5.22.0**                     | NOT v7 — some features differ (see gotchas) |
 | Auth                | JWT in `Authorization: Bearer <token>` | no cookies                                  |
 | Passwords           | 4-digit PIN, bcrypt-hashed             | admin never knows it                        |
-| Real-time           | Socket.IO                              | **planned**                                 |
+| Real-time           | **Socket.IO** (`EventsGateway`)        | **built** — counts, 종, 공지/알림 push      |
+| Scheduling          | `@nestjs/schedule`                     | **built** — bell cron + membership cron     |
+| 알림톡 (예약확정)   | Kakao Alimtalk via **Solapi**          | **built, stub** (keys pending)              |
+| 결제 (PG)           | **토스페이먼츠**                       | **built, stub** (keys pending)              |
+| Storage (영수증)    | S3-compatible (Cloudflare R2 / NCP)    | **built, stub** (keys pending)              |
 | Video (study room)  | LiveKit or Agora                       | **planned** — decision deferred             |
 | Video (1:1 consult) | 3rd-party link (Google Meet/Zoom)      | manager pastes link                         |
 | AI seat-detection   | MediaPipe.js (browser)                 | **planned**                                 |
 | Deploy              | VPS                                    | later                                       |
 
-Other config facts: `reflect-metadata` imported at top of `main.ts`; tsconfig
-`"module": "nodenext"`; Prettier `semi: true, singleQuote: true`; strict ESLint rules off;
-use `npm install --legacy-peer-deps` if peer-dep conflicts appear.
+Other config facts: `reflect-metadata` at top of `main.ts`; tsconfig `"module": "nodenext"`;
+Prettier `semi: true, singleQuote: true`; `npm install --legacy-peer-deps` if peer-dep conflicts.
+
+> **Stub pattern (important):** 알림톡 / PG / Storage all run in **stub mode** when their
+> `.env` keys are empty — they log instead of calling the real service, so the whole flow is
+> testable today. Optional SDKs (`solapi`, `@aws-sdk/*`) are loaded via a **runtime dynamic
+> import with a `: string` specifier**, so the project builds even before they're installed.
 
 ---
 
@@ -72,41 +86,33 @@ use `npm install --legacy-peer-deps` if peer-dep conflicts appear.
 jagong-api/
 ├── prisma/
 │   ├── schema.prisma          # single source of truth for the DB
-│   ├── seed.ts                # 망미점 branch + Admin user + 14-slot timetable
+│   ├── seed.ts                # 망미점 branch + Admin user + timetable
 │   └── migrations/
 ├── src/
-│   ├── main.ts                # bootstrap: global prefix 'api' + ValidationPipe
+│   ├── main.ts                # bootstrap: global prefix 'api' + ValidationPipe(whitelist,transform)
 │   ├── app.module.ts          # imports DatabaseModule + ComponentsModule
-│   ├── database/
-│   │   ├── prisma.service.ts   # extends PrismaClient (onModuleInit connect)
-│   │   └── database.module.ts  # global module, exports PrismaService
+│   ├── database/              # prisma.service.ts (global), database.module.ts
 │   ├── libs/
-│   │   ├── dto/               # ALL request/response DTOs live here
-│   │   │   ├── auth/   user/   attendance/   branch/
-│   │   │   ├── leave/   timetable/   consultation/
-│   │   │   ├── chat/        (pending)
-│   │   │   └── cam-session/  (pending)
+│   │   ├── dto/
+│   │   │   ├── auth/  user/ (+ prefs.input.ts)  attendance/  branch/
+│   │   │   ├── leave/  timetable/  consultation/ (expanded)
+│   │   │   ├── chat/  cam-session/
+│   │   │   ├── notice/        # notice.input.ts (공지/알림)
+│   │   │   └── membership/    # membership.input.ts
 │   │   └── enums/
-│   │       └── user.enum.ts   # UserType enum
 │   └── components/            # one folder per feature = one Nest module
 │       ├── components.module.ts   # registers EVERY feature module
-│       ├── auth/
-│       │   ├── auth.module.ts  auth.service.ts
-│       │   ├── guards/        auth.guard.ts  roles.guard.ts  without.guard.ts
-│       │   └── decorators/    auth-user.decorator.ts  roles.decorator.ts
-│       ├── users/   attendance/   branch/   leave/
-│       ├── timetable/   consultation/
-│       ├── chat/         (pending)
-│       └── cam-sessions/ (pending)
+│       ├── auth/  users/ (+종설정)  attendance/  branch/  leave/
+│       ├── timetable/  consultation/  chat/  cam-sessions/
+│       ├── realtime/          # events.gateway.ts + bell.service.ts + realtime.module.ts (built)
+│       ├── notify/            # alimtalk.service.ts + notify.module.ts (알림톡)
+│       ├── notice/            # notice.{module,service,controller}.ts (공지/알림)
+│       ├── membership/        # membership.{module,service,controller}.ts + payment-gateway.service.ts + plans.ts
+│       └── storage/           # storage.{module,service}.ts (영수증 업로드)
 ├── .env                       # gitignored — never commit
-├── package.json   tsconfig.json   nest-cli.json   eslint.config.mjs
 ```
 
-**Two halves to remember:**
-
-- `libs/dto/<feature>/` → the DTOs (`*.input.ts` = request shapes, bare `*.ts` = response shape).
-- `components/<feature>/` → the `*.module.ts`, `*.service.ts`, `*.controller.ts`.
-
+**Two halves:** `libs/dto/<feature>/` (DTOs) + `components/<feature>/` (module/service/controller).
 Every new feature module must be added to **`components/components.module.ts`** `imports`,
 or its routes won't exist.
 
@@ -114,206 +120,105 @@ or its routes won't exist.
 
 ## 4. How a module is built (the pattern)
 
-Every feature follows the same four-file shape. Using `branch` as the template:
+Every feature follows the same four-file shape (DTO input + response DTO + service + controller),
+wired by a `*.module.ts`, then registered in `components.module.ts`. Service holds DB logic and
+throws Korean errors; controller has routes/guards and a `console.log('METHOD: name')` first line.
+(Branch is the canonical template — unchanged from the original reference.)
 
-**`libs/dto/branch/branch.input.ts`** — request DTOs with `class-validator`:
-
-```typescript
-import { IsNotEmpty, IsString, IsOptional } from 'class-validator';
-
-export class CreateBranchInput {
-  @IsNotEmpty() @IsString() name: string;
-  @IsOptional() @IsString() location?: string;
-}
-```
-
-**`libs/dto/branch/branch.ts`** — response shape (nullable fields use `?: T | null`):
-
-```typescript
-export class BranchDto {
-  id: string;
-  name: string;
-  location?: string | null;
-  isActive: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-}
-```
-
-**`components/branch/branch.service.ts`** — DB logic, throws Korean errors:
-
-```typescript
-@Injectable()
-export class BranchService {
-  constructor(private readonly prisma: PrismaService) {}
-  public async getBranches(): Promise<BranchDto[]> {
-    return this.prisma.branch.findMany({ where: { isActive: true } });
-  }
-}
-```
-
-**`components/branch/branch.controller.ts`** — routes, guards, `console.log`:
-
-```typescript
-@Controller('branches') // → /api/branches
-export class BranchController {
-  constructor(private readonly branchService: BranchService) {}
-
-  @Get() // PUBLIC
-  public async getBranches() {
-    console.log('GET: getBranches');
-    return await this.branchService.getBranches();
-  }
-}
-```
-
-**`components/branch/branch.module.ts`** — wires it together:
-
-```typescript
-@Module({
-  imports: [AuthModule], // needed for the guards
-  controllers: [BranchController],
-  providers: [BranchService],
-})
-export class BranchModule {}
-```
-
-Then register it in `components.module.ts`.
+Modules that need to **push over sockets** (e.g. `NoticeModule`, `MembershipModule`) `import`
+`RealtimeModule` (which `exports EventsGateway`) and inject `EventsGateway`.
 
 ---
 
-## 5. Conventions (read before writing any code)
+## 5. Conventions
 
-**Controllers**
+**Controllers** — only `GET`/`POST`; delete = `POST /delete/:id` (soft, `isActive:false`);
+update = `POST /update/:id`; always `await`; `console.log('METHOD: name')` first; order
+sections **PUBLIC → USER → ADMIN**.
 
-- Only `GET` and `POST`. No `PUT`, no `DELETE`.
-- Delete = `POST /delete/:id` → sets `isActive: false` (soft delete).
-- Update = `POST /update/:id` (or `POST /update-me`).
-- Always `await` service calls.
-- Always `console.log('METHOD: methodName')` as the first line.
-- Order sections top-to-bottom: **PUBLIC → USER → ADMIN**.
+**Services** — never return password (`excludePassword`); never hard-delete user data; hash PIN
+on create+update; count distinct users for "online".
 
-**Services**
+**DTOs** — in `src/libs/dto/`; `class-validator` only (no `@Field()`); nullable response fields
+`?: string | null` (Prisma returns `null`, strictNullChecks on).
 
-- Never return the password — strip it (see `excludePassword` helper in users.service).
-- Never hard delete user-owned data — set `isActive: false`. (Config data like
-  `Timetable` may be hard-deleted.)
-- Hash the PIN with bcrypt on both create and update.
-- Count distinct _users_, not raw sessions, for "online" counts.
+**Code language** — code/routes/logs **English**; errors/user text **Korean**. Routes English,
+prefixed `/api` (global prefix in `main.ts`).
 
-**DTOs**
-
-- Live in `src/libs/dto/`. Files: `xxx.input.ts`, response `xxx.ts`.
-- `class-validator` decorators only. **No `@Field()`** (this is REST, not GraphQL).
-- Nullable response fields are `?: string | null` — Prisma returns `null`, and with
-  `strictNullChecks` on, `?: string` alone will not compile.
-
-**Code language**
-
-- Code / variables / functions / routes / console logs → **English**.
-- Error messages and user-facing text → **Korean** (e.g. `사용자를 찾을 수 없습니다`).
-- API routes are English and prefixed `/api` (global prefix set in `main.ts`).
-
-**Enums**
-
-- App-level enums in `src/libs/enums/` (e.g. `UserType`).
-- DB enums come from Prisma (`import { Role, LeaveType } from '@prisma/client'`).
+**Enums** — app-level in `src/libs/enums/`; DB enums from `@prisma/client`.
 
 ---
 
-## 6. Auth & roles — how it actually works
+## 6. Auth & roles
 
-**JWT**
+**JWT** — `Authorization: Bearer <token>`, no cookies. Payload `{ userId, name, role, branchId }`.
+`autoLogin=true` → 30-day, else 7-day.
 
-- Header: `Authorization: Bearer <token>`. No cookies.
-- Payload: `{ userId, name, role, branchId }`.
-- `autoLogin = true` → 30-day expiry; `false` → 7-day.
+Guards verify the token and attach `authUser` to the request; `@AuthUser('userId')` reads it.
+`main.ts` ValidationPipe must use `whitelist: true` (strips injected `authUser` before it reaches
+Prisma/DTOs) and **must NOT** use `forbidNonWhitelisted: true`.
 
-**The injected `authUser` pattern**
-The guards verify the token and attach the decoded payload onto the request as `authUser`.
-The `@AuthUser()` decorator reads it back out in the controller:
+**Three guards:** `AuthGuard` (logged in) · `@Roles(...) + RolesGuard` (role — implies auth, don't
+stack with AuthGuard) · `WithoutGuard` (public, logged-in-or-not).
 
-```typescript
-@UseGuards(AuthGuard)
-@Get('me')
-public async getMe(@AuthUser('userId') userId: string) { ... }
-//                  ^ pulls payload.userId off request.authUser
-```
+**The Socket.IO gateway also authenticates** with the same JWT from the handshake
+(`handshake.auth.token`), joins each socket to room `user:<userId>` and (for staff/admin) `admins`.
 
-> ⚠️ This is why `main.ts` uses `whitelist: true` (see gotchas). Without it, the injected
-> `authUser` either leaks into request bodies or gets rejected, breaking everything.
-
-**Three guards**
-
-```typescript
-@UseGuards(AuthGuard)                       // must be logged in
-@Roles(Role.ADMIN) @UseGuards(RolesGuard)   // must have role(s)
-@UseGuards(WithoutGuard)                     // logged in OR not (e.g. login-screen cam count)
-```
-
-`RolesGuard` already implies authentication, so you don't stack `AuthGuard` with it.
-
-**Roles:** `ADMIN` (대표/관리자) · `STAFF` (직원) · `MEMBER` (학생, default).
+**Roles:** `ADMIN` · `STAFF` · `MEMBER` (default).
 
 ---
 
 ## 7. The two-step registration flow
 
-There is **no open sign-up** — it's a payment gate by design:
+No open sign-up — payment gate by design:
 
-1. **Admin pre-registers** the student after payment via the 회원등록 form:
-   `name + branchId` plus optional `age` (나이), `phone` (전화번호), `examType` (준비자격증),
-   `notes` (기타 참고사항). Saved with `password = ''`, `isActive = false`.
-2. **Student self-registers**: looks up their pre-created record, sets their 4-digit PIN,
-   which activates the account (`isActive = true`).
+1. **Admin pre-registers** after payment: `name + branchId` (+ optional `age`, `phone`,
+   `examType`, `notes`). Saved with `password=''`, `isActive=false`.
+2. **Student self-registers**: matches their inactive record, sets the 4-digit PIN →
+   `isActive=true`.
 
-So `register` matches an existing inactive record and sets the PIN; it does not create a
-brand-new user from nothing.
-
-**Duplicate names:** `User` has `@@unique([name, branchId])`, so the same name in different
-branches is fine (login carries `branchId`). Same name _within_ one branch is handled
-manually by the manager (e.g. `John`, `John1`).
-
-**Login dropdown:** show a 지점 (branch) selector only when more than one branch exists;
-auto-select when there's just one.
+`User` has `@@unique([name, branchId])` (same name OK across branches). Login carries `branchId`;
+show a 지점 selector only when >1 branch exists.
 
 ---
 
 ## 8. Database schema
 
-Full schema is in `prisma/schema.prisma`. Summary of models and the constraints that matter:
+Full schema in `prisma/schema.prisma`.
 
 **Enums:** `Role(MEMBER/STAFF/ADMIN)`, `LeaveType(FULL/MORNING/AFTERNOON)`,
 `LeaveStatus(PENDING/APPROVED/REJECTED)`, `DayOfWeek(MON..SUN)`,
 `ChatStatus(NEW/NEEDS_CHECK/ANSWERED)`,
 `ConsultationStatus(PENDING/CONFIRMED/COMPLETED/CANCELLED)`,
-`ConsultationType(PHONE/VIDEO/QUESTION/IMMEDIATE)`.
+`ConsultationType(PHONE/VIDEO/QUESTION/IMMEDIATE)`,
+**`BellMode(SOUND/VIBRATE/SILENT)`** _(new)_,
+**`NoticeLevel(NOTICE/IMPORTANT)`** _(new)_,
+**`PaymentStatus(PENDING/PAID/FAILED/CANCELLED/REFUNDED)`** _(new)_.
 
-| Model            | Purpose                           | Key fields / constraints                                                                                                                |
-| ---------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| **Branch**       | Study-room locations              | `name @unique`, `location?`, `isActive`                                                                                                 |
-| **User**         | Everyone (students, staff, admin) | `role`, `branchId?`, `age?`, `phone?`, `examType?` (준비자격증), `notes?` (기타 참고사항), `isActive`, **`@@unique([name, branchId])`** |
-| **Attendance**   | Per-period presence               | `date @db.Date`, `slot`, `status` (`PRESENT`/`ABSENT`), `markedBy?`, **`@@unique([userId,date,slot])`**                                 |
-| **LeaveRequest** | 월차/반차 requests                | `date`, `leaveType`, `reason?`, `status`                                                                                                |
-| **FixedLeave**   | Recurring weekly leave            | `dayOfWeek`, `slots Int[]` _(not built yet)_                                                                                            |
-| **SpecialLeave** | One-off / recurring special leave | `date`, `slots Int[]` _(not built yet)_                                                                                                 |
-| **CamSession**   | One webcam session per period     | `joinedAt`, `leftAt?`, `alertCount`, **`@@unique([userId,date,slot])`**                                                                 |
-| **CamAlert**     | A single 자리비움 alert           | `camSessionId`, `alertType`, `detectedAt`, `duration`                                                                                   |
-| **ChatMessage**  | Student↔manager messages          | `content`, `status`, `replyId?`, `replyText?`                                                                                           |
-| **Consultation** | Booking form submissions          | `name`, `phone`, `consultType`, `status`, `agoraRoomId?` _(reused as meeting link)_                                                     |
-| **Timetable**    | The one global schedule           | `slot @unique`, `label`, `startTime`, `endTime`, `duration`, `isBreak`, `messages String[]` — **no branchId, shared by all branches**   |
-| **Notification** | Per-user notifications            | `title`, `body`, `type`, `isRead` _(not built yet)_                                                                                     |
-
-> `slot` is the glue: `Attendance`, `CamSession`, and `Timetable` all key off the same
-> period number. "출석 4교시" only means something because `Timetable` defines what slot 4 is.
+| Model                         | Purpose                           | Key fields / constraints                                                                                                                        |
+| ----------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Branch**                    | Study-room locations              | `name @unique`, `location?`, `isActive`                                                                                                         |
+| **User**                      | Everyone                          | `role`, `branchId?`, `age?`, `phone?`, `examType?`, `notes?`, `isActive`, **`membershipEnd?`** _(new)_, `@@unique([name,branchId])`             |
+| **UserPref** _(new)_          | 종 설정 (1:1 to User)             | `userId @unique`, `bellMode`(BellMode), `volume`, `darkMode`, `popup`, `perSlot Json?` (교시별)                                                 |
+| **Attendance**                | Per-period presence               | `date @db.Date`, `slot`, `status`(PRESENT/ABSENT), `markedBy?`, `@@unique([userId,date,slot])`                                                  |
+| **LeaveRequest**              | 월차/반차 requests                | `date`, `leaveType`, `reason?`, `status`                                                                                                        |
+| **FixedLeave / SpecialLeave** | recurring / one-off leave (admin) | `slots Int[]` — SpecialLeave is the home for admin 외출/모의/스터디 (#5)                                                                        |
+| **CamSession**                | One webcam session per period     | `joinedAt`, `leftAt?`, `alertCount`, `@@unique([userId,date,slot])`                                                                             |
+| **CamAlert**                  | A single 자리비움 alert           | `camSessionId`, `alertType`, `detectedAt`, `duration`                                                                                           |
+| **ChatMessage**               | Student↔manager (게시판 1:1 문의) | `content`, `status`, `replyId?`, `replyText?`                                                                                                   |
+| **Consultation**              | 입사상담예약 submissions          | `name`,`phone`,`consultType`,`status`,`agoraRoomId?`(meeting link), **+`age?`,`reason?`,`desiredDate?`,`timeSlot?`** _(new)_                    |
+| **Timetable**                 | The one global schedule           | `slot @unique`, `label`, `startTime`, `endTime`, `duration`, `isBreak`, `messages String[]`                                                     |
+| **Notice** _(new)_            | 공지 (broadcast)                  | `title`, `body`, `level`(NoticeLevel), `authorId?`, `createdAt`                                                                                 |
+| **Notification**              | 알림 (per-user, targeted)         | `userId`, `title`, `body`, `type`, `isRead` — **now used** by NoticeModule + membership cron                                                    |
+| **Payment** _(new)_           | 결제/이용내역                     | `userId`, `planMonths`, `amount`, `method?`, `status`(PaymentStatus), `receiptUrl?`(비공개 object key), `periodStart?`, `periodEnd?`, `pgTxId?` |
 
 ---
 
 ## 9. Modules & endpoints
 
-All routes are prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴 admin/staff (RolesGuard).
+All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴 admin/staff (RolesGuard).
 
-### Auth + Users — `/api/users` ✅
+### Auth + Users — `/api/users` ✅ (+ 종설정)
 
 ```
 🟢 POST /api/users/login            { name, branchId, password, autoLogin? }
@@ -321,252 +226,211 @@ All routes are prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 
 🟢 GET  /api/users/online-count     distinct online users (login screen)
 🔵 GET  /api/users/me
 🔵 POST /api/users/update-me
-🔴 POST /api/users/pre-register     { name, branchId, age?, phone?, examType?, notes? } → inactive student record
-🔴 POST /api/users/staff            create a STAFF user
+🔵 GET  /api/users/prefs            종 설정 조회 (없으면 기본값)            ← NEW
+🔵 POST /api/users/prefs            { bellMode?, volume?, darkMode?, popup?, perSlot? }  (perSlot 부분 병합) ← NEW
+🔴 POST /api/users/pre-register     { name, branchId, age?, phone?, examType?, notes? }
+🔴 POST /api/users/staff
 🔴 GET  /api/users                  list (passwords stripped)
 🔴 POST /api/users/update/:id
 🔴 POST /api/users/delete/:id       soft delete
 ```
 
-### Attendance — `/api/attendance` ✅
+### Attendance — `/api/attendance` ✅ · Branch — `/api/branches` ✅ · Timetable — `/api/timetable` ✅
 
-```
-🔵 GET  /api/attendance/me
-🔴 POST /api/attendance/mark        upsert on (userId,date,slot) + markedBy
-🔴 GET  /api/attendance             filter by date/branch
-```
+(unchanged — see original reference; PRESENT/ABSENT only, one global timetable.)
 
-Status is `PRESENT`/`ABSENT` only — **no 지각** (entry is blocked once a period starts).
-
-### Branch — `/api/branches` ✅
-
-```
-🟢 GET  /api/branches               active branches (login/register dropdown)
-🔴 POST /api/branches               { name, location? }
-🔴 POST /api/branches/update/:id
-🔴 POST /api/branches/delete/:id    soft delete
-```
-
-### Leave — `/api/leaves` ✅
+### Leave — `/api/leaves` ✅ (core; #5 adds cancel/month/admin-events)
 
 ```
 🔵 POST /api/leaves                 { date, leaveType: FULL|MORNING|AFTERNOON, reason? }
 🔵 GET  /api/leaves/me
-🔴 GET  /api/leaves                 filter by status/branch/date
+🔴 GET  /api/leaves                 filter status/branch/date
 🔴 POST /api/leaves/approve/:id
 🔴 POST /api/leaves/reject/:id
 ```
 
-> Weekly rule (대표님 확정): **3 half-day units per Mon–Sun week** — 월차(FULL)=2 units,
-> 반차=1 unit. So 월차1+반차1 or 반차3 (anything ≤ 3). Enforced in `leave.service.ts`.
-> not yet enforced.
+> Weekly rule (대표님): **3 half-day units / Mon–Sun** — 월차(FULL)=2, 반차=1 → 월차1+반차1 또는 반차3.
+> #5 TODO: `POST /api/leaves/cancel/:id` (미래만), `GET /api/leaves?month=`, admin 외출/모의/스터디 등록.
 
-### Timetable — `/api/timetable` ✅
-
-```
-🟢 GET  /api/timetable              the global schedule (frontend needs this)
-🔴 POST /api/timetable              { slot, label, startTime, endTime, duration, isBreak?, messages? }
-🔴 POST /api/timetable/update/:id
-🔴 POST /api/timetable/delete/:id   hard delete OK (config data)
-```
-
-### Consultation — `/api/consultations` ✅
+### Consultation — `/api/consultations` ✅ (expanded)
 
 ```
-🟢 POST /api/consultations          { name, phone, examType?, ..., consultType: PHONE|VIDEO|QUESTION|IMMEDIATE }
-🔴 GET  /api/consultations          filter by status/type
-🔴 POST /api/consultations/update/:id   set status, adminNotes, meetingLink (→ stored in agoraRoomId)
+🟢 POST /api/consultations          { name, phone, age?, examType?, studyPeriod?, studyPlace?,
+                                       fullTime?, reason?, date?, timeSlot?, type } ← expanded
+🟢 GET  /api/consultations/availability?date=YYYY-MM-DD   → { takenSlots }  (예약완료 회색)  ← NEW
+🔴 GET  /api/consultations          filter status/consultType
+🔴 POST /api/consultations/update/:id   { status?, adminNotes?, scheduledAt?, meetingLink? }
 ```
 
-> `meetingLink` is the Google Meet/Zoom URL for 1:1 화상상담 — reusing the `agoraRoomId`
-> column for now.
+> `status=CONFIRMED` (전화/화상) → **알림톡 자동 발송** (`AlimtalkService`). `meetingLink` → `agoraRoomId`.
 
-### Chat — `/api/chat` ✅ (Q&A; real-time push via Socket.IO later)
+### Chat — `/api/chat` ✅ · CamSession — `/api/cam` ✅
 
-```
-🔵 POST /api/chat                   { content, category? }
-🔵 GET  /api/chat/me
-🔵 POST /api/chat/update/:id        { content?, category? }  — student edits own, only while NEW
-🔴 GET  /api/chat                   filter by status
-🔴 POST /api/chat/reply/:id         { replyText }
-🔴 POST /api/chat/status/:id        { status }
-```
+(unchanged — Q&A board reused as 게시판 1:1 문의; cam data layer + alert.)
 
-### CamSession — `/api/cam` ✅ (data layer; live counts via Socket.IO later)
+### Notice (공지/알림) — `/api/notices` ✅ NEW
 
 ```
-🔵 POST /api/cam/join               { slot } → create session, also write Attendance PRESENT
-🔵 POST /api/cam/leave              { slot } → set leftAt
-🔵 POST /api/cam/alert              { slot, alertType, duration } → CamAlert + alertCount++
-🔴 GET  /api/cam/sessions           filter by date/branch
+🔴 POST /api/notices                { title, body, level? }  → broadcast 'notice' to everyone
+🔵 GET  /api/notices                전체 목록 (게시판: 최신 2 + 전체보기)
+🔵 GET  /api/notices/latest         대기장 상단 한줄
+🔴 POST /api/notices/notify/:userId { title, body, type? }  → emitToUser 'notification'
+🔵 GET  /api/notices/notify/me      내 알림 목록
+🔵 POST /api/notices/notify/read/:id  읽음 처리
 ```
+
+### Membership / 결제 / 영수증 — `/api/memberships` ✅ NEW (stub)
+
+```
+🔵 GET  /api/memberships/plans      [1달30일/37만, 2달60일/70만, 3달90일/99만]
+🔵 GET  /api/memberships/me         { membershipEnd, daysLeft, active, reEnrollPeriod }
+🔵 GET  /api/memberships/me/payments  이용내역 (+ receiptSignedUrl)
+🔵 POST /api/memberships/checkout   { planMonths } → PENDING 생성 (프론트가 토스 위젯 호출)
+🔵 POST /api/memberships/confirm    { paymentId, pgKey? } → PG 검증 → PAID → 멤버십 연장(누적)
+🔴 GET  /api/memberships            filter status/userId
+🔴 POST /api/memberships/manual     { userId, planMonths, method?, receiptUrl? }  계좌이체 수동기록
+🔴 POST /api/memberships/:id/receipt  (multipart, field `file`) 영수증 사진 업로드(비공개 버킷)
+🔴 GET  /api/memberships/:id/refund-preview   환불 금액 미리보기
+🔴 POST /api/memberships/:id/refund           환불 실행(PG 취소 → REFUNDED → 멤버십 회수)
+```
+
+> 기간=일수(30/60/90). 연장=max(오늘, 현재 만료일)부터. 만료 cron: 매일 09:00 D-5/3/1/0 → 회원 알림.
+
+### Realtime — Socket.IO (`EventsGateway`) ✅ NEW (built)
+
+- Handshake JWT auth → rooms `user:<id>` + `admins`. Helpers: `emitToUser`, `emitToAdmins`,
+  `broadcast`. Events: `connected`, `onlineCount`, `ping/pong`, **`notice`** (공지),
+  **`notification`** (알림). `RealtimeModule` exports `EventsGateway` and runs
+  `ScheduleModule.forRoot()` (so all `@Cron` work). Bell cron lives in `bell.service.ts`.
 
 ---
 
 ## 10. Confirmed business rules
 
-These were decided by the 대표님 — build to these, don't re-litigate them:
+These are 대표님-decided — build to them:
 
-- **Attendance is auto-recorded**; the manager edits it when needed.
-- **No 지각.** Once a period starts, entry is blocked. Students wait on the 대기창 and can
-  only enter the 작업장 at the start of a break. So per-period it's just PRESENT/ABSENT.
-- **Seat-leaving (AI 자리비움) is an alert to the manager only** — attendance stays PRESENT.
-  It lives on `CamSession.alertCount` / `CamAlert`, independent of attendance.
-- **Leave displays as 월차 / 오전반차 / 오후반차** (`LeaveType` FULL/MORNING/AFTERNOON),
-  shown as an overlay on the attendance view.
-- **One global timetable** shared by every branch (no per-branch schedule).
-- **Students see each other** in the study room (intentional).
-- **Phone is collected at consultation**, then carried into the pre-registered `User`.
-- **1:1 video consultation = third-party link** (Google Meet/Zoom) the manager pastes —
-  no in-app video for consultations. (The live study-room grid is the only piece that needs
-  real video infrastructure.)
+- **Attendance auto-recorded**; manager edits. **No 지각** — entry blocked once a period starts
+  (PRESENT/ABSENT only). **자리비움(AI)** = manager alert only, attendance stays PRESENT.
+- **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Calendar shows past leaves; cancel only
+  future (#5). Admin can add **외출/모의/스터디** to a member's calendar (#5).
+- **One global timetable**, all branches. Students see each other (intentional).
+- **종 설정 = 계정 저장** (UserPref): 소리/진동/무음 + 볼륨 + 다크모드 + 팝업 + 교시별 override.
+- **공지 = 전체(broadcast) / 알림 = 개인(targeted)**. 게시판 = 공지 + 1:1 문의(Chat).
+- **미리보기:** 로그인=가상, 대기장=실제 랜덤. **"현재 N명" = 가입자 수.**
+- **Kakao:** 전화/화상 **예약확정 → 알림톡 자동발송**(Solapi); **질문하기/바로시작 → 카카오 채널 1:1 채팅** 링크. 1:1 화상상담 = 3rd-party 링크(관리자 붙여넣음).
+- **결제 (확정):**
+  - **카드만** 앱 내. 계좌이체는 앱 밖(계좌번호 전달)→**관리자 수동기록**. 카카오/네이버페이 ❌.
+  - **PG = 토스페이먼츠.** 선불 1회, 자동결제 없음.
+  - **환불:** 시작 전 100% / 시작 후 = 이용일수 × (37만÷30) 차감 후 잔액 (2·3달 할인분은 사용기간 정가 적용).
+  - **현금영수증** 시스템 미포함(단말기 수동). **플랜:** 30/60/90일 = 37/70/99만. **연장 누적.**
+  - **영수증 사진 = 관리자 첨부.** 만료 **재등록기간 D-5**부터 회원 알림.
 
 ---
 
-## 11. Setup & commands
+## 11. External integrations
 
-**Environment (`.env`, gitignored):**
+All three run in **stub mode** until `.env` keys exist (no code change to go live).
+
+| 연동                  | 모듈                                    | 실서비스 전환                                                                                                                           |
+| --------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Kakao 알림톡**      | `notify/alimtalk.service.ts`            | 카카오 채널 + Solapi 가입(사업자등록증) + 발신프로필 + **템플릿 승인** + `SOLAPI_*` 키. 템플릿 변수 `#{이름}#{날짜}#{시간}#{상담방식}`. |
+| **카카오 채널 채팅**  | (프론트 링크)                           | 채널 URL `pf.kakao.com/_xxxx`                                                                                                           |
+| **PG (토스페이먼츠)** | `membership/payment-gateway.service.ts` | 토스 가입(사업자등록증+정산계좌) + `PG_*` 키 + verify/cancel 실제 호출 채우기                                                           |
+| **Storage (영수증)**  | `storage/storage.service.ts`            | R2/NCP **비공개** 버킷 + `STORAGE_*` 5개 + `npm i @aws-sdk/client-s3 @aws-sdk/s3-request-presigner`. 5분 서명 URL로만 노출.             |
+
+`.env` additions (empty = stub):
+
+```env
+SOLAPI_API_KEY=  SOLAPI_API_SECRET=  SOLAPI_PF_ID=  SOLAPI_TEMPLATE_CONFIRM=  SOLAPI_SENDER=
+PG_SECRET_KEY=  PG_CLIENT_KEY=
+STORAGE_ENDPOINT=  STORAGE_REGION=auto  STORAGE_BUCKET=  STORAGE_ACCESS_KEY=  STORAGE_SECRET_KEY=
+```
+
+---
+
+## 12. Setup & commands
+
+**Core `.env` (gitignored):**
 
 ```env
 DATABASE_URL="postgresql://<user>:<password>@localhost:5432/<dbname>"
-JWT_SECRET="<long-random-string>"     # generate your own; never reuse this placeholder
+JWT_SECRET="<long-random-string>"
 JWT_EXPIRES_IN="7d"
 PORT=3000
 NODE_ENV=development
 ```
 
-> ⚠️ **These are placeholders.** Real values live **only** in `.env`, which is gitignored.
-> Never commit real secrets — not in `.env`, and not in docs like this one. If a real
-> `JWT_SECRET` ever lands in a committed file, rotate it (anyone with it can forge tokens).
+> Real secrets live ONLY in `.env` (gitignored). Never commit them — if a real `JWT_SECRET`
+> leaks into a committed file, rotate it.
 
-**First-time / after schema changes:**
-
-```bash
-npm install --legacy-peer-deps       # if peer-dep conflicts
-npx prisma generate                  # regenerate the client after editing schema.prisma
-npx prisma migrate dev --name <desc> # create + apply a migration
-npx prisma db seed                   # 망미점 + Admin(PIN 1234) + 14-slot timetable
-```
-
-**Run / verify:**
+**After schema changes (ALWAYS this order):**
 
 ```bash
-npm run start:dev                    # watch mode — check it boots with no DI errors
+# 1) edit prisma/schema.prisma
+npx prisma migrate dev --name <desc>   # applies migration AND regenerates the client
+# (or: npx prisma generate  to refresh types only)
+# 2) THEN drop in the TS code that uses the new fields
 ```
 
-A clean boot (no "Nest can't resolve dependencies" errors) is the smoke test to run before
-every commit.
-
-**Seed facts:** the seed creates branch 망미점, one `ADMIN` user, and the 14-slot timetable.
-The admin PIN is a **local dev default set in `seed.ts`** — change it via `update-me` after
-first login, and use a different admin setup for production.
-
-**Git (working branch = `john`):**
+**Run / commit (working branch = `john`):**
 
 ```bash
-npm run start:dev          # confirm boot
-git status                 # confirm .env is NOT listed
-git add .
-git commit -m "feat: ..."
-git push origin john
+npm run start:dev          # clean boot (no DI errors) = smoke test
+git status                 # confirm .env NOT listed
+git add . && git commit -m "feat: ..." && git push origin john
 ```
 
-Branches: `master` = production (never push directly), `dev` = integration, `john` = working.
-Repo: https://github.com/studyfactory2/jagong-api
+Branches: `master`(prod) · `dev`(integration) · `john`(working). Repo: github.com/studyfactory2/jagong-api
 
 ---
 
-## 12. Troubleshooting / common gotchas
+## 13. Troubleshooting / common gotchas
 
-Real issues hit on this project and how to fix them:
-
-**App won't boot / "Nest can't resolve dependencies of XService"**
-The feature module is missing wiring. Every feature module needs:
-
-```typescript
-@Module({
-  imports: [AuthModule],          // for the guards
-  controllers: [XController],
-  providers: [XService],          // ← most common omission
-})
-```
-
-And the module must be in `components.module.ts` `imports`.
-
-**Prisma error: "Unknown argument `authUser`"**
-Caused by a missing `whitelist: true` in the `main.ts` ValidationPipe. The guard injects
-`authUser` onto the request; without whitelisting, it ends up in the data passed to Prisma.
-Fix `main.ts`:
-
-```typescript
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true, // strips unknown props (incl. injected authUser) + blocks privilege escalation
-    transform: true, // turns query/body into DTO class instances
-  }),
-);
-// Do NOT add forbidNonWhitelisted: true — it rejects the injected authUser and breaks the guard pattern.
-```
-
-**TS error: "Type 'string | null' is not assignable to type 'string'"**
-Prisma returns `null` for optional columns, and `strictNullChecks` is on. Response DTO fields
-must be `?: string | null`, not `?: string`:
-
-```typescript
-location?: string | null;   // ✅
-```
-
-**500 instead of 401 on a bad/expired token**
-Wrap `jwt.verify` in the guards in try/catch and throw `UnauthorizedException`:
-
-```typescript
-try {
-  request.authUser = this.jwt.verify(token);
-} catch {
-  throw new UnauthorizedException('인증이 필요합니다');
-}
-```
-
-**Password leaking in responses**
-There is **no global `omit`** in Prisma 5.22 (per-query `omit` exists since 5.16, but not a
-global config). Use the private helper in `users.service.ts`:
-
-```typescript
-private excludePassword<T extends { password?: string }>(user: T) {
-  const { password: _p, ...rest } = user;
-  return rest;
-}
-```
-
-Map every returned user/list through it.
-
-**Login returns nothing / "user not found" for a real user**
-`login` filters `isActive: true`. A pre-registered student who hasn't set their PIN yet is
-`isActive: false` and won't log in until they self-register. That's intended.
-
-**Migrations out of sync after editing schema**
-Run `npx prisma generate` (client types) **and** `npx prisma migrate dev` (DB). Editing
-`schema.prisma` alone changes nothing until you migrate.
+- **"Nest can't resolve dependencies of XService"** → module missing `providers`/`imports`, or not
+  added to `components.module.ts`. Socket-pushing modules need `imports: [RealtimeModule]`.
+- **"`<field>` does not exist in `XWhereInput`" (e.g. desiredDate)** → Prisma client not
+  regenerated. Run `npx prisma migrate dev` (or `generate`), then **restart TS server**. Order is
+  always **schema → migrate → code**.
+- **Optional SDK build errors (solapi / aws-sdk)** → they're loaded by **dynamic import with a
+  `: string` specifier** so the build is green without them; `npm i` only when going live.
+- **"Unknown argument `authUser`"** → add `whitelist: true` to `main.ts` ValidationPipe (never
+  `forbidNonWhitelisted: true`).
+- **`string | null` not assignable** → response DTO fields `?: string | null`.
+- **500 instead of 401** → wrap `jwt.verify` in guards in try/catch → `UnauthorizedException`.
+- **Password leaking** → no global `omit` in Prisma 5.22; use `excludePassword`.
+- **Login "user not found" for a real user** → pre-registered student is `isActive:false` until
+  they set their PIN. Intended.
 
 ---
 
-## 13. Roadmap
+## 14. Roadmap
 
-**Done (backend CRUD — COMPLETE):** Auth · Users · Attendance · Branch · Leave (3-unit
-weekly budget) · Timetable · Consultation · Chat · CamSession, plus seed + guards + DTOs.
-All nine modules built and wired.
+### Done — backend
 
-**In progress:**
+Auth · Users (+**종설정/UserPref**) · Attendance · Branch · Leave · Timetable ·
+**Consultation (expanded + availability + 알림톡)** · Chat · CamSession ·
+**Realtime (Socket.IO gateway + bell cron)** · **알림톡 (NotifyModule, stub)** ·
+**공지/알림 (NoticeModule)** · **멤버십/결제/영수증 (MembershipModule + StorageModule, stub)**.
 
-- Real-time layer — Socket.IO (live 근무현황 counts, 종 alerts, live chat/alert push).
+### Remaining — backend
 
-**Then (the big rocks — the actual product):**
+1. **#4 주간작업계획 + 주간학습장** — `MonthlyGoal`(월간목표) + `WeeklyPlan`(주, weekGoal) +
+   `PlanItem`(dayOfWeek×slot, content, done). 교시×요일 todo + 완료체크 + 진행률, 지난주
+   읽기전용, 지난달 리스트. (주간학습장 = 주간 plan 그리드 자체, 별도 일지 없음.) **Spec confirmed → buildable.**
+2. **#5 휴가 확장** — cancel(미래만), 월별 조회, 달력 표시(월차/오전/오후), 관리자 외출/모의/스터디 등록(SpecialLeave).
+3. **#7 상담 한줄평** — `ConsultationFeedback`(만족도/한줄평) 저장 + 광고 활용.
+4. **#8 Realtime 근무중/대기중 counts** — 현재 교시 캠 ON=근무중, 접속·미참여=대기중 (게이트웨이 로직, migration 없음).
 
-1. Wire the leave overlay (월차/반차) into the attendance views.
-2. Live study-room video — LiveKit or Agora (self-host likely, for all-day cost + PIPA privacy).
-3. AI 자리비움 — MediaPipe (basic rule first, tune thresholds post-launch).
-4. Frontend — React + Vite, implementing the 대표님's 10-screen designs against this API.
-5. Deploy to VPS.
+### Then — the big rocks
 
-> The CRUD backend is **done**. Real-time + video + AI + the full frontend are the heavy
-> lifts ahead.
+5. **Frontend** — React+Vite, 화면 3–11 + Layout class-CSS 전환, 소켓 연동(`notice`/`notification`/`onlineCount`).
+6. **Live study-room video** — LiveKit/Agora (개인/단체 그리드 창분할 8→16→25, self-host 검토 — 종일 비용 + PIPA).
+7. **1:1 화상상담** — WebRTC/LiveKit + AI 자동 상담요약.
+8. **AI 자리비움** — MediaPipe (rule 먼저, 출시 후 threshold 튜닝) → `CamAlert`.
+9. **Deploy** — VPS.
+
+### Pending on 대표님 / setup
+
+- 카카오 채널 생성 + URL, Solapi 가입 + 알림톡 템플릿 승인.
+- 토스페이먼츠 가입(사업자등록증+정산계좌) + PG 키.
+- Storage 버킷(R2/NCP, 비공개) + 키.
