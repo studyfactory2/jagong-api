@@ -10,6 +10,7 @@ import { ChatModule } from './chat/chat.module';
 import { CamSessionModule } from './cam-session/cam-session.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { NotifyModule } from './notify/notify.module';
+import { NoticeModule } from './notice/notice.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { NotifyModule } from './notify/notify.module';
     CamSessionModule,
     RealtimeModule,
     NotifyModule,
+    NoticeModule,
   ],
 })
 export class ComponentsModule {}

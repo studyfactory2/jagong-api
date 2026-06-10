@@ -61,6 +61,11 @@ enum BellMode {
   SILENT
 }
 
+enum NoticeLevel {
+  NOTICE      
+  IMPORTANT   
+}
+
 model Branch {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -263,4 +268,13 @@ model UserPref {
   updatedAt DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id])
+}
+
+model Notice {
+  id        String      @id @default(uuid())
+  title     String
+  body      String
+  level     NoticeLevel @default(NOTICE)
+  authorId  String?
+  createdAt DateTime    @default(now())
 }
