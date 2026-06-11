@@ -46,6 +46,10 @@ export class RegisterInput {
 }
 
 export class PreRegisterInput {
+  @IsOptional()
+  @IsString()
+  consultationId?: string;
+
   @IsNotEmpty()
   @IsString()
   name: string; // 이름

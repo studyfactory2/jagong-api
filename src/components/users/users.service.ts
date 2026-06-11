@@ -187,7 +187,8 @@ export class UsersService {
 
   /** ADMIN **/
   public async preRegister(input: PreRegisterInput): Promise<UserDto> {
-    const { name, branchId, phone, age, examType, notes } = input;
+    const { consultationId, name, branchId, phone, age, examType, notes } =
+      input;
 
     const exists = await this.prisma.user.findFirst({
       where: { name, branchId },
@@ -197,18 +198,39 @@ export class UsersService {
       throw new BadRequestException('이미 등록된 이름입니다');
     }
 
-    const response = await this.prisma.user.create({
-      data: {
-        name,
-        branchId,
-        phone,
-        age,
-        examType,
-        notes,
-        password: '',
-        role: Role.MEMBER,
-        isActive: false,
-      },
+    const consultation = consultationId
+      ? await this.prisma.consultation.findUnique({
+          where: { id: consultationId },
+        })
+      : null;
+
+    if (consultationId && !consultation) {
+      throw new NotFoundException('상담 예약을 찾을 수 없습니다');
+    }
+
+    const response = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          name,
+          branchId,
+          phone,
+          age,
+          examType,
+          notes,
+          password: '',
+          role: Role.MEMBER,
+          isActive: false,
+        },
+      });
+
+      if (consultationId) {
+        await tx.consultation.update({
+          where: { id: consultationId },
+          data: { userId: user.id },
+        });
+      }
+
+      return user;
     });
 
     return this.excludePassword(response);

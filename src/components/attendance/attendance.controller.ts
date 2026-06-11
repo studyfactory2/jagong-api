@@ -1,6 +1,6 @@
 import { Controller, Post, Get, Body, Query, UseGuards } from '@nestjs/common';
 import { AttendanceService } from './attendance.service';
-import { AuthGuard } from '../auth/guards/auth.guard';
+import { MembershipGuard } from '../auth/guards/membership.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -15,7 +15,7 @@ export class AttendanceController {
   constructor(private readonly attendanceService: AttendanceService) {}
 
   /** STUDENT **/
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Get('me')
   public async getMyAttendance(
     @AuthUser('userId') userId: string,

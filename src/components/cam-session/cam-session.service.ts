@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
@@ -10,6 +14,14 @@ import {
   CamAlertDto,
 } from '../../libs/dto/cam-session/cam-session';
 import { EventsGateway } from '../realtime/events.gateway';
+
+const ALLOWED_ALERT_TYPES = [
+  'FACE_MISSING',
+  'CAMERA_OFF',
+  'MIC_OFF',
+  'AWAY',
+  'MULTIPLE_PEOPLE',
+] as const;
 
 @Injectable()
 export class CamSessionService {
@@ -29,6 +41,8 @@ export class CamSessionService {
 
   // Join the study room for a period.
   public async join(userId: string, slot: number): Promise<CamSessionDto> {
+    await this.ensureJoinableSlot(slot);
+
     const date = this.today();
 
     // Open (or re-open) the cam session for this period.
@@ -86,6 +100,10 @@ export class CamSessionService {
     const { slot, alertType, duration } = input;
     const date = this.today();
 
+    if (!ALLOWED_ALERT_TYPES.includes(alertType as never)) {
+      throw new BadRequestException('지원하지 않는 카메라 알림 유형입니다.');
+    }
+
     const session = await this.prisma.camSession.findUnique({
       where: { userId_date_slot: { userId, date, slot } },
     });
@@ -131,7 +149,7 @@ export class CamSessionService {
     };
     if (branchId) where.user = { branchId };
 
-    return this.prisma.camSession.findMany({
+    return await this.prisma.camSession.findMany({
       where,
       include: {
         user: { select: { id: true, name: true, branchId: true } },
@@ -139,5 +157,20 @@ export class CamSessionService {
       },
       orderBy: [{ slot: 'asc' }, { joinedAt: 'asc' }],
     });
+  }
+
+  private async ensureJoinableSlot(slot: number): Promise<void> {
+    const timetable = await this.prisma.timetable.findUnique({
+      where: { slot },
+      select: { isBreak: true },
+    });
+
+    if (!timetable) {
+      throw new BadRequestException('존재하지 않는 교시입니다.');
+    }
+
+    if (timetable.isBreak) {
+      throw new BadRequestException('쉬는시간에는 입장할 수 없습니다.');
+    }
   }
 }

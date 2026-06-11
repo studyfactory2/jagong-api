@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 import { AuthGuard } from './guards/auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 import { WithoutGuard } from './guards/without.guard';
+import { MembershipGuard } from './guards/membership.guard';
 
 @Module({
   imports: [
@@ -17,7 +18,20 @@ import { WithoutGuard } from './guards/without.guard';
       inject: [ConfigService],
     }),
   ],
-  providers: [AuthService, AuthGuard, RolesGuard, WithoutGuard],
-  exports: [AuthService, AuthGuard, RolesGuard, WithoutGuard, JwtModule],
+  providers: [
+    AuthService,
+    AuthGuard,
+    RolesGuard,
+    WithoutGuard,
+    MembershipGuard,
+  ],
+  exports: [
+    AuthService,
+    AuthGuard,
+    RolesGuard,
+    WithoutGuard,
+    MembershipGuard,
+    JwtModule,
+  ],
 })
 export class AuthModule {}

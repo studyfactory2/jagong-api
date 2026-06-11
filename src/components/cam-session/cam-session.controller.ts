@@ -1,6 +1,6 @@
 import { Controller, Post, Get, Body, Query, UseGuards } from '@nestjs/common';
 import { CamSessionService } from './cam-session.service';
-import { AuthGuard } from '../auth/guards/auth.guard';
+import { MembershipGuard } from '../auth/guards/membership.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -17,7 +17,7 @@ export class CamSessionController {
   constructor(private readonly camSessionService: CamSessionService) {}
 
   // ════════════ USER (student) ════════════
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Post('join')
   public async join(
     @AuthUser('userId') userId: string,
@@ -27,7 +27,7 @@ export class CamSessionController {
     return await this.camSessionService.join(userId, input.slot);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Post('leave')
   public async leave(
     @AuthUser('userId') userId: string,
@@ -37,7 +37,7 @@ export class CamSessionController {
     return await this.camSessionService.leave(userId, input.slot);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Post('alert')
   public async alert(
     @AuthUser('userId') userId: string,

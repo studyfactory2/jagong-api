@@ -13,6 +13,7 @@ import { NotifyModule } from './notify/notify.module';
 import { NoticeModule } from './notice/notice.module';
 import { MembershipModule } from './membership/membership.module';
 import { StorageModule } from './storage/storage.module';
+import { StudyPlanModule } from './study-plan/study-plan.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { StorageModule } from './storage/storage.module';
     NoticeModule,
     MembershipModule,
     StorageModule,
+    StudyPlanModule,
   ],
 })
 export class ComponentsModule {}
