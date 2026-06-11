@@ -18,6 +18,8 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // userId -> number of open sockets (one user may have several tabs open).
   private online = new Map<string, number>();
+  // userIds currently in a work session. Source of truth is CamSessionService.
+  private working = new Set<string>();
 
   constructor(private readonly authService: AuthService) {}
 
@@ -50,6 +52,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       client.emit('connected', { userId: user.userId, name: user.name });
       this.broadcastOnlineCount();
+      this.broadcastWorkStatus();
     } catch {
       console.log('[socket] rejected: invalid token');
       client.emit('unauthorized', '인증 실패');
@@ -61,10 +64,14 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const userId = client.data?.userId;
     if (!userId) return;
     this.removeOnline(userId);
+    if (!this.online.has(userId)) {
+      this.working.delete(userId);
+    }
     console.log(
       `[socket] - ${client.data.name} disconnected (online: ${this.online.size})`,
     );
     this.broadcastOnlineCount();
+    this.broadcastWorkStatus();
   }
 
   // Test event: client emits "ping", we reply with "pong". Proves the pipe works.
@@ -97,6 +104,18 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.emit(event, payload);
   }
 
+  // Called by CamSessionService on /cam/join.
+  markWorking(userId: string): void {
+    this.working.add(userId);
+    this.broadcastWorkStatus();
+  }
+
+  // Called by CamSessionService on /cam/leave.
+  markNotWorking(userId: string): void {
+    this.working.delete(userId);
+    this.broadcastWorkStatus();
+  }
+
   private addOnline(userId: string): void {
     this.online.set(userId, (this.online.get(userId) ?? 0) + 1);
   }
@@ -110,5 +129,18 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   // Tell everyone the current number of distinct online users (전국 근무현황).
   private broadcastOnlineCount(): void {
     this.server.emit('onlineCount', { count: this.online.size });
+  }
+
+  // 근무중 = 작업장 캠 ON, 대기중 = 접속했지만 미참여.
+  private broadcastWorkStatus(): void {
+    const online = this.online.size;
+    const working = this.working.size;
+    const waiting = Math.max(0, online - working);
+
+    this.server.emit('workStatus', {
+      online,
+      working,
+      waiting,
+    });
   }
 }

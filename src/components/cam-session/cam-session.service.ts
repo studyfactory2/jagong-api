@@ -67,6 +67,7 @@ export class CamSessionService {
     });
 
     // Push the live "joined the room" event to every manager's grid.
+    this.events.markWorking(userId);
     this.events.emitToAdmins('cam:join', session);
 
     return session;
@@ -86,6 +87,7 @@ export class CamSessionService {
       data: { leftAt: new Date() },
     });
 
+    this.events.markNotWorking(userId);
     this.events.emitToAdmins('cam:leave', { userId, slot });
 
     return updated;
