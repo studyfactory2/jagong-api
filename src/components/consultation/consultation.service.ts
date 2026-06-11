@@ -7,9 +7,10 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { AlimtalkService } from '../notify/alimtalk.service';
 import {
+  CreateConsultationFeedbackInput,
   CreateConsultationInput,
-  UpdateConsultationInput,
   GetConsultationsInput,
+  UpdateConsultationInput,
 } from '../../libs/dto/consultation/consultation.input';
 
 @Injectable()
@@ -60,6 +61,40 @@ export class ConsultationService {
     return { date, takenSlots };
   }
 
+  public async createFeedback(
+    consultationId: string,
+    input: CreateConsultationFeedbackInput,
+  ) {
+    console.log('create consultation feedback');
+    const consultation = await this.prisma.consultation.findUnique({
+      where: { id: consultationId },
+      include: { feedback: true },
+    });
+
+    if (!consultation) {
+      throw new NotFoundException('상담 예약을 찾을 수 없습니다.');
+    }
+
+    if (consultation.status !== 'COMPLETED') {
+      throw new BadRequestException(
+        '완료된 상담에만 한줄평을 남길 수 있습니다.',
+      );
+    }
+
+    if (consultation.feedback) {
+      throw new BadRequestException('이미 한줄평이 등록된 상담입니다.');
+    }
+
+    return await this.prisma.consultationFeedback.create({
+      data: {
+        consultationId,
+        rating: input.rating ?? null,
+        comment: input.comment,
+        consentAd: input.consentAd ?? false,
+      },
+    });
+  }
+
   // ════════════ ADMIN / STAFF ════════════
 
   public async getConsultations(input: GetConsultationsInput) {
@@ -70,6 +105,26 @@ export class ConsultationService {
 
     return await this.prisma.consultation.findMany({
       where,
+      include: { feedback: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  public async getFeedbacks() {
+    console.log('get consultation feedbacks');
+    return await this.prisma.consultationFeedback.findMany({
+      include: {
+        consultation: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            consultType: true,
+            desiredDate: true,
+            timeSlot: true,
+          },
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -105,6 +160,8 @@ export class ConsultationService {
         date: updated.desiredDate ?? '',
         time: updated.timeSlot ?? '',
         method,
+        link:
+          updated.consultType === 'VIDEO' ? (updated.agoraRoomId ?? '') : '',
       });
     }
 

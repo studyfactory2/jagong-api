@@ -84,3 +84,18 @@ export class GetConsultationsInput {
   @IsEnum(ConsultationType)
   consultType?: ConsultationType;
 }
+
+export class CreateConsultationFeedbackInput {
+  @IsOptional()
+  @IsInt()
+  @Min(1, { message: '평점은 1~5점입니다.' })
+  @Max(5, { message: '평점은 1~5점입니다.' })
+  rating?: number;
+
+  @IsString()
+  comment: string;
+
+  @IsOptional()
+  @IsBoolean()
+  consentAd?: boolean;
+}

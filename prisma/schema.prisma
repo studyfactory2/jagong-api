@@ -249,8 +249,20 @@ model Consultation {
   reason       String?
   desiredDate  String?
   timeSlot     String?
+  feedback     ConsultationFeedback?
 
   user User? @relation(fields: [userId], references: [id])
+}
+
+model ConsultationFeedback {
+  id             String   @id @default(uuid())
+  consultationId String   @unique
+  rating         Int?
+  comment        String
+  consentAd      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
 }
 
 model Timetable {

@@ -12,9 +12,10 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '@prisma/client';
 import {
+  CreateConsultationFeedbackInput,
   CreateConsultationInput,
-  UpdateConsultationInput,
   GetConsultationsInput,
+  UpdateConsultationInput,
 } from '../../libs/dto/consultation/consultation.input';
 
 @Controller('consultations')
@@ -34,6 +35,15 @@ export class ConsultationController {
     return await this.consultationService.getAvailability(date);
   }
 
+  @Post(':id/feedback')
+  public async createFeedback(
+    @Param('id') id: string,
+    @Body() input: CreateConsultationFeedbackInput,
+  ) {
+    console.log('POST: createFeedback');
+    return await this.consultationService.createFeedback(id, input);
+  }
+
   // ════════════ ADMIN / STAFF ════════════
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
@@ -41,6 +51,14 @@ export class ConsultationController {
   public async getConsultations(@Query() input: GetConsultationsInput) {
     console.log('GET: getConsultations');
     return await this.consultationService.getConsultations(input);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('feedbacks')
+  public async getFeedbacks() {
+    console.log('GET: getFeedbacks');
+    return await this.consultationService.getFeedbacks();
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
