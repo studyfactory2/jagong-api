@@ -271,7 +271,7 @@ export class MembershipService {
 
     if (calc.refund > 0 && payment.method === 'CARD') {
       const cancelled = await this.pg.cancel({
-        pgTxId: payment.pgTxId,
+        paymentId: payment.id,
         amount: calc.refund,
         reason: '회원 환불',
       });

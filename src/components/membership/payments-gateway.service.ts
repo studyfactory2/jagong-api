@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 
-// PG 래퍼 (토스페이먼츠 예정). 키 없으면 stub — 알림톡과 동일 패턴.
 type GatewayResult = {
   ok: boolean;
   stub?: boolean;
@@ -13,79 +12,102 @@ type GatewayResult = {
   receiptUrl?: string;
 };
 
-type TossPaymentResponse = {
-  paymentKey?: string;
-  orderId?: string;
-  totalAmount?: number;
+type VerifyParams = {
+  orderId: string; // our Payment.id = PortOne paymentId
+  amount: number;
+  pgKey?: string; // just for compatibility, unused by PortOne
+};
+
+type CancelParams = {
+  paymentId: string; // our Payment.id = PortOne paymentId
+  amount: number;
+  reason?: string;
+};
+
+type PortOnePayment = {
+  id?: string;
   status?: string;
-  method?: string;
-  approvedAt?: string;
-  receipt?: { url?: string };
+  transactionId?: string;
+  pgTxId?: string;
+  amount?: {
+    total?: number;
+    cancelled?: number;
+  };
+  method?: {
+    type?: string;
+  };
+  paidAt?: string;
+  receiptUrl?: string;
 };
 
 @Injectable()
 export class PaymentGatewayService {
-  private readonly confirmUrl =
-    'https://api.tosspayments.com/v1/payments/confirm';
-  private readonly apiUrl = 'https://api.tosspayments.com/v1/payments';
+  private readonly apiBase = 'https://api.portone.io';
 
-  // 카드 결제 승인 검증
-  public async verify(params: {
-    pgKey?: string;
-    orderId: string;
-    amount: number;
-  }): Promise<GatewayResult> {
-    const secret = process.env.PG_SECRET_KEY;
+  public async verify(params: VerifyParams): Promise<GatewayResult> {
+    const secret = process.env.PORTONE_API_SECRET;
 
     if (!secret) {
       if (process.env.NODE_ENV === 'production') {
-        console.error('[PG] verify failed: missing PG_SECRET_KEY');
+        console.error('[PG] verify failed: missing PORTONE_API_SECRET');
         return { ok: false };
       }
-      console.log('[PG STUB] auto-approve →', params.orderId, params.amount);
-      return { ok: true, stub: true };
-    }
 
-    if (!params.pgKey) {
-      console.error('[PG] verify failed: missing payment key');
-      return { ok: false };
+      console.log('[PG STUB] auto-approve ->', params.orderId, params.amount);
+      return {
+        ok: true,
+        stub: true,
+        paymentKey: `stub-${params.orderId}`,
+        orderId: params.orderId,
+        amount: params.amount,
+        status: 'PAID',
+        method: 'CARD',
+        approvedAt: new Date().toISOString(),
+      };
     }
 
     try {
-      console.log('[PG] verify →', params.orderId);
-      const res = await fetch(this.confirmUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: this.basicAuth(secret),
-          'Content-Type': 'application/json',
+      console.log('[PG] verify ->', params.orderId);
+
+      const res = await fetch(
+        `${this.apiBase}/payments/${encodeURIComponent(params.orderId)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `PortOne ${secret}`,
+          },
         },
-        body: JSON.stringify({
-          paymentKey: params.pgKey,
-          orderId: params.orderId,
-          amount: params.amount,
-        }),
-      });
+      );
 
       if (!res.ok) {
         console.error('[PG] verify failed', await this.safeError(res));
         return { ok: false };
       }
 
-      const data = (await res.json()) as TossPaymentResponse;
-      if (!this.isValidConfirm(data, params)) {
-        console.error('[PG] verify failed: payment data mismatch', data);
+      const data = (await res.json()) as PortOnePayment;
+      const paid = data.status === 'PAID';
+      const amountOk = data.amount?.total === params.amount;
+      const cardOk = this.isCardPayment(data);
+
+      if (!paid || !amountOk || !cardOk) {
+        console.error('[PG] verify failed: payment mismatch', {
+          status: data.status,
+          total: data.amount?.total,
+          expected: params.amount,
+          method: data.method?.type,
+        });
         return { ok: false };
       }
 
       return {
         ok: true,
-        paymentKey: data.paymentKey,
-        orderId: data.orderId,
-        amount: data.totalAmount,
+        paymentKey: data.pgTxId ?? data.transactionId ?? data.id,
+        orderId: data.id,
+        amount: data.amount?.total,
         status: data.status,
-        method: data.method,
-        approvedAt: data.approvedAt,
-        receiptUrl: data.receipt?.url,
+        method: data.method?.type,
+        approvedAt: data.paidAt,
+        receiptUrl: data.receiptUrl,
       };
     } catch (err) {
       console.error('[PG] verify failed', err);
@@ -93,42 +115,34 @@ export class PaymentGatewayService {
     }
   }
 
-  // 결제 취소/환불 (부분 환불 가능)
-  public async cancel(params: {
-    pgTxId?: string | null;
-    amount: number;
-    reason?: string;
-  }): Promise<GatewayResult> {
-    const secret = process.env.PG_SECRET_KEY;
+  public async cancel(params: CancelParams): Promise<GatewayResult> {
+    const secret = process.env.PORTONE_API_SECRET;
 
     if (!secret) {
       if (process.env.NODE_ENV === 'production') {
-        console.error('[PG] cancel failed: missing PG_SECRET_KEY');
+        console.error('[PG] cancel failed: missing PORTONE_API_SECRET');
         return { ok: false };
       }
-      console.log('[PG STUB] auto-cancel →', params.pgTxId, params.amount);
+
+      console.log('[PG STUB] auto-cancel ->', params.paymentId, params.amount);
       return { ok: true, stub: true };
     }
 
-    if (!params.pgTxId) {
-      console.error('[PG] cancel failed: missing payment key');
-      return { ok: false };
-    }
-
     try {
-      console.log('[PG] cancel →', params.pgTxId, params.amount);
+      console.log('[PG] cancel ->', params.paymentId, params.amount);
+
       const res = await fetch(
-        `${this.apiUrl}/${encodeURIComponent(params.pgTxId)}/cancel`,
+        `${this.apiBase}/payments/${encodeURIComponent(params.paymentId)}/cancel`,
         {
           method: 'POST',
           headers: {
-            Authorization: this.basicAuth(secret),
+            Authorization: `PortOne ${secret}`,
             'Content-Type': 'application/json',
-            'Idempotency-Key': this.idempotencyKey(params),
+            'Idempotency-Key': `"${this.idempotencyKey(params)}"`,
           },
           body: JSON.stringify({
-            cancelReason: params.reason ?? '회원 환불',
-            cancelAmount: params.amount,
+            reason: params.reason ?? '회원 환불',
+            amount: params.amount,
           }),
         },
       );
@@ -145,33 +159,23 @@ export class PaymentGatewayService {
     }
   }
 
-  private basicAuth(secret: string): string {
-    return `Basic ${Buffer.from(`${secret}:`).toString('base64')}`;
-  }
+  private isCardPayment(payment: PortOnePayment): boolean {
+    const type = payment.method?.type;
 
-  private isValidConfirm(
-    data: TossPaymentResponse,
-    params: { pgKey?: string; orderId: string; amount: number },
-  ): boolean {
     return (
-      data.paymentKey === params.pgKey &&
-      data.orderId === params.orderId &&
-      data.totalAmount === params.amount &&
-      data.status === 'DONE' &&
-      data.method === '카드'
+      type === 'PaymentMethodCard' ||
+      type === 'CARD' ||
+      type?.toLowerCase().includes('card') === true
     );
   }
 
-  private idempotencyKey(params: {
-    pgTxId?: string | null;
-    amount: number;
-  }): string {
-    return `refund-${params.pgTxId ?? 'manual'}-${params.amount}`;
+  private idempotencyKey(params: CancelParams): string {
+    return `refund-${params.paymentId}-${params.amount}`;
   }
 
   private async safeError(res: Response): Promise<string> {
     try {
-      return await res.text();
+      return JSON.stringify(await res.json());
     } catch {
       return `${res.status} ${res.statusText}`;
     }
