@@ -10,6 +10,7 @@ import {
   LeaveCamInput,
   AlertInput,
   GetSessionsInput,
+  WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
 
 @Controller('cam')
@@ -54,5 +55,16 @@ export class CamSessionController {
   public async getSessions(@Query() input: GetSessionsInput) {
     console.log('GET: getSessions');
     return await this.camSessionService.getSessions(input);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('warn')
+  public async warnStudent(
+    @AuthUser('userId') adminId: string,
+    @Body() input: WarnStudentInput,
+  ) {
+    console.log('POST: warnStudent');
+    return await this.camSessionService.warnStudent(adminId, input);
   }
 }

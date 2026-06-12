@@ -114,6 +114,8 @@ model User {
   fixedLeaves   FixedLeave[]
   specialLeaves SpecialLeave[]
   camSessions   CamSession[]
+  camWarnings   CamWarning[]   @relation("CamWarningUser")
+  sentWarnings  CamWarning[]   @relation("CamWarningAdmin")
   chatMessages  ChatMessage[]  @relation("UserMessages")
   chatReplies   ChatMessage[]  @relation("AdminReplies")
   consultations Consultation[]
@@ -211,6 +213,21 @@ model CamAlert {
   createdAt    DateTime @default(now())
 
   camSession CamSession @relation(fields: [camSessionId], references: [id])
+}
+
+model CamWarning {
+  id        String   @id @default(uuid())
+  userId    String
+  adminId   String
+  type      String?
+  message   String
+  createdAt DateTime @default(now())
+
+  user  User @relation("CamWarningUser", fields: [userId], references: [id])
+  admin User @relation("CamWarningAdmin", fields: [adminId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([adminId, createdAt])
 }
 
 model ChatMessage {

@@ -19,3 +19,12 @@ export class CamAlertDto {
   duration: number;
   createdAt: Date;
 }
+
+export class CamWarningDto {
+  id: string;
+  userId: string;
+  adminId: string;
+  type?: string | null;
+  message: string;
+  createdAt: Date;
+}

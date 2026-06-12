@@ -8,10 +8,12 @@ import { PrismaService } from '../../database/prisma.service';
 import {
   AlertInput,
   GetSessionsInput,
+  WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
 import {
   CamSessionDto,
   CamAlertDto,
+  CamWarningDto,
 } from '../../libs/dto/cam-session/cam-session';
 import { EventsGateway } from '../realtime/events.gateway';
 
@@ -159,6 +161,53 @@ export class CamSessionService {
       },
       orderBy: [{ slot: 'asc' }, { joinedAt: 'asc' }],
     });
+  }
+
+  public async warnStudent(
+    adminId: string,
+    input: WarnStudentInput,
+  ): Promise<CamWarningDto> {
+    const message = input.message.trim();
+
+    if (!message) {
+      throw new BadRequestException('경고 메시지를 입력해주세요.');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { id: true, name: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('경고를 보낼 회원을 찾을 수 없습니다.');
+    }
+
+    const warning = await this.prisma.camWarning.create({
+      data: {
+        userId: input.userId,
+        adminId,
+        type: input.type ?? null,
+        message,
+      },
+    });
+
+    this.events.emitToUser(input.userId, 'cam:warning', {
+      id: warning.id,
+      type: warning.type,
+      message: warning.message,
+      createdAt: warning.createdAt,
+    });
+
+    this.events.emitToAdmins('cam:warning-sent', {
+      id: warning.id,
+      userId: input.userId,
+      userName: user.name,
+      type: warning.type,
+      message: warning.message,
+      createdAt: warning.createdAt,
+    });
+
+    return warning;
   }
 
   private async ensureJoinableSlot(slot: number): Promise<void> {

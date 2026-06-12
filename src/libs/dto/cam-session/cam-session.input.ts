@@ -5,6 +5,7 @@ import {
   IsString,
   IsOptional,
   IsDateString,
+  IsUUID,
 } from 'class-validator';
 
 export class JoinCamInput {
@@ -43,4 +44,18 @@ export class GetSessionsInput {
   @IsOptional()
   @IsString()
   branchId?: string;
+}
+
+export class WarnStudentInput {
+  @IsNotEmpty()
+  @IsUUID()
+  userId: string;
+
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  @IsNotEmpty()
+  @IsString()
+  message: string;
 }
