@@ -64,7 +64,7 @@ export class LeaveController {
   }
 
   // ════════════ ADMIN / STAFF ════════════
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get()
   public async getLeaves(@Query() input: GetLeavesInput) {
@@ -72,7 +72,7 @@ export class LeaveController {
     return await this.leaveService.getLeaves(input);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('approve/:id')
   public async approveLeave(@Param('id') id: string) {
@@ -80,7 +80,7 @@ export class LeaveController {
     return await this.leaveService.approveLeave(id);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('reject/:id')
   public async rejectLeave(@Param('id') id: string) {
@@ -88,7 +88,7 @@ export class LeaveController {
     return await this.leaveService.rejectLeave(id);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('special')
   public async createSpecialLeave(
@@ -99,7 +99,7 @@ export class LeaveController {
     return await this.leaveService.createSpecialLeave(adminId, input);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get('special')
   public async getSpecialLeaves(@Query() input: GetSpecialLeavesInput) {
@@ -107,7 +107,7 @@ export class LeaveController {
     return await this.leaveService.getSpecialLeaves(input);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('special/cancel/:id')
   public async cancelSpecialLeave(@Param('id') id: string) {

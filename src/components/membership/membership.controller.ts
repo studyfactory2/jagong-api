@@ -73,7 +73,7 @@ export class MembershipController {
 
   // ════════════ ADMIN / STAFF ════════════
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get()
   public async getPayments(@Query() input: GetPaymentsInput) {
@@ -81,7 +81,7 @@ export class MembershipController {
     return await this.membershipService.getPayments(input);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('manual')
   public async recordManualPayment(
@@ -96,7 +96,7 @@ export class MembershipController {
   }
 
   // 영수증 사진 업로드 (multipart, field name: file)
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post(':id/receipt')
   @UseInterceptors(
@@ -130,7 +130,7 @@ export class MembershipController {
     return await this.membershipService.attachReceiptFile(id, file);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get(':id/refund-preview')
   public async previewRefund(@Param('id') id: string) {
@@ -138,7 +138,7 @@ export class MembershipController {
     return await this.membershipService.previewRefund(id);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post(':id/refund')
   public async refundPayment(@Param('id') id: string) {

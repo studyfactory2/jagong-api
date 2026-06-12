@@ -26,7 +26,7 @@ export class AttendanceController {
   }
 
   /** ADMIN / STAFF **/
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('mark')
   public async markAttendance(
@@ -37,7 +37,7 @@ export class AttendanceController {
     return await this.attendanceService.markAttendance(input, markedBy);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get()
   public async getAttendance(@Query() input: GetAttendanceInput) {

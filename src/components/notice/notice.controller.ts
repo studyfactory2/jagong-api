@@ -16,7 +16,7 @@ export class NoticeController {
 
   /** BROADCAST **/
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post()
   public async createNotice(
@@ -43,7 +43,7 @@ export class NoticeController {
 
   /** ALARM - TARGETED **/
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('notify/:userId')
   public async sendNotification(

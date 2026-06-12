@@ -14,6 +14,7 @@ export class UserDto {
   branchId?: string | null;
   age?: number | null;
   examType?: string | null;
+  prepDuration?: string | null;
   phone?: string | null;
   email?: string | null;
   notes?: string | null;

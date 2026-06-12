@@ -74,6 +74,10 @@ export class PreRegisterInput {
 
   @IsOptional()
   @IsString()
+  prepDuration?: string;
+
+  @IsOptional()
+  @IsString()
   notes?: string;
 }
 

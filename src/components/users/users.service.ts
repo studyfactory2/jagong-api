@@ -187,8 +187,16 @@ export class UsersService {
 
   /** ADMIN **/
   public async preRegister(input: PreRegisterInput): Promise<UserDto> {
-    const { consultationId, name, branchId, phone, age, examType, notes } =
-      input;
+    const {
+      consultationId,
+      name,
+      branchId,
+      phone,
+      age,
+      examType,
+      prepDuration,
+      notes,
+    } = input;
 
     const exists = await this.prisma.user.findFirst({
       where: { name, branchId },
@@ -213,9 +221,10 @@ export class UsersService {
         data: {
           name,
           branchId,
-          phone,
-          age,
-          examType,
+          phone: phone ?? consultation?.phone ?? null,
+          age: age ?? consultation?.age ?? null,
+          examType: examType ?? consultation?.examType ?? null,
+          prepDuration: prepDuration ?? consultation?.prepDuration ?? null,
           notes,
           password: '',
           role: Role.MEMBER,

@@ -124,7 +124,7 @@ export class StudyPlanController {
 
   // ════════════ ADMIN / STAFF ════════════
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get('users/:userId/weekly')
   public async getUserWeeklyPlan(
@@ -135,7 +135,7 @@ export class StudyPlanController {
     return await this.studyPlanService.getWeeklyPlan(userId, input.weekStart);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get('users/:userId/history')
   public async getUserHistory(

@@ -45,7 +45,7 @@ export class ConsultationController {
   }
 
   // ════════════ ADMIN / STAFF ════════════
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get()
   public async getConsultations(@Query() input: GetConsultationsInput) {
@@ -53,7 +53,7 @@ export class ConsultationController {
     return await this.consultationService.getConsultations(input);
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Get('feedbacks')
   public async getFeedbacks() {
@@ -61,7 +61,7 @@ export class ConsultationController {
     return await this.consultationService.getFeedbacks();
   }
 
-  @Roles(Role.ADMIN, Role.STAFF)
+  @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('update/:id')
   public async updateConsultation(

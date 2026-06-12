@@ -8,6 +8,10 @@ export class UpdateMyProfileInput {
 
   @IsOptional()
   @IsString()
+  prepDuration?: string;
+
+  @IsOptional()
+  @IsString()
   phone?: string;
 
   @IsOptional()
@@ -21,6 +25,10 @@ export class UpdateUserInput {
   @IsOptional()
   @IsString()
   examType?: string;
+
+  @IsOptional()
+  @IsString()
+  prepDuration?: string;
 
   @IsOptional()
   @IsString()
