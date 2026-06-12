@@ -16,6 +16,7 @@ import {
   ManualPaymentInput,
   GetPaymentsInput,
 } from '../../libs/dto/membership/membership.input';
+import { paginated, pagination } from '../../libs/dto/common/pagination';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
@@ -155,14 +156,23 @@ export class MembershipService {
 
   public async getPayments(input: GetPaymentsInput) {
     console.log('get payments');
+    const { page, limit, skip } = pagination(input);
     const where: Prisma.PaymentWhereInput = {};
     if (input.status) where.status = input.status;
     if (input.userId) where.userId = input.userId;
-    const payments = await this.prisma.payment.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-    });
-    return this.withReceiptUrls(payments);
+
+    const [payments, total] = await this.prisma.$transaction([
+      this.prisma.payment.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.payment.count({ where }),
+    ]);
+
+    const list = await this.withReceiptUrls(payments);
+    return paginated(list, total, page, limit);
   }
 
   // 계좌이체 등 수동 결제 기록

@@ -11,14 +11,20 @@ import {
   RegisterInput,
   PreRegisterInput,
   CreateStaffInput,
+  GetUsersInput,
 } from '../../libs/dto/user/user.input';
 import {
   UpdateMyProfileInput,
   UpdateUserInput,
 } from '../../libs/dto/user/user.update';
 import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
-import { UserDto, UsersDto } from '../../libs/dto/user/user';
-import { Role } from '@prisma/client';
+import { UserDto } from '../../libs/dto/user/user';
+import { Prisma, Role } from '@prisma/client';
+import {
+  paginated,
+  PaginatedResult,
+  pagination,
+} from '../../libs/dto/common/pagination';
 
 @Injectable()
 export class UsersService {
@@ -274,20 +280,36 @@ export class UsersService {
     return this.excludePassword(response);
   }
 
-  public async getUsers(branchId?: string): Promise<UsersDto> {
-    const where = branchId ? { branchId } : {};
+  public async getUsers(
+    input: GetUsersInput,
+  ): Promise<PaginatedResult<UserDto>> {
+    const { page, limit, skip } = pagination(input);
+    const where: Prisma.UserWhereInput = {};
+
+    if (input.branchId) where.branchId = input.branchId;
+    if (input.role) where.role = input.role;
+    if (input.text) {
+      where.OR = [
+        { name: { contains: input.text, mode: 'insensitive' } },
+        { phone: { contains: input.text, mode: 'insensitive' } },
+        { examType: { contains: input.text, mode: 'insensitive' } },
+        { residenceArea: { contains: input.text, mode: 'insensitive' } },
+      ];
+    }
 
     const [list, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
         where,
         include: { branch: true },
         orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
       }),
       this.prisma.user.count({ where }),
     ]);
 
     const cleanList = list.map((user) => this.excludePassword(user));
-    return { list: cleanList, total };
+    return paginated(cleanList, total, page, limit);
   }
 
   public async updateUser(

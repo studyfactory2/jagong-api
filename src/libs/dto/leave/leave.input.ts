@@ -11,6 +11,7 @@ import {
   Min,
 } from 'class-validator';
 import { LeaveType, LeaveStatus, SpecialLeaveType } from '@prisma/client';
+import { PaginationQuery } from '../common/pagination';
 
 // 월차 = FULL, 오전반차 = MORNING, 오후반차 = AFTERNOON
 export class CreateLeaveInput {
@@ -26,7 +27,7 @@ export class CreateLeaveInput {
   reason?: string;
 }
 
-export class GetLeavesInput {
+export class GetLeavesInput extends PaginationQuery {
   @IsOptional()
   @IsEnum(LeaveStatus)
   status?: LeaveStatus;

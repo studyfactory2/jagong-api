@@ -7,6 +7,7 @@ import {
   IsString,
 } from 'class-validator';
 import { PaymentStatus } from '@prisma/client';
+import { PaginationQuery } from '../common/pagination';
 
 export class CheckoutInput {
   @IsInt()
@@ -54,7 +55,7 @@ export class AttachReceiptInput {
 }
 
 // 관리자: 결제 목록 필터
-export class GetPaymentsInput {
+export class GetPaymentsInput extends PaginationQuery {
   @IsOptional()
   @IsEnum(PaymentStatus)
   status?: PaymentStatus;

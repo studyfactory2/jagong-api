@@ -12,6 +12,7 @@ import {
   GetConsultationsInput,
   UpdateConsultationInput,
 } from '../../libs/dto/consultation/consultation.input';
+import { paginated, pagination } from '../../libs/dto/common/pagination';
 
 @Injectable()
 export class ConsultationService {
@@ -100,15 +101,31 @@ export class ConsultationService {
 
   public async getConsultations(input: GetConsultationsInput) {
     console.log('get consultations');
+    const { page, limit, skip } = pagination(input);
     const where: Prisma.ConsultationWhereInput = {};
     if (input.status) where.status = input.status;
     if (input.consultType) where.consultType = input.consultType;
+    if (input.text) {
+      where.OR = [
+        { name: { contains: input.text, mode: 'insensitive' } },
+        { phone: { contains: input.text, mode: 'insensitive' } },
+        { examType: { contains: input.text, mode: 'insensitive' } },
+        { residenceArea: { contains: input.text, mode: 'insensitive' } },
+      ];
+    }
 
-    return await this.prisma.consultation.findMany({
-      where,
-      include: { feedback: true },
-      orderBy: { createdAt: 'desc' },
-    });
+    const [list, total] = await this.prisma.$transaction([
+      this.prisma.consultation.findMany({
+        where,
+        include: { feedback: true },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.consultation.count({ where }),
+    ]);
+
+    return paginated(list, total, page, limit);
   }
 
   public async getFeedbacks() {

@@ -18,6 +18,7 @@ import {
   RegisterInput,
   PreRegisterInput,
   CreateStaffInput,
+  GetUsersInput,
 } from '../../libs/dto/user/user.input';
 import {
   UpdateMyProfileInput,
@@ -102,9 +103,9 @@ export class UsersController {
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get()
-  public async getUsers(@Query('branchId') branchId?: string) {
+  public async getUsers(@Query() input: GetUsersInput) {
     console.log('GET: getUsers');
-    return await this.usersService.getUsers(branchId);
+    return await this.usersService.getUsers(input);
   }
 
   @Roles(Role.ADMIN)

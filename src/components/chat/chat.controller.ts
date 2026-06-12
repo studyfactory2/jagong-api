@@ -20,6 +20,7 @@ import {
   UpdateChatStatusInput,
   GetMessagesInput,
   SendRoomMessageInput,
+  GetChatRoomsInput,
 } from '../../libs/dto/chat/chat.input';
 
 @Controller('chat')
@@ -69,9 +70,9 @@ export class ChatController {
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('rooms')
-  public async getRooms() {
+  public async getRooms(@Query() input: GetChatRoomsInput) {
     console.log('GET: getRooms');
-    return await this.chatService.getRooms();
+    return await this.chatService.getRooms(input);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)

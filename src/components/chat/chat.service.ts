@@ -13,6 +13,7 @@ import {
   UpdateChatStatusInput,
   GetMessagesInput,
   SendRoomMessageInput,
+  GetChatRoomsInput,
 } from '../../libs/dto/chat/chat.input';
 import {
   ChatMessageDto,
@@ -20,6 +21,7 @@ import {
   ChatRoomMessageDto,
 } from '../../libs/dto/chat/chat';
 import { EventsGateway } from '../realtime/events.gateway';
+import { paginated, pagination } from '../../libs/dto/common/pagination';
 
 @Injectable()
 export class ChatService {
@@ -57,8 +59,21 @@ export class ChatService {
     return message;
   }
 
-  public async getRooms(): Promise<ChatRoomDto[]> {
+  public async getRooms(input: GetChatRoomsInput) {
+    const { page, limit, skip } = pagination(input);
+    const where: Prisma.ChatRoomWhereInput = {};
+
+    if (input.text) {
+      where.user = {
+        OR: [
+          { name: { contains: input.text, mode: 'insensitive' } },
+          { phone: { contains: input.text, mode: 'insensitive' } },
+        ],
+      };
+    }
+
     const rooms = await this.prisma.chatRoom.findMany({
+      where,
       include: {
         user: {
           select: {
@@ -78,9 +93,12 @@ export class ChatService {
         },
       },
       orderBy: { updatedAt: 'desc' },
+      skip,
+      take: limit,
     });
+    const total = await this.prisma.chatRoom.count({ where });
 
-    return await Promise.all(
+    const list = await Promise.all(
       rooms.map(async (room) => ({
         id: room.id,
         userId: room.userId,
@@ -97,6 +115,8 @@ export class ChatService {
         }),
       })),
     );
+
+    return paginated(list, total, page, limit);
   }
 
   public async getUserRoom(

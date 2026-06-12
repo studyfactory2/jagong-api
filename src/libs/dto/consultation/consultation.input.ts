@@ -9,6 +9,7 @@ import {
   Min,
 } from 'class-validator';
 import { ConsultationStatus, ConsultationType } from '@prisma/client';
+import { PaginationQuery } from '../common/pagination';
 
 export class CreateConsultationInput {
   @IsString()
@@ -79,7 +80,7 @@ export class UpdateConsultationInput {
   meetingLink?: string;
 }
 
-export class GetConsultationsInput {
+export class GetConsultationsInput extends PaginationQuery {
   @IsOptional()
   @IsEnum(ConsultationStatus)
   status?: ConsultationStatus;
@@ -87,6 +88,10 @@ export class GetConsultationsInput {
   @IsOptional()
   @IsEnum(ConsultationType)
   consultType?: ConsultationType;
+
+  @IsOptional()
+  @IsString()
+  text?: string;
 }
 
 export class CreateConsultationFeedbackInput {

@@ -12,6 +12,7 @@ import {
   GetLeavesInput,
 } from '../../libs/dto/leave/leave.input';
 import { LeaveDto } from '../../libs/dto/leave/leave';
+import { paginated, pagination } from '../../libs/dto/common/pagination';
 
 @Injectable()
 export class LeaveService {
@@ -147,19 +148,27 @@ export class LeaveService {
   }
 
   // ════════════ ADMIN / STAFF ════════════
-  public async getLeaves(input: GetLeavesInput): Promise<LeaveDto[]> {
+  public async getLeaves(input: GetLeavesInput) {
     const { status, branchId, date } = input;
+    const { page, limit, skip } = pagination(input);
 
     const where: Prisma.LeaveRequestWhereInput = {};
     if (status) where.status = status;
     if (date) where.date = new Date(date);
     if (branchId) where.user = { branchId };
 
-    return await this.prisma.leaveRequest.findMany({
-      where,
-      include: { user: { select: { id: true, name: true, branchId: true } } },
-      orderBy: { date: 'desc' },
-    });
+    const [list, total] = await this.prisma.$transaction([
+      this.prisma.leaveRequest.findMany({
+        where,
+        include: { user: { select: { id: true, name: true, branchId: true } } },
+        orderBy: { date: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.leaveRequest.count({ where }),
+    ]);
+
+    return paginated(list, total, page, limit);
   }
 
   public async approveLeave(id: string): Promise<LeaveDto> {

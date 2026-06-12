@@ -4,6 +4,10 @@ import { IsOptional, IsString, IsBoolean, Length } from 'class-validator';
 export class UpdateMyProfileInput {
   @IsOptional()
   @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
   examType?: string;
 
   @IsOptional()

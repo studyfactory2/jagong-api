@@ -10,6 +10,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Role } from '@prisma/client';
+import { PaginationQuery } from '../common/pagination';
 
 export class LoginInput {
   @IsNotEmpty()
@@ -105,4 +106,18 @@ export class CreateStaffInput {
   @IsOptional()
   @IsString()
   phone?: string;
+}
+
+export class GetUsersInput extends PaginationQuery {
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @IsOptional()
+  @IsEnum(Role)
+  role?: Role;
+
+  @IsOptional()
+  @IsString()
+  text?: string;
 }

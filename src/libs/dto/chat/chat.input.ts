@@ -1,5 +1,6 @@
 import { IsNotEmpty, IsString, IsOptional, IsEnum } from 'class-validator';
 import { ChatStatus } from '@prisma/client';
+import { PaginationQuery } from '../common/pagination';
 
 // Student sends a question.
 export class SendMessageInput {
@@ -55,4 +56,10 @@ export class SendRoomMessageInput {
   @IsNotEmpty()
   @IsString()
   content: string;
+}
+
+export class GetChatRoomsInput extends PaginationQuery {
+  @IsOptional()
+  @IsString()
+  text?: string;
 }
