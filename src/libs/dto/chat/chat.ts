@@ -13,3 +13,38 @@ export class ChatMessageDto {
   createdAt: Date;
   updatedAt: Date;
 }
+
+export class ChatRoomSenderDto {
+  id: string;
+  name: string;
+  role: string;
+}
+
+export class ChatRoomUserDto {
+  id: string;
+  name: string;
+  role: string;
+  phone?: string | null;
+  branchId?: string | null;
+}
+
+export class ChatRoomMessageDto {
+  id: string;
+  roomId: string;
+  senderId: string;
+  content: string;
+  isRead: boolean;
+  createdAt: Date;
+  sender?: ChatRoomSenderDto;
+}
+
+export class ChatRoomDto {
+  id: string;
+  userId: string;
+  createdAt: Date;
+  updatedAt: Date;
+  user?: ChatRoomUserDto;
+  messages?: ChatRoomMessageDto[];
+  latestMessage?: ChatRoomMessageDto | null;
+  unreadCount?: number;
+}

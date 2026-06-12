@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
-import { Prisma, ChatStatus } from '@prisma/client';
+import { Prisma, ChatStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
   SendMessageInput,
@@ -12,8 +12,13 @@ import {
   ReplyMessageInput,
   UpdateChatStatusInput,
   GetMessagesInput,
+  SendRoomMessageInput,
 } from '../../libs/dto/chat/chat.input';
-import { ChatMessageDto } from '../../libs/dto/chat/chat';
+import {
+  ChatMessageDto,
+  ChatRoomDto,
+  ChatRoomMessageDto,
+} from '../../libs/dto/chat/chat';
 import { EventsGateway } from '../realtime/events.gateway';
 
 @Injectable()
@@ -23,6 +28,122 @@ export class ChatService {
     private readonly events: EventsGateway,
   ) {}
 
+  // ════════════ PRIVATE ROOM CHAT (student ↔ admin/staff) ════════════
+
+  public async getMyRoom(userId: string): Promise<ChatRoomDto> {
+    const room = await this.getOrCreateRoom(userId);
+    await this.markMessagesRead(room.id, userId);
+    return await this.getRoomById(room.id);
+  }
+
+  public async sendMyRoomMessage(
+    userId: string,
+    input: SendRoomMessageInput,
+  ): Promise<ChatRoomMessageDto> {
+    const content = input.content.trim();
+    if (!content) {
+      throw new BadRequestException('문의 내용을 입력해 주세요');
+    }
+
+    const room = await this.getOrCreateRoom(userId);
+    const message = await this.createRoomMessage(room.id, userId, content);
+
+    this.events.emitToAdmins('chat:room-updated', {
+      roomId: room.id,
+      userId,
+      message,
+    });
+
+    return message;
+  }
+
+  public async getRooms(): Promise<ChatRoomDto[]> {
+    const rooms = await this.prisma.chatRoom.findMany({
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            role: true,
+            phone: true,
+            branchId: true,
+          },
+        },
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: {
+            sender: { select: { id: true, name: true, role: true } },
+          },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    return await Promise.all(
+      rooms.map(async (room) => ({
+        id: room.id,
+        userId: room.userId,
+        user: room.user,
+        createdAt: room.createdAt,
+        updatedAt: room.updatedAt,
+        latestMessage: room.messages[0] ?? null,
+        unreadCount: await this.prisma.chatRoomMessage.count({
+          where: {
+            roomId: room.id,
+            isRead: false,
+            sender: { role: Role.MEMBER },
+          },
+        }),
+      })),
+    );
+  }
+
+  public async getUserRoom(
+    userId: string,
+    readerId: string,
+  ): Promise<ChatRoomDto> {
+    const room = await this.getOrCreateRoom(userId);
+    await this.markMessagesRead(room.id, readerId);
+    return await this.getRoomById(room.id);
+  }
+
+  public async sendManagerRoomMessage(
+    adminId: string,
+    userId: string,
+    input: SendRoomMessageInput,
+  ): Promise<ChatRoomMessageDto> {
+    const content = input.content.trim();
+    if (!content) {
+      throw new BadRequestException('답변 내용을 입력해 주세요');
+    }
+
+    const room = await this.getOrCreateRoom(userId);
+    const message = await this.createRoomMessage(room.id, adminId, content);
+
+    this.events.emitToUser(userId, 'chat:new-message', {
+      roomId: room.id,
+      userId,
+      message,
+    });
+    this.events.emitToAdmins('chat:room-updated', {
+      roomId: room.id,
+      userId,
+      message,
+    });
+
+    return message;
+  }
+
+  public async markRoomRead(
+    userId: string,
+    readerId: string,
+  ): Promise<{ ok: true }> {
+    const room = await this.getOrCreateRoom(userId);
+    await this.markMessagesRead(room.id, readerId);
+    return { ok: true };
+  }
+
   // ════════════ USER (student) ════════════
 
   // Student asks a question → starts life as NEW (unanswered).
@@ -30,7 +151,8 @@ export class ChatService {
     userId: string,
     input: SendMessageInput,
   ): Promise<ChatMessageDto> {
-    const { content, category } = input;
+    const content = this.legacyContent(input);
+    const { category } = input;
     const message = await this.prisma.chatMessage.create({
       data: { userId, content, category, status: ChatStatus.NEW },
     });
@@ -101,11 +223,16 @@ export class ChatService {
     id: string,
     input: ReplyMessageInput,
   ): Promise<ChatMessageDto> {
+    const replyText = input.replyText?.trim() || input.reply?.trim();
+    if (!replyText) {
+      throw new BadRequestException('답변 내용을 입력해 주세요');
+    }
+
     await this.ensureExists(id);
     const updated = await this.prisma.chatMessage.update({
       where: { id },
       data: {
-        replyText: input.replyText,
+        replyText,
         replyId: adminId, // which admin answered
         repliedAt: new Date(),
         status: ChatStatus.ANSWERED,
@@ -135,5 +262,88 @@ export class ChatService {
     if (!msg) {
       throw new NotFoundException('메시지를 찾을 수 없습니다');
     }
+  }
+
+  private async getOrCreateRoom(userId: string) {
+    return await this.prisma.chatRoom.upsert({
+      where: { userId },
+      update: {},
+      create: { userId },
+    });
+  }
+
+  private async getRoomById(roomId: string): Promise<ChatRoomDto> {
+    const room = await this.prisma.chatRoom.findUnique({
+      where: { id: roomId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            role: true,
+            phone: true,
+            branchId: true,
+          },
+        },
+        messages: {
+          include: {
+            sender: { select: { id: true, name: true, role: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+
+    if (!room) {
+      throw new NotFoundException('채팅방을 찾을 수 없습니다');
+    }
+
+    return room;
+  }
+
+  private async createRoomMessage(
+    roomId: string,
+    senderId: string,
+    content: string,
+  ): Promise<ChatRoomMessageDto> {
+    const message = await this.prisma.chatRoomMessage.create({
+      data: {
+        roomId,
+        senderId,
+        content,
+      },
+      include: {
+        sender: { select: { id: true, name: true, role: true } },
+      },
+    });
+
+    await this.prisma.chatRoom.update({
+      where: { id: roomId },
+      data: { updatedAt: new Date() },
+    });
+
+    return message;
+  }
+
+  private async markMessagesRead(
+    roomId: string,
+    readerId: string,
+  ): Promise<void> {
+    await this.prisma.chatRoomMessage.updateMany({
+      where: {
+        roomId,
+        senderId: { not: readerId },
+        isRead: false,
+      },
+      data: { isRead: true },
+    });
+  }
+
+  private legacyContent(input: SendMessageInput): string {
+    const content = input.content?.trim() || input.message?.trim();
+    if (!content) {
+      throw new BadRequestException('문의 내용을 입력해 주세요');
+    }
+    return content;
   }
 }

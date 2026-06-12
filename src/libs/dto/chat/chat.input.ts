@@ -3,9 +3,13 @@ import { ChatStatus } from '@prisma/client';
 
 // Student sends a question.
 export class SendMessageInput {
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  content: string;
+  content?: string;
+
+  @IsOptional()
+  @IsString()
+  message?: string;
 
   @IsOptional()
   @IsString()
@@ -25,9 +29,13 @@ export class UpdateMessageInput {
 
 // Manager answers a question — the reply is stored on the same message row.
 export class ReplyMessageInput {
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  replyText: string;
+  replyText?: string;
+
+  @IsOptional()
+  @IsString()
+  reply?: string;
 }
 
 // Manager flags a message (NEW / NEEDS_CHECK / ANSWERED).
@@ -41,4 +49,10 @@ export class GetMessagesInput {
   @IsOptional()
   @IsEnum(ChatStatus)
   status?: ChatStatus;
+}
+
+export class SendRoomMessageInput {
+  @IsNotEmpty()
+  @IsString()
+  content: string;
 }

@@ -93,38 +93,40 @@ model Branch {
 }
 
 model User {
-  id        String    @id @default(uuid())
-  name      String
-  password  String
-  role      Role      @default(MEMBER)
-  branchId  String?
-  age       Int?
-  examType  String?
-  prepDuration String?
+  id            String    @id @default(uuid())
+  name          String
+  password      String
+  role          Role      @default(MEMBER)
+  branchId      String?
+  age           Int?
+  examType      String?
+  prepDuration  String?
   residenceArea String?
-  phone     String?
-  notes     String?
-  isActive  Boolean   @default(true)
-  startDate DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  phone         String?
+  notes         String?
+  isActive      Boolean   @default(true)
+  startDate     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
-  branch        Branch?        @relation(fields: [branchId], references: [id])
-  attendance    Attendance[]
-  leaveRequests LeaveRequest[]
-  fixedLeaves   FixedLeave[]
-  specialLeaves SpecialLeave[]
-  camSessions   CamSession[]
-  camWarnings   CamWarning[]   @relation("CamWarningUser")
-  sentWarnings  CamWarning[]   @relation("CamWarningAdmin")
-  chatMessages  ChatMessage[]  @relation("UserMessages")
-  chatReplies   ChatMessage[]  @relation("AdminReplies")
-  consultations Consultation[]
-  userPref      UserPref?
-  membershipEnd DateTime?
-  payments      Payment[]
-  monthlyGoals  MonthlyGoal[]
-  weeklyPlans   WeeklyPlan[]
+  branch           Branch?           @relation(fields: [branchId], references: [id])
+  attendance       Attendance[]
+  leaveRequests    LeaveRequest[]
+  fixedLeaves      FixedLeave[]
+  specialLeaves    SpecialLeave[]
+  camSessions      CamSession[]
+  camWarnings      CamWarning[]      @relation("CamWarningUser")
+  sentWarnings     CamWarning[]      @relation("CamWarningAdmin")
+  chatMessages     ChatMessage[]     @relation("UserMessages")
+  chatReplies      ChatMessage[]     @relation("AdminReplies")
+  chatRoom         ChatRoom?         @relation("StudentChatRoom")
+  chatRoomMessages ChatRoomMessage[] @relation("ChatRoomMessageSender")
+  consultations    Consultation[]
+  userPref         UserPref?
+  membershipEnd    DateTime?
+  payments         Payment[]
+  monthlyGoals     MonthlyGoal[]
+  weeklyPlans      WeeklyPlan[]
 
   @@unique([name, branchId])
 }
@@ -247,29 +249,54 @@ model ChatMessage {
   admin User? @relation("AdminReplies", fields: [replyId], references: [id])
 }
 
+model ChatRoom {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User              @relation("StudentChatRoom", fields: [userId], references: [id])
+  messages ChatRoomMessage[]
+}
+
+model ChatRoomMessage {
+  id        String   @id @default(uuid())
+  roomId    String
+  senderId  String
+  content   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  room   ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender User     @relation("ChatRoomMessageSender", fields: [senderId], references: [id])
+
+  @@index([roomId, createdAt])
+  @@index([senderId, createdAt])
+}
+
 model Consultation {
-  id           String             @id @default(uuid())
-  name         String
-  phone        String
+  id            String                @id @default(uuid())
+  name          String
+  phone         String
   residenceArea String?
-  examType     String?
-  prepDuration String?
-  studyPlace   String?
-  isFullTime   Boolean?
-  knowsService Boolean?
-  scheduledAt  DateTime?
-  consultType  ConsultationType   @default(PHONE)
-  status       ConsultationStatus @default(PENDING)
-  userId       String?
-  adminNotes   String?
-  agoraRoomId  String?
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
-  age          Int?
-  reason       String?
-  desiredDate  String?
-  timeSlot     String?
-  feedback     ConsultationFeedback?
+  examType      String?
+  prepDuration  String?
+  studyPlace    String?
+  isFullTime    Boolean?
+  knowsService  Boolean?
+  scheduledAt   DateTime?
+  consultType   ConsultationType      @default(PHONE)
+  status        ConsultationStatus    @default(PENDING)
+  userId        String?
+  adminNotes    String?
+  agoraRoomId   String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  age           Int?
+  reason        String?
+  desiredDate   String?
+  timeSlot      String?
+  feedback      ConsultationFeedback?
 
   user User? @relation(fields: [userId], references: [id])
 }
@@ -380,8 +407,8 @@ model WeeklyPlan {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  user        User              @relation(fields: [userId], references: [id])
-  monthlyGoal MonthlyGoal?      @relation(fields: [monthlyGoalId], references: [id])
+  user        User             @relation(fields: [userId], references: [id])
+  monthlyGoal MonthlyGoal?     @relation(fields: [monthlyGoalId], references: [id])
   tasks       WeeklyPlanTask[]
 
   @@unique([userId, weekStart])

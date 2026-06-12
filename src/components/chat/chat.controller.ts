@@ -19,6 +19,7 @@ import {
   ReplyMessageInput,
   UpdateChatStatusInput,
   GetMessagesInput,
+  SendRoomMessageInput,
 } from '../../libs/dto/chat/chat.input';
 
 @Controller('chat')
@@ -38,9 +39,19 @@ export class ChatController {
 
   @UseGuards(AuthGuard)
   @Get('me')
-  public async getMyMessages(@AuthUser('userId') userId: string) {
-    console.log('GET: getMyMessages');
-    return await this.chatService.getMyMessages(userId);
+  public async getMyRoom(@AuthUser('userId') userId: string) {
+    console.log('GET: getMyRoom');
+    return await this.chatService.getMyRoom(userId);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('me/messages')
+  public async sendMyRoomMessage(
+    @AuthUser('userId') userId: string,
+    @Body() input: SendRoomMessageInput,
+  ) {
+    console.log('POST: sendMyRoomMessage');
+    return await this.chatService.sendMyRoomMessage(userId, input);
   }
 
   @UseGuards(AuthGuard)
@@ -55,6 +66,52 @@ export class ChatController {
   }
 
   // ════════════ ADMIN / STAFF (manager) ════════════
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('rooms')
+  public async getRooms() {
+    console.log('GET: getRooms');
+    return await this.chatService.getRooms();
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('rooms/:userId')
+  public async getUserRoom(
+    @AuthUser('userId') readerId: string,
+    @Param('userId') userId: string,
+  ) {
+    console.log('GET: getUserRoom');
+    return await this.chatService.getUserRoom(userId, readerId);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('rooms/:userId/messages')
+  public async sendManagerRoomMessage(
+    @AuthUser('userId') adminId: string,
+    @Param('userId') userId: string,
+    @Body() input: SendRoomMessageInput,
+  ) {
+    console.log('POST: sendManagerRoomMessage');
+    return await this.chatService.sendManagerRoomMessage(
+      adminId,
+      userId,
+      input,
+    );
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('rooms/:userId/read')
+  public async markRoomRead(
+    @AuthUser('userId') readerId: string,
+    @Param('userId') userId: string,
+  ) {
+    console.log('POST: markRoomRead');
+    return await this.chatService.markRoomRead(userId, readerId);
+  }
+
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get()
