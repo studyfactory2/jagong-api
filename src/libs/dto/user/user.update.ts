@@ -16,6 +16,10 @@ export class UpdateMyProfileInput {
 
   @IsOptional()
   @IsString()
+  residenceArea?: string;
+
+  @IsOptional()
+  @IsString()
   @Length(4, 4)
   password?: string;
 }
@@ -33,6 +37,10 @@ export class UpdateUserInput {
   @IsOptional()
   @IsString()
   phone?: string;
+
+  @IsOptional()
+  @IsString()
+  residenceArea?: string;
 
   @IsOptional()
   @IsString()

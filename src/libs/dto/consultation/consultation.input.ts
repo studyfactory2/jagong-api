@@ -25,6 +25,10 @@ export class CreateConsultationInput {
 
   @IsOptional()
   @IsString()
+  residenceArea?: string;
+
+  @IsOptional()
+  @IsString()
   examType?: string;
 
   @IsOptional()

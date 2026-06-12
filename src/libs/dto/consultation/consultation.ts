@@ -5,6 +5,7 @@ export class ConsultationDto {
   userId?: string | null;
   name: string;
   phone: string;
+  residenceArea?: string | null;
   examType?: string | null;
   prepDuration?: string | null;
   studyPlace?: string | null;

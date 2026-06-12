@@ -16,6 +16,7 @@ export class UserDto {
   examType?: string | null;
   prepDuration?: string | null;
   phone?: string | null;
+  residenceArea?: string | null;
   email?: string | null;
   notes?: string | null;
   isActive: boolean;

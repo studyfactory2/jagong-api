@@ -70,6 +70,10 @@ export class PreRegisterInput {
 
   @IsOptional()
   @IsString()
+  residenceArea?: string;
+
+  @IsOptional()
+  @IsString()
   examType?: string;
 
   @IsOptional()

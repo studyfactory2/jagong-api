@@ -101,6 +101,7 @@ model User {
   age       Int?
   examType  String?
   prepDuration String?
+  residenceArea String?
   phone     String?
   notes     String?
   isActive  Boolean   @default(true)
@@ -250,6 +251,7 @@ model Consultation {
   id           String             @id @default(uuid())
   name         String
   phone        String
+  residenceArea String?
   examType     String?
   prepDuration String?
   studyPlace   String?

@@ -28,6 +28,7 @@ export class ConsultationService {
     const data: Prisma.ConsultationCreateInput = {
       name: input.name,
       phone: input.phone,
+      residenceArea: input.residenceArea ?? null,
       age: input.age ?? null,
       examType: input.examType ?? null,
       prepDuration: input.studyPeriod ?? null, // 공부한 기간
