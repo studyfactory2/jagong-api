@@ -149,13 +149,31 @@ export class LeaveService {
 
   // ════════════ ADMIN / STAFF ════════════
   public async getLeaves(input: GetLeavesInput) {
-    const { status, branchId, date } = input;
+    const { status, branchId, date, text } = input;
     const { page, limit, skip } = pagination(input);
 
     const where: Prisma.LeaveRequestWhereInput = {};
     if (status) where.status = status;
     if (date) where.date = new Date(date);
-    if (branchId) where.user = { branchId };
+    if (branchId) {
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : []),
+        { user: { branchId } },
+      ];
+    }
+    if (text) {
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : []),
+        {
+          OR: [
+            { reason: { contains: text, mode: 'insensitive' } },
+            { user: { name: { contains: text, mode: 'insensitive' } } },
+            { user: { phone: { contains: text, mode: 'insensitive' } } },
+            { user: { examType: { contains: text, mode: 'insensitive' } } },
+          ],
+        },
+      ];
+    }
 
     const [list, total] = await this.prisma.$transaction([
       this.prisma.leaveRequest.findMany({

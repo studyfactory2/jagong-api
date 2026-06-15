@@ -41,6 +41,27 @@ export class UsersService {
     return rest;
   }
 
+  private buildUserSearchWhere(input: {
+    branchId?: string;
+    role?: Role;
+    text?: string;
+  }): Prisma.UserWhereInput {
+    const where: Prisma.UserWhereInput = {};
+
+    if (input.branchId) where.branchId = input.branchId;
+    if (input.role) where.role = input.role;
+    if (input.text) {
+      where.OR = [
+        { name: { contains: input.text, mode: 'insensitive' } },
+        { phone: { contains: input.text, mode: 'insensitive' } },
+        { examType: { contains: input.text, mode: 'insensitive' } },
+        { residenceArea: { contains: input.text, mode: 'insensitive' } },
+      ];
+    }
+
+    return where;
+  }
+
   public async login(
     input: LoginInput,
   ): Promise<{ token: string; user: UserDto }> {
@@ -284,18 +305,7 @@ export class UsersService {
     input: GetUsersInput,
   ): Promise<PaginatedResult<UserDto>> {
     const { page, limit, skip } = pagination(input);
-    const where: Prisma.UserWhereInput = {};
-
-    if (input.branchId) where.branchId = input.branchId;
-    if (input.role) where.role = input.role;
-    if (input.text) {
-      where.OR = [
-        { name: { contains: input.text, mode: 'insensitive' } },
-        { phone: { contains: input.text, mode: 'insensitive' } },
-        { examType: { contains: input.text, mode: 'insensitive' } },
-        { residenceArea: { contains: input.text, mode: 'insensitive' } },
-      ];
-    }
+    const where = this.buildUserSearchWhere(input);
 
     const [list, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
@@ -310,6 +320,79 @@ export class UsersService {
 
     const cleanList = list.map((user) => this.excludePassword(user));
     return paginated(cleanList, total, page, limit);
+  }
+
+  public async getAllMembers(input: GetUsersInput): Promise<UserDto[]> {
+    const where = this.buildUserSearchWhere({
+      ...input,
+      role: Role.MEMBER,
+    });
+
+    const list = await this.prisma.user.findMany({
+      where,
+      include: { branch: true },
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+      take: 1000,
+    });
+
+    return list.map((user) => this.excludePassword(user));
+  }
+
+  public async getAdminStats(): Promise<{
+    activeMembers: number;
+    totalMembers: number;
+    pendingConsultations: number;
+    paid: number;
+    pendingLeaves: number;
+    unanswered: number;
+    working: number;
+  }> {
+    const [
+      activeMembers,
+      totalMembers,
+      pendingConsultations,
+      paid,
+      pendingLeaves,
+      unanswered,
+      workingRows,
+    ] = await this.prisma.$transaction([
+      this.prisma.user.count({
+        where: { role: Role.MEMBER, isActive: true },
+      }),
+      this.prisma.user.count({
+        where: { role: Role.MEMBER },
+      }),
+      this.prisma.consultation.count({
+        where: { status: 'PENDING' },
+      }),
+      this.prisma.payment.count({
+        where: { status: 'PAID' },
+      }),
+      this.prisma.leaveRequest.count({
+        where: { status: 'PENDING' },
+      }),
+      this.prisma.chatRoomMessage.count({
+        where: {
+          isRead: false,
+          sender: { role: Role.MEMBER },
+        },
+      }),
+      this.prisma.camSession.findMany({
+        where: { leftAt: null },
+        select: { userId: true },
+        distinct: ['userId'],
+      }),
+    ]);
+
+    return {
+      activeMembers,
+      totalMembers,
+      pendingConsultations,
+      paid,
+      pendingLeaves,
+      unanswered,
+      working: workingRows.length,
+    };
   }
 
   public async updateUser(

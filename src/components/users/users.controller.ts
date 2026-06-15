@@ -102,6 +102,22 @@ export class UsersController {
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
+  @Get('admin-stats')
+  public async getAdminStats() {
+    console.log('GET: getAdminStats');
+    return await this.usersService.getAdminStats();
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('members/all')
+  public async getAllMembers(@Query() input: GetUsersInput) {
+    console.log('GET: getAllMembers');
+    return await this.usersService.getAllMembers(input);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
   @Get()
   public async getUsers(@Query() input: GetUsersInput) {
     console.log('GET: getUsers');

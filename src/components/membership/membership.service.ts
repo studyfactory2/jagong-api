@@ -160,6 +160,15 @@ export class MembershipService {
     const where: Prisma.PaymentWhereInput = {};
     if (input.status) where.status = input.status;
     if (input.userId) where.userId = input.userId;
+    if (input.text) {
+      where.OR = [
+        { depositorName: { contains: input.text, mode: 'insensitive' } },
+        { pgTxId: { contains: input.text, mode: 'insensitive' } },
+        { adminMemo: { contains: input.text, mode: 'insensitive' } },
+        { user: { name: { contains: input.text, mode: 'insensitive' } } },
+        { user: { phone: { contains: input.text, mode: 'insensitive' } } },
+      ];
+    }
 
     const [payments, total] = await this.prisma.$transaction([
       this.prisma.payment.findMany({

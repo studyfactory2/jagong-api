@@ -63,4 +63,8 @@ export class GetPaymentsInput extends PaginationQuery {
   @IsOptional()
   @IsString()
   userId?: string;
+
+  @IsOptional()
+  @IsString()
+  text?: string;
 }

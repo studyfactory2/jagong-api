@@ -39,6 +39,10 @@ export class GetLeavesInput extends PaginationQuery {
   @IsOptional()
   @IsDateString()
   date?: string;
+
+  @IsOptional()
+  @IsString()
+  text?: string;
 }
 
 export class LeaveCalendarQuery {
