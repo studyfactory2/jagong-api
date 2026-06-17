@@ -9,22 +9,25 @@ import {
 } from 'class-validator';
 
 export class JoinCamInput {
+  @IsOptional()
   @IsInt()
   @Min(0)
-  slot: number;
+  slot?: number;
 }
 
 export class LeaveCamInput {
+  @IsOptional()
   @IsInt()
   @Min(0)
-  slot: number;
+  slot?: number;
 }
 
 //MediaPipe
 export class AlertInput {
+  @IsOptional()
   @IsInt()
   @Min(0)
-  slot: number;
+  slot?: number;
 
   @IsNotEmpty()
   @IsString()

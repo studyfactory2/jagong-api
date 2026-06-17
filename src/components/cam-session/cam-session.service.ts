@@ -29,6 +29,8 @@ const ALLOWED_ALERT_TYPES = [
   'MULTIPLE_PEOPLE',
 ] as const;
 
+const DAILY_WORK_ROOM_SLOT = 0;
+
 @Injectable()
 export class CamSessionService {
   constructor(
@@ -45,32 +47,35 @@ export class CamSessionService {
 
   // ════════════ USER (student) ════════════
 
-  // Join the study room for a period.
-  public async join(userId: string, slot: number): Promise<CamSessionDto> {
-    await this.ensureJoinableSlot(slot);
-
+  // Join the work room for the day. The camera session is no longer tied to
+  // a single period; slot 0 means "daily work-room presence".
+  public async join(userId: string, slot?: number): Promise<CamSessionDto> {
     const date = this.today();
+    const now = new Date();
 
-    // Open (or re-open) the cam session for this period.
+    // Open (or re-open) today's all-day cam session.
     const session = await this.prisma.camSession.upsert({
-      where: { userId_date_slot: { userId, date, slot } },
+      where: {
+        userId_date_slot: {
+          userId,
+          date,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+      },
       create: {
         userId,
         date,
-        slot,
-        joinedAt: new Date(),
+        slot: DAILY_WORK_ROOM_SLOT,
+        joinedAt: now,
         attendanceStatus: 'PRESENT',
       },
-      update: { leftAt: null }, // rejoined → mark them back in
+      update: {
+        leftAt: null,
+        attendanceStatus: 'PRESENT',
+      },
     });
 
-    // Auto-attendance: being on cam = PRESENT (대표님 rule: 출석 자동 기록).
-    // Only set on first create so a manager's manual edit is never overwritten.
-    await this.prisma.attendance.upsert({
-      where: { userId_date_slot: { userId, date, slot } },
-      create: { userId, date, slot, status: 'PRESENT' },
-      update: {},
-    });
+    await this.markAttendanceIfStudySlot(userId, date, slot);
 
     // Push the live "joined the room" event to every manager's grid.
     this.events.markWorking(userId);
@@ -79,11 +84,17 @@ export class CamSessionService {
     return session;
   }
 
-  // Leave the study room for a period.
-  public async leave(userId: string, slot: number): Promise<CamSessionDto> {
+  // Leave the all-day work room.
+  public async leave(userId: string, slot?: number): Promise<CamSessionDto> {
     const date = this.today();
     const session = await this.prisma.camSession.findUnique({
-      where: { userId_date_slot: { userId, date, slot } },
+      where: {
+        userId_date_slot: {
+          userId,
+          date,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+      },
     });
     if (!session) {
       throw new NotFoundException('참여 중인 세션이 없습니다');
@@ -94,7 +105,10 @@ export class CamSessionService {
     });
 
     this.events.markNotWorking(userId);
-    this.events.emitToAdmins('cam:leave', { userId, slot });
+    this.events.emitToAdmins('cam:leave', {
+      userId,
+      slot: slot ?? DAILY_WORK_ROOM_SLOT,
+    });
 
     return updated;
   }
@@ -113,7 +127,13 @@ export class CamSessionService {
     }
 
     const session = await this.prisma.camSession.findUnique({
-      where: { userId_date_slot: { userId, date, slot } },
+      where: {
+        userId_date_slot: {
+          userId,
+          date,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+      },
     });
     if (!session) {
       throw new NotFoundException('참여 중인 세션이 없습니다');
@@ -138,7 +158,7 @@ export class CamSessionService {
     // Push the 자리비움 alert to managers in real time (attendance stays PRESENT).
     this.events.emitToAdmins('cam:alert', {
       userId,
-      slot,
+      slot: slot ?? DAILY_WORK_ROOM_SLOT,
       alertType,
       alertCount: updated.alertCount,
     });
@@ -261,12 +281,13 @@ export class CamSessionService {
     };
   }
 
-  // The monitoring grid: who's in each period, with their alert counts.
+  // The monitoring grid: who is currently present in the all-day work room.
   public async getSessions(input: GetSessionsInput): Promise<CamSessionDto[]> {
     const { date, branchId } = input;
 
     const where: Prisma.CamSessionWhereInput = {
       date: date ? new Date(date) : this.today(),
+      slot: DAILY_WORK_ROOM_SLOT,
     };
     if (branchId) where.user = { branchId };
 
@@ -276,7 +297,7 @@ export class CamSessionService {
         user: { select: { id: true, name: true, branchId: true } },
         alerts: true,
       },
-      orderBy: [{ slot: 'asc' }, { joinedAt: 'asc' }],
+      orderBy: [{ joinedAt: 'asc' }],
     });
   }
 
@@ -327,18 +348,30 @@ export class CamSessionService {
     return warning;
   }
 
-  private async ensureJoinableSlot(slot: number): Promise<void> {
+  private async markAttendanceIfStudySlot(
+    userId: string,
+    date: Date,
+    slot?: number,
+  ): Promise<void> {
+    if (!slot || slot <= DAILY_WORK_ROOM_SLOT) {
+      return;
+    }
+
     const timetable = await this.prisma.timetable.findUnique({
       where: { slot },
       select: { isBreak: true },
     });
 
-    if (!timetable) {
-      throw new BadRequestException('존재하지 않는 교시입니다.');
+    if (!timetable || timetable.isBreak) {
+      return;
     }
 
-    if (timetable.isBreak) {
-      throw new BadRequestException('쉬는시간에는 입장할 수 없습니다.');
-    }
+    // Auto-attendance: camera presence can mark the current study period as
+    // PRESENT, but we do not overwrite a manager's manual correction.
+    await this.prisma.attendance.upsert({
+      where: { userId_date_slot: { userId, date, slot } },
+      create: { userId, date, slot, status: 'PRESENT' },
+      update: {},
+    });
   }
 }
