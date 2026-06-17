@@ -28,3 +28,11 @@ export class CamWarningDto {
   message: string;
   createdAt: Date;
 }
+
+export class CamTokenDto {
+  token: string;
+  url: string;
+  room: string;
+  identity: string;
+  canPublish: boolean;
+}

@@ -1,5 +1,6 @@
 import { Controller, Post, Get, Body, Query, UseGuards } from '@nestjs/common';
 import { CamSessionService } from './cam-session.service';
+import { AuthGuard } from '../auth/guards/auth.guard';
 import { MembershipGuard } from '../auth/guards/membership.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
@@ -9,6 +10,7 @@ import {
   JoinCamInput,
   LeaveCamInput,
   AlertInput,
+  CamTokenInput,
   GetSessionsInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
@@ -16,6 +18,16 @@ import {
 @Controller('cam')
 export class CamSessionController {
   constructor(private readonly camSessionService: CamSessionService) {}
+
+  @UseGuards(AuthGuard)
+  @Post('token')
+  public async issueCamToken(
+    @AuthUser('userId') userId: string,
+    @Body() input: CamTokenInput = {},
+  ) {
+    console.log('POST: issueCamToken');
+    return await this.camSessionService.issueCamToken(userId, input);
+  }
 
   // ════════════ USER (student) ════════════
   @UseGuards(MembershipGuard)

@@ -46,6 +46,12 @@ export class GetSessionsInput {
   branchId?: string;
 }
 
+export class CamTokenInput {
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
+}
+
 export class WarnStudentInput {
   @IsNotEmpty()
   @IsUUID()

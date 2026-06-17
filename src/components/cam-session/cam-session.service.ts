@@ -1,12 +1,15 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
   AlertInput,
+  CamTokenInput,
   GetSessionsInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
@@ -14,6 +17,7 @@ import {
   CamSessionDto,
   CamAlertDto,
   CamWarningDto,
+  CamTokenDto,
 } from '../../libs/dto/cam-session/cam-session';
 import { EventsGateway } from '../realtime/events.gateway';
 
@@ -143,6 +147,119 @@ export class CamSessionService {
   }
 
   // ════════════ ADMIN / STAFF (manager) ════════════
+
+  public async issueCamToken(
+    userId: string,
+    input: CamTokenInput = {},
+  ): Promise<CamTokenDto> {
+    console.log('issue cam token');
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        branchId: true,
+        isActive: true,
+        membershipEnd: true,
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw new NotFoundException('사용자를 찾을 수 없습니다.');
+    }
+
+    const isAdmin = user.role === Role.ADMIN;
+    const isStaff = user.role === Role.STAFF;
+    const isManager = isAdmin || isStaff;
+
+    const room = isAdmin ? (input.branchId ?? user.branchId) : user.branchId;
+    if (!room) {
+      throw new BadRequestException('소속 지점이 없어 입장할 수 없습니다.');
+    }
+
+    if (isStaff && input.branchId && input.branchId !== user.branchId) {
+      throw new ForbiddenException('담당 지점의 작업장만 확인할 수 있습니다.');
+    }
+
+    if (!isManager) {
+      const active = user.membershipEnd && user.membershipEnd >= new Date();
+      if (!active) {
+        throw new ForbiddenException('이용권이 만료되어 입장할 수 없습니다.');
+      }
+    }
+
+    const canPublish = !isManager;
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+    const url = process.env.LIVEKIT_URL ?? '';
+
+    if (!apiKey || !apiSecret || !url) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new InternalServerErrorException(
+          'LiveKit 설정이 누락되었습니다.',
+        );
+      }
+
+      console.log(
+        'LIVEKIT stub: set LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET to enable real tokens',
+      );
+      return {
+        token: `stub.${user.id}.${room}`,
+        url,
+        room,
+        identity: user.id,
+        canPublish,
+      };
+    }
+
+    const pkg: string = 'livekit-server-sdk';
+    const { AccessToken } = (await import(pkg)) as {
+      AccessToken: new (
+        apiKey: string,
+        apiSecret: string,
+        options: {
+          identity: string;
+          name?: string;
+          metadata?: string;
+          ttl?: string;
+        },
+      ) => {
+        addGrant: (grant: {
+          roomJoin: boolean;
+          room: string;
+          canPublish: boolean;
+          canSubscribe: boolean;
+          canPublishData: boolean;
+        }) => void;
+        toJwt: () => Promise<string>;
+      };
+    };
+
+    const token = new AccessToken(apiKey, apiSecret, {
+      identity: user.id,
+      name: user.name,
+      metadata: JSON.stringify({ role: user.role }),
+      ttl: '15h',
+    });
+
+    token.addGrant({
+      roomJoin: true,
+      room,
+      canPublish,
+      canSubscribe: true,
+      canPublishData: true,
+    });
+
+    return {
+      token: await token.toJwt(),
+      url,
+      room,
+      identity: user.id,
+      canPublish,
+    };
+  }
 
   // The monitoring grid: who's in each period, with their alert counts.
   public async getSessions(input: GetSessionsInput): Promise<CamSessionDto[]> {
