@@ -26,9 +26,54 @@ export class ConsultationService {
   // 입사상담예약 폼 제출 (전화/화상/질문/바로시작)
   public async createConsultation(input: CreateConsultationInput) {
     console.log('create consultation');
+    const phone = input.phone.trim();
+    const name = input.name.trim();
+
+    const activeDuplicate = await this.prisma.consultation.findFirst({
+      where: {
+        phone,
+        status: { in: ['PENDING', 'CONFIRMED'] },
+      },
+      select: {
+        id: true,
+        status: true,
+        desiredDate: true,
+        timeSlot: true,
+      },
+    });
+
+    if (activeDuplicate) {
+      throw new BadRequestException(
+        '이미 신청된 상담이 있습니다. 예약 변경은 관리자에게 문의해주세요.',
+      );
+    }
+
+    const consultType = input.type ?? 'PHONE';
+    if (
+      input.date &&
+      input.timeSlot &&
+      (consultType === 'PHONE' || consultType === 'VIDEO')
+    ) {
+      const takenSlot = await this.prisma.consultation.findFirst({
+        where: {
+          desiredDate: input.date,
+          timeSlot: input.timeSlot,
+          consultType: { in: ['PHONE', 'VIDEO'] },
+          status: { in: ['PENDING', 'CONFIRMED'] },
+        },
+        select: { id: true },
+      });
+
+      if (takenSlot) {
+        throw new BadRequestException(
+          '이미 예약된 상담 시간입니다. 다른 시간을 선택해주세요.',
+        );
+      }
+    }
+
     const data: Prisma.ConsultationCreateInput = {
-      name: input.name,
-      phone: input.phone,
+      name,
+      phone,
       residenceArea: input.residenceArea ?? null,
       age: input.age ?? null,
       examType: input.examType ?? null,
@@ -38,7 +83,7 @@ export class ConsultationService {
       reason: input.reason ?? null,
       desiredDate: input.date ?? null,
       timeSlot: input.timeSlot ?? null,
-      consultType: input.type ?? 'PHONE',
+      consultType,
     };
     return await this.prisma.consultation.create({ data });
   }
@@ -51,7 +96,7 @@ export class ConsultationService {
     const booked = await this.prisma.consultation.findMany({
       where: {
         desiredDate: date,
-        status: { not: 'CANCELLED' },
+        status: { in: ['PENDING', 'CONFIRMED'] },
         consultType: { in: ['PHONE', 'VIDEO'] },
       },
       select: { timeSlot: true },
