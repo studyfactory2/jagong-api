@@ -138,7 +138,7 @@ export class PaymentGatewayService {
           headers: {
             Authorization: `PortOne ${secret}`,
             'Content-Type': 'application/json',
-            'Idempotency-Key': `"${this.idempotencyKey(params)}"`,
+            'Idempotency-Key': this.idempotencyKey(params),
           },
           body: JSON.stringify({
             reason: params.reason ?? '회원 환불',
@@ -170,7 +170,7 @@ export class PaymentGatewayService {
   }
 
   private idempotencyKey(params: CancelParams): string {
-    return `refund-${params.paymentId}-${params.amount}`;
+    return `"refund-${params.paymentId}-${params.amount}"`;
   }
 
   private async safeError(res: Response): Promise<string> {

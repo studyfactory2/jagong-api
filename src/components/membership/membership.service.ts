@@ -117,10 +117,6 @@ export class MembershipService {
       amount: payment.amount,
     });
     if (!verified.ok) {
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: { status: 'FAILED' },
-      });
       throw new BadRequestException('결제 승인에 실패했습니다.');
     }
 
