@@ -204,7 +204,18 @@ export class ConsultationService {
     if (input.scheduledAt !== undefined) {
       data.scheduledAt = input.scheduledAt ? new Date(input.scheduledAt) : null;
     }
-    if (input.meetingLink !== undefined) data.agoraRoomId = input.meetingLink;
+    const meetingLink =
+      input.meetingLink !== undefined ? input.meetingLink.trim() : undefined;
+    if (meetingLink !== undefined) data.agoraRoomId = meetingLink || null;
+
+    if (input.status === 'CONFIRMED' && found.consultType === 'VIDEO') {
+      const finalMeetingLink = meetingLink ?? found.agoraRoomId ?? '';
+      if (!finalMeetingLink.trim()) {
+        throw new BadRequestException(
+          '화상상담 확정에는 상담 링크가 필요합니다.',
+        );
+      }
+    }
 
     const updated = await this.prisma.consultation.update({
       where: { id },
