@@ -41,6 +41,42 @@ export class UsersService {
     return rest;
   }
 
+  private normalizePhone(phone?: string | null): string {
+    return (phone ?? '').replace(/\D/g, '');
+  }
+
+  private cleanPhone(phone?: string | null): string | null {
+    const trimmed = phone?.trim();
+    return trimmed ? trimmed : null;
+  }
+
+  private async assertPhoneAvailable(
+    phone?: string | null,
+    exceptUserId?: string,
+  ): Promise<void> {
+    const normalized = this.normalizePhone(phone);
+    if (!normalized) return;
+
+    const users = await this.prisma.user.findMany({
+      where: {
+        id: exceptUserId ? { not: exceptUserId } : undefined,
+        phone: { not: null },
+        OR: [{ isActive: true }, { password: '' }],
+      },
+      select: { id: true, name: true, phone: true },
+    });
+
+    const duplicate = users.find(
+      (user) => this.normalizePhone(user.phone) === normalized,
+    );
+
+    if (duplicate) {
+      throw new BadRequestException(
+        `이미 등록된 연락처입니다. (${duplicate.name})`,
+      );
+    }
+  }
+
   private buildUserSearchWhere(input: {
     branchId?: string;
     role?: Role;
@@ -150,10 +186,17 @@ export class UsersService {
     userId: string,
     input: UpdateMyProfileInput,
   ): Promise<UserDto> {
-    const data = { ...input };
+    const data: Omit<UpdateMyProfileInput, 'phone'> & {
+      phone?: string | null;
+    } = { ...input };
 
-    if (data.password) {
-      data.password = await this.authService.hashPassword(data.password);
+    if (input.phone !== undefined) {
+      await this.assertPhoneAvailable(input.phone, userId);
+      data.phone = this.cleanPhone(input.phone);
+    }
+
+    if (input.password) {
+      data.password = await this.authService.hashPassword(input.password);
     }
 
     const response = await this.prisma.user.update({
@@ -225,6 +268,7 @@ export class UsersService {
       prepDuration,
       notes,
     } = input;
+    const finalPhone = this.cleanPhone(phone);
 
     const exists = await this.prisma.user.findFirst({
       where: { name, branchId },
@@ -244,12 +288,15 @@ export class UsersService {
       throw new NotFoundException('상담 예약을 찾을 수 없습니다');
     }
 
+    const phoneForUser = finalPhone ?? this.cleanPhone(consultation?.phone);
+    await this.assertPhoneAvailable(phoneForUser);
+
     const response = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
           name,
           branchId,
-          phone: phone ?? consultation?.phone ?? null,
+          phone: phoneForUser,
           residenceArea: residenceArea ?? consultation?.residenceArea ?? null,
           age: age ?? consultation?.age ?? null,
           examType: examType ?? consultation?.examType ?? null,
@@ -276,6 +323,7 @@ export class UsersService {
 
   public async createStaff(input: CreateStaffInput): Promise<UserDto> {
     const { name, password, role, branchId, phone } = input;
+    const finalPhone = this.cleanPhone(phone);
 
     const exists = await this.prisma.user.findFirst({
       where: { name, branchId },
@@ -285,6 +333,8 @@ export class UsersService {
       throw new BadRequestException('이미 존재하는 이름입니다');
     }
 
+    await this.assertPhoneAvailable(finalPhone);
+
     const hashedPassword = await this.authService.hashPassword(password);
 
     const response = await this.prisma.user.create({
@@ -293,7 +343,7 @@ export class UsersService {
         password: hashedPassword,
         role,
         branchId,
-        phone,
+        phone: finalPhone,
         isActive: true,
       },
     });
@@ -399,9 +449,18 @@ export class UsersService {
     userId: string,
     input: UpdateUserInput,
   ): Promise<UserDto> {
+    const data: Omit<UpdateUserInput, 'phone'> & { phone?: string | null } = {
+      ...input,
+    };
+
+    if (input.phone !== undefined) {
+      await this.assertPhoneAvailable(input.phone, userId);
+      data.phone = this.cleanPhone(input.phone);
+    }
+
     const response = await this.prisma.user.update({
       where: { id: userId },
-      data: { ...input },
+      data,
       include: { branch: true },
     });
 
