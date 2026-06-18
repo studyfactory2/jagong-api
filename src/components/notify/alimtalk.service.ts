@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+} from '@nestjs/common';
 
 type ConfirmParams = {
   phone: string;
@@ -9,34 +13,37 @@ type ConfirmParams = {
   link?: string;
 };
 
+type AlimtalkResult = {
+  ok: boolean;
+  stub?: boolean;
+};
+
+type SolapiConfig = {
+  apiKey?: string;
+  apiSecret?: string;
+  pfId?: string;
+  sender?: string;
+  templatePhone?: string;
+  templateVideo?: string;
+};
+
 @Injectable()
 export class AlimtalkService {
-  public async sendConsultationConfirm(params: ConfirmParams) {
+  public assertConsultationConfirmReady(params: ConfirmParams): void {
+    this.buildConfirmMessage(params);
+  }
+
+  public async sendConsultationConfirm(
+    params: ConfirmParams,
+  ): Promise<AlimtalkResult> {
     console.log('send consultation confirm alimtalk');
 
-    const apiKey = process.env.SOLAPI_API_KEY;
-    const apiSecret = process.env.SOLAPI_API_SECRET;
-    const pfId = process.env.SOLAPI_PF_ID;
-    const sender = process.env.SOLAPI_SENDER;
-    const templatePhone = process.env.SOLAPI_TEMPLATE_CONFIRM_PHONE;
-    const templateVideo = process.env.SOLAPI_TEMPLATE_CONFIRM_VIDEO;
+    const { to, templateId, variables, config } =
+      this.buildConfirmMessage(params);
 
-    const isVideo = !!params.link;
-    const templateId = isVideo ? templateVideo : templatePhone;
-    const variables: Record<string, string> = {
-      '#{이름}': params.name,
-      '#{날짜}': params.date,
-      '#{시간}': params.time,
-      '#{상담방식}': params.method,
-    };
-
-    if (isVideo) {
-      variables['#{링크}'] = params.link;
-    }
-
-    if (!apiKey || !apiSecret || !pfId || !sender || !templateId) {
+    if (this.hasMissingConfig(config, templateId)) {
       console.log('[Alimtalk STUB] confirm ->', {
-        to: params.phone,
+        to,
         templateId: templateId ?? '(none)',
         variables,
       });
@@ -54,22 +61,97 @@ export class AlimtalkService {
         };
       };
 
-      const messageService = new mod.SolapiMessageService(apiKey, apiSecret);
+      const messageService = new mod.SolapiMessageService(
+        config.apiKey as string,
+        config.apiSecret as string,
+      );
       await messageService.send({
-        to: params.phone,
-        from: sender,
+        to,
+        from: config.sender,
         kakaoOptions: {
-          pfId,
+          pfId: config.pfId,
           templateId,
           variables,
         },
       });
 
-      console.log('[Alimtalk] confirm sent ->', params.phone);
+      console.log('[Alimtalk] confirm sent ->', to);
       return { ok: true };
     } catch (err) {
       console.error('[Alimtalk] send failed', err);
       return { ok: false };
     }
+  }
+
+  private buildConfirmMessage(params: ConfirmParams): {
+    to: string;
+    templateId?: string;
+    variables: Record<string, string>;
+    config: SolapiConfig;
+  } {
+    const config = this.getConfig();
+    const isVideo = !!params.link?.trim() || params.method.includes('화상');
+    const templateId = isVideo ? config.templateVideo : config.templatePhone;
+    const to = this.normalizePhone(params.phone);
+
+    if (!to) {
+      throw new BadRequestException('알림톡을 보낼 연락처가 없습니다.');
+    }
+
+    if (isVideo && !params.link?.trim()) {
+      throw new BadRequestException(
+        '화상상담 알림톡에는 상담 링크가 필요합니다.',
+      );
+    }
+
+    const variables: Record<string, string> = {
+      '#{이름}': params.name,
+      '#{날짜}': params.date,
+      '#{시간}': params.time,
+      '#{상담방식}': params.method,
+    };
+
+    if (isVideo) {
+      variables['#{링크}'] = params.link as string;
+    }
+
+    if (this.hasMissingConfig(config, templateId)) {
+      this.assertStubAllowed();
+    }
+
+    return { to, templateId, variables, config };
+  }
+
+  private getConfig(): SolapiConfig {
+    return {
+      apiKey: process.env.SOLAPI_API_KEY,
+      apiSecret: process.env.SOLAPI_API_SECRET,
+      pfId: process.env.SOLAPI_PF_ID,
+      sender: process.env.SOLAPI_SENDER,
+      templatePhone: process.env.SOLAPI_TEMPLATE_CONFIRM_PHONE,
+      templateVideo: process.env.SOLAPI_TEMPLATE_CONFIRM_VIDEO,
+    };
+  }
+
+  private hasMissingConfig(config: SolapiConfig, templateId?: string): boolean {
+    return Boolean(
+      !config.apiKey ||
+      !config.apiSecret ||
+      !config.pfId ||
+      !config.sender ||
+      !templateId,
+    );
+  }
+
+  private assertStubAllowed(): void {
+    if (process.env.NODE_ENV === 'production') {
+      throw new InternalServerErrorException(
+        '알림톡 설정이 완료되지 않았습니다. Solapi 환경변수를 확인해주세요.',
+      );
+    }
+  }
+
+  private normalizePhone(phone: string): string {
+    return phone.replace(/\D/g, '');
   }
 }

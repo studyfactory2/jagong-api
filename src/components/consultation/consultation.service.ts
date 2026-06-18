@@ -217,6 +217,21 @@ export class ConsultationService {
       }
     }
 
+    if (
+      input.status === 'CONFIRMED' &&
+      (found.consultType === 'PHONE' || found.consultType === 'VIDEO')
+    ) {
+      const method = found.consultType === 'VIDEO' ? '화상상담' : '전화상담';
+      this.alimtalk.assertConsultationConfirmReady({
+        phone: found.phone,
+        name: found.name,
+        date: this.consultationDateText(input.scheduledAt, found.desiredDate),
+        time: this.consultationTimeText(input.scheduledAt, found.timeSlot),
+        method,
+        link: found.consultType === 'VIDEO' ? (meetingLink ?? found.agoraRoomId ?? '') : '',
+      });
+    }
+
     const updated = await this.prisma.consultation.update({
       where: { id },
       data,
@@ -231,8 +246,14 @@ export class ConsultationService {
       await this.alimtalk.sendConsultationConfirm({
         phone: updated.phone,
         name: updated.name,
-        date: updated.desiredDate ?? '',
-        time: updated.timeSlot ?? '',
+        date: this.consultationDateText(
+          updated.scheduledAt?.toISOString(),
+          updated.desiredDate,
+        ),
+        time: this.consultationTimeText(
+          updated.scheduledAt?.toISOString(),
+          updated.timeSlot,
+        ),
         method,
         link:
           updated.consultType === 'VIDEO' ? (updated.agoraRoomId ?? '') : '',
@@ -240,5 +261,33 @@ export class ConsultationService {
     }
 
     return updated;
+  }
+
+  private consultationDateText(
+    scheduledAt?: string | null,
+    desiredDate?: string | null,
+  ): string {
+    if (!scheduledAt) return desiredDate ?? '';
+    const date = new Date(scheduledAt);
+    if (Number.isNaN(date.getTime())) return desiredDate ?? '';
+    return new Intl.DateTimeFormat('ko-KR', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+    }).format(date);
+  }
+
+  private consultationTimeText(
+    scheduledAt?: string | null,
+    timeSlot?: string | null,
+  ): string {
+    if (!scheduledAt) return timeSlot ?? '';
+    const date = new Date(scheduledAt);
+    if (Number.isNaN(date.getTime())) return timeSlot ?? '';
+    return new Intl.DateTimeFormat('ko-KR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date);
   }
 }
