@@ -18,6 +18,7 @@ import {
   CamAlertDto,
   CamWarningDto,
   CamTokenDto,
+  CamRoomMemberDto,
 } from '../../libs/dto/cam-session/cam-session';
 import { EventsGateway } from '../realtime/events.gateway';
 
@@ -164,6 +165,65 @@ export class CamSessionService {
     });
 
     return alert;
+  }
+
+  // Same-branch member roster for the student group room.
+  // Returns minimal public room data only; admin-level profile/payment details
+  // stay behind the manager endpoints.
+  public async getRoomMembers(userId: string): Promise<CamRoomMemberDto[]> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { branchId: true },
+    });
+
+    if (!user?.branchId) {
+      throw new BadRequestException('소속 지점이 없어 작업장 목록을 볼 수 없습니다.');
+    }
+
+    const [members, liveSessions] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where: {
+          role: Role.MEMBER,
+          isActive: true,
+          branchId: user.branchId,
+        },
+        select: {
+          id: true,
+          name: true,
+        },
+        orderBy: [{ name: 'asc' }],
+      }),
+      this.prisma.camSession.findMany({
+        where: {
+          date: this.today(),
+          slot: DAILY_WORK_ROOM_SLOT,
+          leftAt: null,
+          user: {
+            role: Role.MEMBER,
+            isActive: true,
+            branchId: user.branchId,
+          },
+        },
+        select: {
+          userId: true,
+          joinedAt: true,
+        },
+      }),
+    ]);
+
+    const liveByUser = new Map(
+      liveSessions.map((session) => [session.userId, session]),
+    );
+
+    return members.map((member) => {
+      const live = liveByUser.get(member.id);
+      return {
+        id: member.id,
+        name: member.name,
+        isWorking: Boolean(live),
+        joinedAt: live?.joinedAt ?? null,
+      };
+    });
   }
 
   // ════════════ ADMIN / STAFF (manager) ════════════

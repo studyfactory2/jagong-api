@@ -31,6 +31,13 @@ export class CamSessionController {
 
   // ════════════ USER (student) ════════════
   @UseGuards(MembershipGuard)
+  @Get('room-members')
+  public async getRoomMembers(@AuthUser('userId') userId: string) {
+    console.log('GET: getRoomMembers');
+    return await this.camSessionService.getRoomMembers(userId);
+  }
+
+  @UseGuards(MembershipGuard)
   @Post('join')
   public async join(
     @AuthUser('userId') userId: string,

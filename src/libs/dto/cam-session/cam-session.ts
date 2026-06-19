@@ -36,3 +36,10 @@ export class CamTokenDto {
   identity: string;
   canPublish: boolean;
 }
+
+export class CamRoomMemberDto {
+  id: string;
+  name: string;
+  isWorking: boolean;
+  joinedAt?: Date | null;
+}
