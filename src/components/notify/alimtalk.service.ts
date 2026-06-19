@@ -68,17 +68,20 @@ export class AlimtalkService {
       await messageService.send({
         to,
         from: config.sender,
+        type: 'ATA',
+        text: this.confirmText(params),
         kakaoOptions: {
           pfId: config.pfId,
           templateId,
           variables,
+          disableSms: true,
         },
       });
 
       console.log('[Alimtalk] confirm sent ->', to);
       return { ok: true };
     } catch (err) {
-      console.error('[Alimtalk] send failed', err);
+      console.error('[Alimtalk] send failed', this.errorSummary(err));
       return { ok: false };
     }
   }
@@ -90,7 +93,7 @@ export class AlimtalkService {
     config: SolapiConfig;
   } {
     const config = this.getConfig();
-    const isVideo = !!params.link?.trim() || params.method.includes('화상');
+    const isVideo = params.method === '화상상담' || !!params.link?.trim();
     const templateId = isVideo ? config.templateVideo : config.templatePhone;
     const to = this.normalizePhone(params.phone);
 
@@ -153,5 +156,34 @@ export class AlimtalkService {
 
   private normalizePhone(phone: string): string {
     return phone.replace(/\D/g, '');
+  }
+
+  private confirmText(params: ConfirmParams): string {
+    const lines = [
+      `${params.name}님, 상담 예약이 확정되었습니다.`,
+      `상담일: ${params.date}`,
+      `상담시간: ${params.time}`,
+      `상담방식: ${params.method}`,
+    ];
+
+    if (params.link?.trim()) {
+      lines.push(`상담링크: ${params.link.trim()}`);
+    }
+
+    return lines.join('\n');
+  }
+
+  private errorSummary(err: unknown): unknown {
+    if (err instanceof Error) {
+      return {
+        name: err.name,
+        message: err.message,
+        stack: err.stack,
+        failedMessageList: (err as { failedMessageList?: unknown })
+          .failedMessageList,
+      };
+    }
+
+    return err;
   }
 }

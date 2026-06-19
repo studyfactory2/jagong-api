@@ -198,8 +198,32 @@ export class ConsultationService {
     const found = await this.prisma.consultation.findUnique({ where: { id } });
     if (!found) throw new NotFoundException('상담 예약을 찾을 수 없습니다.');
 
+    if (
+      found.status === 'COMPLETED' &&
+      input.status !== undefined &&
+      input.status !== 'COMPLETED'
+    ) {
+      throw new BadRequestException(
+        '이미 완료된 상담은 다시 확정 상태로 변경할 수 없습니다.',
+      );
+    }
+
+    const isNewConfirmation =
+      input.status === 'CONFIRMED' && found.status !== 'CONFIRMED';
+    const finalConsultType = input.consultType ?? found.consultType;
+
+    console.log('[consultation update debug]', {
+      id,
+      status: input.status,
+      dbType: found.consultType,
+      inputType: input.consultType,
+      finalType: finalConsultType,
+      hasMeetingLink: Boolean(input.meetingLink?.trim() || found.agoraRoomId),
+    });
+
     const data: Prisma.ConsultationUpdateInput = {};
     if (input.status !== undefined) data.status = input.status;
+    if (input.consultType !== undefined) data.consultType = input.consultType;
     if (input.adminNotes !== undefined) data.adminNotes = input.adminNotes;
     if (input.scheduledAt !== undefined) {
       data.scheduledAt = input.scheduledAt ? new Date(input.scheduledAt) : null;
@@ -208,7 +232,7 @@ export class ConsultationService {
       input.meetingLink !== undefined ? input.meetingLink.trim() : undefined;
     if (meetingLink !== undefined) data.agoraRoomId = meetingLink || null;
 
-    if (input.status === 'CONFIRMED' && found.consultType === 'VIDEO') {
+    if (isNewConfirmation && finalConsultType === 'VIDEO') {
       const finalMeetingLink = meetingLink ?? found.agoraRoomId ?? '';
       if (!finalMeetingLink.trim()) {
         throw new BadRequestException(
@@ -218,17 +242,20 @@ export class ConsultationService {
     }
 
     if (
-      input.status === 'CONFIRMED' &&
-      (found.consultType === 'PHONE' || found.consultType === 'VIDEO')
+      isNewConfirmation &&
+      (finalConsultType === 'PHONE' || finalConsultType === 'VIDEO')
     ) {
-      const method = found.consultType === 'VIDEO' ? '화상상담' : '전화상담';
+      const method = finalConsultType === 'VIDEO' ? '화상상담' : '전화상담';
       this.alimtalk.assertConsultationConfirmReady({
         phone: found.phone,
         name: found.name,
         date: this.consultationDateText(input.scheduledAt, found.desiredDate),
         time: this.consultationTimeText(input.scheduledAt, found.timeSlot),
         method,
-        link: found.consultType === 'VIDEO' ? (meetingLink ?? found.agoraRoomId ?? '') : '',
+        link:
+          finalConsultType === 'VIDEO'
+            ? (meetingLink ?? found.agoraRoomId ?? '')
+            : '',
       });
     }
 
@@ -239,7 +266,7 @@ export class ConsultationService {
 
     // 예약 확정 시 알림톡 발송 (전화/화상만)
     if (
-      input.status === 'CONFIRMED' &&
+      isNewConfirmation &&
       (updated.consultType === 'PHONE' || updated.consultType === 'VIDEO')
     ) {
       const method = updated.consultType === 'VIDEO' ? '화상상담' : '전화상담';

@@ -67,6 +67,10 @@ export class UpdateConsultationInput {
   status?: ConsultationStatus;
 
   @IsOptional()
+  @IsEnum(ConsultationType)
+  consultType?: ConsultationType;
+
+  @IsOptional()
   @IsString()
   adminNotes?: string;
 
