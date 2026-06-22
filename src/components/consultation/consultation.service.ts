@@ -162,7 +162,13 @@ export class ConsultationService {
     const [list, total] = await this.prisma.$transaction([
       this.prisma.consultation.findMany({
         where,
-        include: { feedback: true },
+        include: {
+          feedback: true,
+          payments: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+        },
         orderBy: { createdAt: 'desc' },
         skip,
         take: limit,
@@ -211,15 +217,6 @@ export class ConsultationService {
     const isNewConfirmation =
       input.status === 'CONFIRMED' && found.status !== 'CONFIRMED';
     const finalConsultType = input.consultType ?? found.consultType;
-
-    console.log('[consultation update debug]', {
-      id,
-      status: input.status,
-      dbType: found.consultType,
-      inputType: input.consultType,
-      finalType: finalConsultType,
-      hasMeetingLink: Boolean(input.meetingLink?.trim() || found.agoraRoomId),
-    });
 
     const data: Prisma.ConsultationUpdateInput = {};
     if (input.status !== undefined) data.status = input.status;

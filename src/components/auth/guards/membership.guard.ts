@@ -48,14 +48,19 @@ export class MembershipGuard implements CanActivate {
 
     const user = await this.prisma.user.findUnique({
       where: { id: authUser.userId },
-      select: { isActive: true, membershipEnd: true },
+      select: { isActive: true, startDate: true, membershipEnd: true },
     });
 
     if (!user?.isActive) {
       throw new ForbiddenException('활성화된 회원만 이용할 수 있습니다.');
     }
 
-    if (!user.membershipEnd || user.membershipEnd.getTime() <= Date.now()) {
+    const now = Date.now();
+    if (!user.startDate || user.startDate.getTime() > now) {
+      throw new ForbiddenException('이용 시작일부터 이용할 수 있습니다.');
+    }
+
+    if (!user.membershipEnd || user.membershipEnd.getTime() <= now) {
       throw new ForbiddenException('이용권 결제 후 이용할 수 있습니다.');
     }
 

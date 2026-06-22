@@ -177,7 +177,9 @@ export class CamSessionService {
     });
 
     if (!user?.branchId) {
-      throw new BadRequestException('소속 지점이 없어 작업장 목록을 볼 수 없습니다.');
+      throw new BadRequestException(
+        '소속 지점이 없어 작업장 목록을 볼 수 없습니다.',
+      );
     }
 
     const [members, liveSessions] = await this.prisma.$transaction([
@@ -242,6 +244,7 @@ export class CamSessionService {
         role: true,
         branchId: true,
         isActive: true,
+        startDate: true,
         membershipEnd: true,
       },
     });
@@ -264,9 +267,14 @@ export class CamSessionService {
     }
 
     if (!isManager) {
-      const active = user.membershipEnd && user.membershipEnd >= new Date();
+      const now = new Date();
+      const active =
+        user.startDate &&
+        user.membershipEnd &&
+        user.startDate <= now &&
+        user.membershipEnd > now;
       if (!active) {
-        throw new ForbiddenException('이용권이 만료되어 입장할 수 없습니다.');
+        throw new ForbiddenException('이용 시작일부터 입장할 수 있습니다.');
       }
     }
 

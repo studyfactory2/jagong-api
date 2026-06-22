@@ -313,6 +313,25 @@ export class UsersService {
           where: { id: consultationId },
           data: { userId: user.id },
         });
+
+        const paidPayment = await tx.payment.findFirst({
+          where: { consultationId, status: 'PAID', userId: null },
+          orderBy: { paidAt: 'desc' },
+        });
+
+        if (paidPayment) {
+          await tx.payment.update({
+            where: { id: paidPayment.id },
+            data: { userId: user.id },
+          });
+          await tx.user.update({
+            where: { id: user.id },
+            data: {
+              startDate: paidPayment.periodStart,
+              membershipEnd: paidPayment.periodEnd,
+            },
+          });
+        }
       }
 
       return user;

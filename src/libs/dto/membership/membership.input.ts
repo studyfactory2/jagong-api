@@ -15,6 +15,15 @@ export class CheckoutInput {
   planMonths: number;
 }
 
+export class ConsultationCheckoutInput {
+  @IsInt()
+  @IsIn([1, 2, 3], { message: '플랜은 1, 2, 3개월만 가능합니다.' })
+  planMonths: number;
+
+  @IsDateString()
+  startDate: string;
+}
+
 export class ConfirmPaymentInput {
   @IsString()
   paymentId: string;

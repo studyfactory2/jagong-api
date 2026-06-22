@@ -6,11 +6,13 @@ import {
   Param,
   Post,
   Query,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Request } from 'express';
 import { MembershipService } from './membership.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -19,6 +21,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '@prisma/client';
 import {
   CheckoutInput,
+  ConsultationCheckoutInput,
   ConfirmPaymentInput,
   ManualPaymentInput,
   GetPaymentsInput,
@@ -27,6 +30,14 @@ import {
 @Controller('memberships')
 export class MembershipController {
   constructor(private readonly membershipService: MembershipService) {}
+
+  private clientKey(request: Request): string {
+    const forwardedFor = request.headers['x-forwarded-for'];
+    const value = Array.isArray(forwardedFor)
+      ? forwardedFor[0]
+      : forwardedFor?.split(',')[0];
+    return value?.trim() || request.ip || 'unknown';
+  }
 
   // ════════════ MEMBER ════════════
 
@@ -71,7 +82,44 @@ export class MembershipController {
     return await this.membershipService.confirmPayment(userId, input);
   }
 
+  // ════════════ PUBLIC CHECKOUT (상담 중 결제 링크) ════════════
+
+  @Get('public/:id')
+  public async getPublicCheckout(
+    @Param('id') id: string,
+    @Req() request: Request,
+  ) {
+    console.log('GET: getPublicCheckout');
+    return await this.membershipService.getPublicCheckout(
+      id,
+      this.clientKey(request),
+    );
+  }
+
+  @Post('public/confirm')
+  public async confirmPublicPayment(
+    @Body() input: ConfirmPaymentInput,
+    @Req() request: Request,
+  ) {
+    console.log('POST: confirmPublicPayment');
+    return await this.membershipService.confirmPublicPayment(
+      input,
+      this.clientKey(request),
+    );
+  }
+
   // ════════════ ADMIN / STAFF ════════════
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('consultations/:id/checkout')
+  public async createConsultationCheckout(
+    @Param('id') id: string,
+    @Body() input: ConsultationCheckoutInput,
+  ) {
+    console.log('POST: createConsultationCheckout');
+    return await this.membershipService.createConsultationCheckout(id, input);
+  }
 
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)

@@ -297,6 +297,7 @@ model Consultation {
   desiredDate   String?
   timeSlot      String?
   feedback      ConsultationFeedback?
+  payments      Payment[]
 
   user User? @relation(fields: [userId], references: [id])
 }
@@ -360,7 +361,8 @@ model Notice {
 
 model Payment {
   id             String        @id @default(uuid())
-  userId         String
+  userId         String?
+  consultationId String?
   planMonths     Int
   amount         Int
   method         String?
@@ -380,7 +382,11 @@ model Payment {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  user User @relation(fields: [userId], references: [id])
+  user         User?         @relation(fields: [userId], references: [id])
+  consultation Consultation? @relation(fields: [consultationId], references: [id])
+
+  @@index([userId])
+  @@index([consultationId])
 }
 
 model MonthlyGoal {

@@ -48,7 +48,7 @@ export class PaymentGatewayService {
     const secret = process.env.PORTONE_API_SECRET;
 
     if (!secret) {
-      if (process.env.NODE_ENV === 'production') {
+      if (!this.isStubAllowed()) {
         console.error('[PG] verify failed: missing PORTONE_API_SECRET');
         return { ok: false };
       }
@@ -119,7 +119,7 @@ export class PaymentGatewayService {
     const secret = process.env.PORTONE_API_SECRET;
 
     if (!secret) {
-      if (process.env.NODE_ENV === 'production') {
+      if (!this.isStubAllowed()) {
         console.error('[PG] cancel failed: missing PORTONE_API_SECRET');
         return { ok: false };
       }
@@ -157,6 +157,13 @@ export class PaymentGatewayService {
       console.error('[PG] cancel failed', err);
       return { ok: false };
     }
+  }
+
+  private isStubAllowed(): boolean {
+    return (
+      process.env.PAYMENT_STUB_ENABLED === 'true' &&
+      process.env.NODE_ENV !== 'production'
+    );
   }
 
   private isCardPayment(payment: PortOnePayment): boolean {
