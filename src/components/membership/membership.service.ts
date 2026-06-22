@@ -139,7 +139,7 @@ export class MembershipService {
       throw new BadRequestException('결제 승인에 실패했습니다.');
     }
 
-    const { periodStart, periodEnd } = await this.computePeriod(
+    const { periodStart, periodEnd, userStartDate } = await this.computePeriod(
       userId,
       PLANS[payment.planMonths].days,
     );
@@ -171,7 +171,7 @@ export class MembershipService {
 
       await tx.user.update({
         where: { id: userId },
-        data: { membershipEnd: periodEnd, startDate: { set: periodStart } },
+        data: { membershipEnd: periodEnd, startDate: { set: userStartDate } },
       });
 
       const current = await tx.payment.findUnique({
@@ -512,7 +512,7 @@ export class MembershipService {
     });
     if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
 
-    const { periodStart, periodEnd } = await this.computePeriod(
+    const { periodStart, periodEnd, userStartDate } = await this.computePeriod(
       input.userId,
       plan.days,
     );
@@ -536,7 +536,7 @@ export class MembershipService {
       }),
       this.prisma.user.update({
         where: { id: input.userId },
-        data: { membershipEnd: periodEnd, startDate: { set: periodStart } },
+        data: { membershipEnd: periodEnd, startDate: { set: userStartDate } },
       }),
     ]);
 
@@ -778,7 +778,7 @@ export class MembershipService {
 
     await this.assertPaymentKeyUnused(payment.id, verified.paymentKey);
 
-    const { periodStart, periodEnd } = await this.computePeriod(
+    const { periodStart, periodEnd, userStartDate } = await this.computePeriod(
       payment.userId,
       plan.days,
     );
@@ -810,7 +810,7 @@ export class MembershipService {
 
       await tx.user.update({
         where: { id: payment.userId },
-        data: { membershipEnd: periodEnd, startDate: { set: periodStart } },
+        data: { membershipEnd: periodEnd, startDate: { set: userStartDate } },
       });
 
       const current = await tx.payment.findUnique({
@@ -978,13 +978,22 @@ export class MembershipService {
   private async computePeriod(userId: string, days: number) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { membershipEnd: true },
+      select: { startDate: true, membershipEnd: true },
     });
+    const now = new Date();
+    const hasOpenMembership = Boolean(
+      user?.membershipEnd && user.membershipEnd.getTime() > now.getTime(),
+    );
     const base =
-      user?.membershipEnd && user.membershipEnd.getTime() > Date.now()
-        ? user.membershipEnd
-        : new Date();
-    return { periodStart: base, periodEnd: this.addDays(base, days) };
+      hasOpenMembership && user?.membershipEnd ? user.membershipEnd : now;
+    const userStartDate =
+      hasOpenMembership && user?.startDate ? user.startDate : base;
+
+    return {
+      periodStart: base,
+      periodEnd: this.addDays(base, days),
+      userStartDate,
+    };
   }
 
   private parseStartDate(value: string): Date {
