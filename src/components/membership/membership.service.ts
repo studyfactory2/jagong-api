@@ -1,10 +1,13 @@
 import {
   BadRequestException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
+import { Webhook } from '@portone/server-sdk';
+import type { IncomingHttpHeaders } from 'node:http';
 import { PrismaService } from '../../database/prisma.service';
 import { EventsGateway } from '../realtime/events.gateway';
 import { StorageService } from '../storage/storage.service';
@@ -16,11 +19,13 @@ import {
   ConfirmPaymentInput,
   ManualPaymentInput,
   GetPaymentsInput,
+  PortOneWebhookInput,
 } from '../../libs/dto/membership/membership.input';
 import { paginated, pagination } from '../../libs/dto/common/pagination';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 type RateLimitEntry = { count: number; resetAt: number };
+type GatewayVerification = Awaited<ReturnType<PaymentGatewayService['verify']>>;
 
 @Injectable()
 export class MembershipService {
@@ -308,6 +313,79 @@ export class MembershipService {
     });
     if (!updated) throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
     return this.publicPaymentResult(updated);
+  }
+
+  public async handlePortOneWebhook(
+    rawBody: string,
+    headers: IncomingHttpHeaders,
+  ) {
+    console.log('handle portone webhook');
+    const payload = await this.verifyWebhook(rawBody, headers);
+    const paymentId = this.extractWebhookPaymentId(payload);
+    if (!paymentId) {
+      return { ok: true, ignored: true, reason: 'missing_payment_id' };
+    }
+
+    if (payload.type && !payload.type.toLowerCase().includes('paid')) {
+      return {
+        ok: true,
+        ignored: true,
+        paymentId,
+        reason: 'non_paid_event',
+      };
+    }
+
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+    });
+    if (!payment) {
+      return { ok: true, ignored: true, paymentId, reason: 'unknown_payment' };
+    }
+    if (payment.status === 'PAID') {
+      return { ok: true, paymentId, status: 'already_paid' };
+    }
+    if (payment.status !== 'PENDING') {
+      return {
+        ok: true,
+        ignored: true,
+        paymentId,
+        reason: 'not_pending',
+        status: payment.status,
+      };
+    }
+
+    const verified = await this.pg.verify({
+      orderId: payment.id,
+      amount: payment.amount,
+    });
+    if (!verified.ok || verified.stub) {
+      throw new BadRequestException('웹훅 결제 검증에 실패했습니다.');
+    }
+
+    if (payment.userId) {
+      const updated = await this.applyVerifiedMemberPayment(payment, verified);
+      return {
+        ok: true,
+        paymentId: updated.id,
+        status: updated.status,
+        kind: 'MEMBER',
+      };
+    }
+
+    if (payment.consultationId) {
+      const updated = await this.applyVerifiedConsultationPayment(
+        payment,
+        verified,
+      );
+      return {
+        ok: true,
+        paymentId: updated.id,
+        status: updated.status,
+        kind: 'CONSULTATION',
+      };
+    }
+
+    return { ok: true, ignored: true, paymentId, reason: 'unlinked_payment' };
   }
 
   // ════════════ ADMIN ════════════
@@ -613,6 +691,208 @@ export class MembershipService {
           : await this.storage.signedUrl(p.receiptUrl),
       })),
     );
+  }
+
+  private async verifyWebhook(
+    rawBody: string,
+    headers: IncomingHttpHeaders,
+  ): Promise<PortOneWebhookInput> {
+    const secret = process.env.PORTONE_WEBHOOK_SECRET;
+
+    if (!secret) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new InternalServerErrorException(
+          '웹훅 시크릿이 설정되지 않았습니다. PORTONE_WEBHOOK_SECRET를 확인해주세요.',
+        );
+      }
+      console.log('[Webhook STUB] signature check skipped (no secret)');
+      return this.parseWebhookBody(rawBody);
+    }
+
+    try {
+      const verified = await Webhook.verify(
+        secret,
+        rawBody,
+        this.webhookHeaders(headers),
+      );
+      return this.normalizeWebhookPayload(verified);
+    } catch (err) {
+      console.error('[Webhook] verify failed', err);
+      throw new BadRequestException('웹훅 서명 검증에 실패했습니다.');
+    }
+  }
+
+  private webhookHeaders(headers: IncomingHttpHeaders): Record<string, string> {
+    const pick = (key: string): string => {
+      const value = headers[key];
+      if (Array.isArray(value)) return value[0] ?? '';
+      return value ?? '';
+    };
+
+    return {
+      'webhook-id': pick('webhook-id'),
+      'webhook-signature': pick('webhook-signature'),
+      'webhook-timestamp': pick('webhook-timestamp'),
+    };
+  }
+
+  private parseWebhookBody(rawBody: string): PortOneWebhookInput {
+    try {
+      const parsed: unknown = JSON.parse(rawBody);
+      return this.normalizeWebhookPayload(parsed);
+    } catch {
+      return {};
+    }
+  }
+
+  private normalizeWebhookPayload(value: unknown): PortOneWebhookInput {
+    if (!this.isRecord(value)) return {};
+
+    const payload: PortOneWebhookInput = {};
+    if (typeof value.type === 'string') payload.type = value.type;
+    if (typeof value.paymentId === 'string') {
+      payload.paymentId = value.paymentId;
+    }
+    if (this.isRecord(value.data)) payload.data = value.data;
+
+    return payload;
+  }
+
+  private isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+  }
+
+  private async applyVerifiedMemberPayment(
+    payment: {
+      id: string;
+      userId: string | null;
+      planMonths: number;
+    },
+    verified: GatewayVerification,
+  ) {
+    if (!payment.userId) {
+      throw new BadRequestException('회원 결제 정보가 올바르지 않습니다.');
+    }
+    const plan = PLANS[payment.planMonths];
+    if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
+
+    await this.assertPaymentKeyUnused(payment.id, verified.paymentKey);
+
+    const { periodStart, periodEnd } = await this.computePeriod(
+      payment.userId,
+      plan.days,
+    );
+
+    return await this.prisma.$transaction(async (tx) => {
+      const result = await tx.payment.updateMany({
+        where: { id: payment.id, status: 'PENDING', userId: payment.userId },
+        data: {
+          status: 'PAID',
+          pgTxId: verified.paymentKey ?? null,
+          paidAt: verified.approvedAt
+            ? new Date(verified.approvedAt)
+            : new Date(),
+          receiptUrl: verified.receiptUrl ?? null,
+          periodStart,
+          periodEnd,
+        },
+      });
+
+      if (result.count !== 1) {
+        const current = await tx.payment.findUnique({
+          where: { id: payment.id },
+        });
+        if (current?.status === 'PAID') return current;
+        throw new BadRequestException(
+          '이미 처리 중이거나 승인 가능한 결제가 아닙니다.',
+        );
+      }
+
+      await tx.user.update({
+        where: { id: payment.userId },
+        data: { membershipEnd: periodEnd, startDate: { set: periodStart } },
+      });
+
+      const current = await tx.payment.findUnique({
+        where: { id: payment.id },
+      });
+      if (!current)
+        throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
+      return current;
+    });
+  }
+
+  private async applyVerifiedConsultationPayment(
+    payment: {
+      id: string;
+      consultationId: string | null;
+    },
+    verified: GatewayVerification,
+  ) {
+    if (!payment.consultationId) {
+      throw new BadRequestException('상담 결제 정보가 올바르지 않습니다.');
+    }
+
+    await this.assertPaymentKeyUnused(payment.id, verified.paymentKey);
+
+    const result = await this.prisma.payment.updateMany({
+      where: {
+        id: payment.id,
+        status: 'PENDING',
+        consultationId: { not: null },
+      },
+      data: {
+        status: 'PAID',
+        pgTxId: verified.paymentKey ?? null,
+        paidAt: verified.approvedAt
+          ? new Date(verified.approvedAt)
+          : new Date(),
+        receiptUrl: verified.receiptUrl ?? null,
+      },
+    });
+
+    if (result.count !== 1) {
+      const current = await this.prisma.payment.findUnique({
+        where: { id: payment.id },
+      });
+      if (current?.status === 'PAID') return current;
+      throw new BadRequestException(
+        '이미 처리 중이거나 승인 가능한 결제가 아닙니다.',
+      );
+    }
+
+    const current = await this.prisma.payment.findUnique({
+      where: { id: payment.id },
+    });
+    if (!current) throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
+    return current;
+  }
+
+  private async assertPaymentKeyUnused(
+    paymentId: string,
+    paymentKey?: string | null,
+  ): Promise<void> {
+    if (!paymentKey) return;
+    const existing = await this.prisma.payment.findFirst({
+      where: { pgTxId: paymentKey, id: { not: paymentId } },
+    });
+    if (existing) {
+      throw new BadRequestException('이미 처리된 결제 키입니다.');
+    }
+  }
+
+  private extractWebhookPaymentId(input: PortOneWebhookInput): string | null {
+    return (
+      this.stringValue(input.paymentId) ??
+      this.stringValue(input.data?.paymentId) ??
+      this.stringValue(input.data?.id) ??
+      this.stringValue(input.data?.orderId) ??
+      null
+    );
+  }
+
+  private stringValue(value: unknown): string | null {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
   }
 
   private publicPaymentResult(payment: {

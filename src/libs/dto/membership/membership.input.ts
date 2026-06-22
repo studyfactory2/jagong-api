@@ -3,6 +3,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
 } from 'class-validator';
@@ -31,6 +32,20 @@ export class ConfirmPaymentInput {
   @IsOptional()
   @IsString()
   pgKey?: string; // PG paymentKey / 거래 ID
+}
+
+export class PortOneWebhookInput {
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentId?: string;
+
+  @IsOptional()
+  @IsObject()
+  data?: Record<string, unknown>;
 }
 
 // 관리자: 계좌이체 등 수동 결제 기록

@@ -12,6 +12,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { MembershipService } from './membership.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
@@ -105,6 +106,16 @@ export class MembershipController {
     return await this.membershipService.confirmPublicPayment(
       input,
       this.clientKey(request),
+    );
+  }
+
+  @Post('webhooks/portone')
+  public async handlePortOneWebhook(@Req() request: RawBodyRequest<Request>) {
+    console.log('POST: handlePortOneWebhook');
+    const rawBody = request.rawBody?.toString('utf8') ?? '';
+    return await this.membershipService.handlePortOneWebhook(
+      rawBody,
+      request.headers,
     );
   }
 
