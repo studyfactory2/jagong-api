@@ -35,8 +35,7 @@ export class AuthGuard implements CanActivate {
     }
 
     console.log('userName[auth] =>', authUser.name);
-    if (!request.body) request.body = {};
-    request.body.authUser = authUser;
+    request.user = authUser;
     return true;
   }
 }

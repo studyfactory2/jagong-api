@@ -7,7 +7,9 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsUUID,
   Matches,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { LeaveType, LeaveStatus, SpecialLeaveType } from '@prisma/client';
@@ -24,6 +26,7 @@ export class CreateLeaveInput {
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   reason?: string;
 }
 
@@ -34,6 +37,7 @@ export class GetLeavesInput extends PaginationQuery {
 
   @IsOptional()
   @IsString()
+  @IsUUID()
   branchId?: string;
 
   @IsOptional()
@@ -42,6 +46,7 @@ export class GetLeavesInput extends PaginationQuery {
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   text?: string;
 }
 
@@ -53,6 +58,7 @@ export class LeaveCalendarQuery {
 export class CreateSpecialLeaveInput {
   @IsNotEmpty()
   @IsString()
+  @IsUUID()
   userId: string;
 
   @IsNotEmpty()
@@ -64,6 +70,7 @@ export class CreateSpecialLeaveInput {
 
   @IsNotEmpty()
   @IsString()
+  @MaxLength(500)
   reason: string;
 
   @IsOptional()
@@ -80,6 +87,7 @@ export class CreateSpecialLeaveInput {
 export class GetSpecialLeavesInput {
   @IsOptional()
   @IsString()
+  @IsUUID()
   userId?: string;
 
   @IsOptional()
@@ -88,5 +96,6 @@ export class GetSpecialLeavesInput {
 
   @IsOptional()
   @IsString()
+  @IsUUID()
   branchId?: string;
 }

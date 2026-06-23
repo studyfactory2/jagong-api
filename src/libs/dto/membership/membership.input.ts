@@ -6,6 +6,8 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
+  MaxLength,
 } from 'class-validator';
 import { PaymentStatus } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
@@ -27,10 +29,12 @@ export class ConsultationCheckoutInput {
 
 export class ConfirmPaymentInput {
   @IsString()
+  @IsUUID()
   paymentId: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   pgKey?: string; // PG paymentKey / 거래 ID
 }
 
@@ -51,6 +55,7 @@ export class PortOneWebhookInput {
 // 관리자: 계좌이체 등 수동 결제 기록
 export class ManualPaymentInput {
   @IsString()
+  @IsUUID()
   userId: string;
 
   @IsInt()
@@ -58,6 +63,7 @@ export class ManualPaymentInput {
   planMonths: number;
 
   @IsString()
+  @MaxLength(30)
   depositorName: string;
 
   @IsDateString()
@@ -65,16 +71,19 @@ export class ManualPaymentInput {
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   adminMemo?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   receiptUrl?: string; // Optional uploaded image key or external receipt URL.
 }
 
 // 관리자: 영수증 사진 첨부
 export class AttachReceiptInput {
   @IsString()
+  @MaxLength(500)
   receiptUrl: string;
 }
 
@@ -86,9 +95,11 @@ export class GetPaymentsInput extends PaginationQuery {
 
   @IsOptional()
   @IsString()
+  @IsUUID()
   userId?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   text?: string;
 }

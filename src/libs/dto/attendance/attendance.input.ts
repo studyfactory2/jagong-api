@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsDateString,
   Min,
+  IsUUID,
 } from 'class-validator';
 
 export enum AttendanceStatus {
@@ -18,6 +19,7 @@ export enum AttendanceStatus {
 export class MarkAttendanceInput {
   @IsNotEmpty()
   @IsString()
+  @IsUUID()
   userId: string;
 
   @IsNotEmpty()
@@ -39,9 +41,11 @@ export class GetAttendanceInput {
 
   @IsOptional()
   @IsString()
+  @IsUUID()
   branchId?: string;
 
   @IsOptional()
   @IsString()
+  @IsUUID()
   userId?: string;
 }

@@ -5,14 +5,19 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUrl,
+  Matches,
   Max,
+  MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 import { ConsultationStatus, ConsultationType } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
 
 export class CreateConsultationInput {
   @IsString()
+  @MaxLength(30)
   name: string;
 
   @IsOptional()
@@ -22,22 +27,27 @@ export class CreateConsultationInput {
   age?: number;
 
   @IsString()
+  @MaxLength(30)
   phone: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   residenceArea?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   examType?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   studyPeriod?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   studyPlace?: string;
 
   @IsOptional()
@@ -46,14 +56,19 @@ export class CreateConsultationInput {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   reason?: string;
 
   @IsOptional()
   @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '상담 날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
   date?: string; // 희망 상담 날짜 (YYYY-MM-DD) → desiredDate
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   timeSlot?: string; // 희망 상담 시간대 ("9-10" 또는 자유 입력)
 
   @IsOptional()
@@ -72,15 +87,23 @@ export class UpdateConsultationInput {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   adminNotes?: string;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== '')
   @IsDateString()
   scheduledAt?: string;
 
   // The Google Meet / Zoom link the manager pastes (stored in agoraRoomId for now).
   @IsOptional()
+  @ValidateIf((_, value) => value !== '')
   @IsString()
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true },
+    { message: '상담 링크는 http 또는 https URL이어야 합니다.' },
+  )
+  @MaxLength(500)
   meetingLink?: string;
 }
 
@@ -95,6 +118,7 @@ export class GetConsultationsInput extends PaginationQuery {
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   text?: string;
 }
 
@@ -106,6 +130,7 @@ export class CreateConsultationFeedbackInput {
   rating?: number;
 
   @IsString()
+  @MaxLength(500)
   comment: string;
 
   @IsOptional()

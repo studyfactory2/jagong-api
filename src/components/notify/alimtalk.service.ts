@@ -62,8 +62,8 @@ export class AlimtalkService {
       };
 
       const messageService = new mod.SolapiMessageService(
-        config.apiKey as string,
-        config.apiSecret as string,
+        config.apiKey,
+        config.apiSecret,
       );
       await messageService.send({
         to,
@@ -115,7 +115,7 @@ export class AlimtalkService {
     };
 
     if (isVideo) {
-      variables['#{링크}'] = params.link as string;
+      variables['#{링크}'] = params.link;
     }
 
     if (this.hasMissingConfig(config, templateId)) {

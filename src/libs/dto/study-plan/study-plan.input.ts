@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -20,6 +21,7 @@ export class MonthlyGoalInput {
 
   @IsNotEmpty()
   @IsString()
+  @MaxLength(1000)
   goal: string;
 }
 
@@ -33,6 +35,7 @@ export class WeeklyTaskInput {
 
   @IsNotEmpty()
   @IsString()
+  @MaxLength(200)
   title: string;
 
   @IsOptional()
@@ -54,6 +57,7 @@ export class WeeklyPlanInput {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   memo?: string;
 
   @IsOptional()
@@ -77,6 +81,7 @@ export class AddTaskInput {
 
   @IsNotEmpty()
   @IsString()
+  @MaxLength(200)
   title: string;
 
   @IsOptional()
@@ -88,6 +93,7 @@ export class AddTaskInput {
 export class UpdateTaskInput {
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   title?: string;
 
   @IsOptional()

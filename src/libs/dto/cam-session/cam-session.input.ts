@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsDateString,
   IsUUID,
+  MaxLength,
 } from 'class-validator';
 
 export class JoinCamInput {
@@ -31,6 +32,7 @@ export class AlertInput {
 
   @IsNotEmpty()
   @IsString()
+  @MaxLength(40)
   alertType: string;
 
   @IsOptional()
@@ -46,6 +48,7 @@ export class GetSessionsInput {
 
   @IsOptional()
   @IsString()
+  @IsUUID()
   branchId?: string;
 }
 
@@ -62,9 +65,11 @@ export class WarnStudentInput {
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   type?: string;
 
   @IsNotEmpty()
   @IsString()
+  @MaxLength(500)
   message: string;
 }

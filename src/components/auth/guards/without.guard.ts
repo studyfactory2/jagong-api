@@ -15,15 +15,15 @@ export class WithoutGuard implements CanActivate {
       try {
         const token = bearerToken.split(' ')[1];
         const authUser = await this.authService.verifyToken(token);
-        request.body.authUser = authUser;
+        request.user = authUser;
       } catch {
-        request.body.authUser = null;
+        request.user = null;
       }
     } else {
-      request.body.authUser = null;
+      request.user = null;
     }
 
-    console.log('userName[without] =>', request.body.authUser?.name ?? 'none');
+    console.log('userName[without] =>', request.user?.name ?? 'none');
     return true;
   }
 }

@@ -6,6 +6,8 @@ import {
   Length,
   IsBoolean,
   IsInt,
+  IsUUID,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -15,6 +17,7 @@ import { PaginationQuery } from '../common/pagination';
 export class LoginInput {
   @IsNotEmpty()
   @IsString()
+  @MaxLength(30)
   name: string;
 
   @IsNotEmpty()
@@ -24,6 +27,7 @@ export class LoginInput {
 
   @IsNotEmpty()
   @IsString()
+  @IsUUID()
   branchId: string;
 
   @IsOptional()
@@ -34,10 +38,12 @@ export class LoginInput {
 export class RegisterInput {
   @IsNotEmpty()
   @IsString()
+  @MaxLength(30)
   name: string;
 
   @IsNotEmpty()
   @IsString()
+  @IsUUID()
   branchId: string;
 
   @IsNotEmpty()
@@ -53,10 +59,12 @@ export class PreRegisterInput {
 
   @IsNotEmpty()
   @IsString()
+  @MaxLength(30)
   name: string; // 이름
 
   @IsNotEmpty()
   @IsString()
+  @IsUUID()
   branchId: string; // 지점
 
   @IsOptional()
@@ -67,28 +75,34 @@ export class PreRegisterInput {
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   phone?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   residenceArea?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   examType?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   prepDuration?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   notes?: string;
 }
 
 export class CreateStaffInput {
   @IsNotEmpty()
   @IsString()
+  @MaxLength(30)
   name: string;
 
   @IsNotEmpty()
@@ -101,16 +115,19 @@ export class CreateStaffInput {
 
   @IsOptional()
   @IsString()
+  @IsUUID()
   branchId?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   phone?: string;
 }
 
 export class GetUsersInput extends PaginationQuery {
   @IsOptional()
   @IsString()
+  @IsUUID()
   branchId?: string;
 
   @IsOptional()
@@ -119,5 +136,6 @@ export class GetUsersInput extends PaginationQuery {
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   text?: string;
 }

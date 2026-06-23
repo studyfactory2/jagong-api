@@ -8,7 +8,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ChatService } from './chat.service';
-import { AuthGuard } from '../auth/guards/auth.guard';
+import { MembershipGuard } from '../auth/guards/membership.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -28,7 +28,7 @@ export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 
   // ════════════ USER (student) ════════════
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Post()
   public async sendMessage(
     @AuthUser('userId') userId: string,
@@ -38,14 +38,14 @@ export class ChatController {
     return await this.chatService.sendMessage(userId, input);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Get('me')
   public async getMyRoom(@AuthUser('userId') userId: string) {
     console.log('GET: getMyRoom');
     return await this.chatService.getMyRoom(userId);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Post('me/messages')
   public async sendMyRoomMessage(
     @AuthUser('userId') userId: string,
@@ -55,7 +55,7 @@ export class ChatController {
     return await this.chatService.sendMyRoomMessage(userId, input);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Post('update/:id')
   public async updateMessage(
     @AuthUser('userId') userId: string,

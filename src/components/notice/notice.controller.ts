@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { NoticeService } from './notice.service';
-import { AuthGuard } from '../auth/guards/auth.guard';
+import { MembershipGuard } from '../auth/guards/membership.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -27,14 +27,14 @@ export class NoticeController {
     return await this.noticeService.createNotice(userId, input);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Get()
   public async getNotices() {
     console.log('GET: getNotices');
     return await this.noticeService.getNotices();
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Get('latest')
   public async getLatestNotice() {
     console.log('GET: getLatestNotice');
@@ -54,14 +54,14 @@ export class NoticeController {
     return await this.noticeService.sendNotification(userId, input);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Get('notify/me')
   public async getMyNotifications(@AuthUser('userId') userId: string) {
     console.log('GET: getMyNotifications');
     return await this.noticeService.getMyNotifications(userId);
   }
 
-  @UseGuards(AuthGuard)
+  @UseGuards(MembershipGuard)
   @Post('notify/read/:id')
   public async markRead(
     @AuthUser('userId') userId: string,

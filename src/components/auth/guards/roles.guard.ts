@@ -44,8 +44,7 @@ export class RolesGuard implements CanActivate {
     }
 
     console.log('userName[roles] =>', authUser.name);
-    if (!request.body) request.body = {};
-    request.body.authUser = authUser;
+    request.user = authUser;
     return true;
   }
 }

@@ -1,4 +1,10 @@
-import { IsNotEmpty, IsString, IsOptional, IsEnum } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  IsOptional,
+  IsEnum,
+  MaxLength,
+} from 'class-validator';
 import { ChatStatus } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
 
@@ -6,14 +12,17 @@ import { PaginationQuery } from '../common/pagination';
 export class SendMessageInput {
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   content?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   message?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   category?: string; // optional tag, e.g. "결제", "출석", "기타"
 }
 
@@ -21,10 +30,12 @@ export class SendMessageInput {
 export class UpdateMessageInput {
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   content?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   category?: string;
 }
 
@@ -32,10 +43,12 @@ export class UpdateMessageInput {
 export class ReplyMessageInput {
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   replyText?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   reply?: string;
 }
 
@@ -55,11 +68,13 @@ export class GetMessagesInput {
 export class SendRoomMessageInput {
   @IsNotEmpty()
   @IsString()
+  @MaxLength(1000)
   content: string;
 }
 
 export class GetChatRoomsInput extends PaginationQuery {
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   text?: string;
 }

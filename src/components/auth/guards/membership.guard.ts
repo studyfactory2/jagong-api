@@ -41,8 +41,7 @@ export class MembershipGuard implements CanActivate {
     }
 
     if (authUser.role === Role.ADMIN || authUser.role === Role.STAFF) {
-      if (!request.body) request.body = {};
-      request.body.authUser = authUser;
+      request.user = authUser;
       return true;
     }
 
@@ -64,8 +63,7 @@ export class MembershipGuard implements CanActivate {
       throw new ForbiddenException('이용권 결제 후 이용할 수 있습니다.');
     }
 
-    if (!request.body) request.body = {};
-    request.body.authUser = authUser;
+    request.user = authUser;
     return true;
   }
 }
