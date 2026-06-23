@@ -85,6 +85,34 @@ export class CamSessionService {
     return session;
   }
 
+  // The frontend calls this when the active study period changes while the
+  // student's all-day camera session is still connected. This keeps attendance
+  // correct without asking students to leave/re-enter every period.
+  public async syncAttendance(
+    userId: string,
+    slot?: number,
+  ): Promise<CamSessionDto> {
+    const date = this.today();
+    const session = await this.prisma.camSession.findUnique({
+      where: {
+        userId_date_slot: {
+          userId,
+          date,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+      },
+    });
+
+    if (!session || session.leftAt) {
+      throw new BadRequestException(
+        '작업장 입장 후 출석을 기록할 수 있습니다.',
+      );
+    }
+
+    await this.markAttendanceIfStudySlot(userId, date, slot);
+    return session;
+  }
+
   // Leave the all-day work room.
   public async leave(userId: string, slot?: number): Promise<CamSessionDto> {
     const date = this.today();

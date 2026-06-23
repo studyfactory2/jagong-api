@@ -10,7 +10,9 @@ import {
 
 export enum AttendanceStatus {
   PRESENT = 'PRESENT', // 출석
+  LATE = 'LATE', // 지각
   ABSENT = 'ABSENT', // 결석
+  EXCUSED = 'EXCUSED', // 인정
 }
 
 export class MarkAttendanceInput {
