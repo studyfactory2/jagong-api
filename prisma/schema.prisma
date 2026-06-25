@@ -81,6 +81,12 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum CamAlertStatus {
+  OPEN
+  RETURNED
+  ACKNOWLEDGED
+}
+
 model Branch {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -208,14 +214,23 @@ model CamSession {
 }
 
 model CamAlert {
-  id           String   @id @default(uuid())
-  camSessionId String
-  alertType    String
-  detectedAt   DateTime
-  duration     Int      @default(0)
-  createdAt    DateTime @default(now())
+  id               String         @id @default(uuid())
+  camSessionId     String
+  alertType        String
+  status           CamAlertStatus @default(OPEN)
+  slot             Int?
+  detectedAt       DateTime
+  duration         Int            @default(0)
+  returnedAt       DateTime?
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
+  createdAt        DateTime       @default(now())
 
   camSession CamSession @relation(fields: [camSessionId], references: [id])
+
+  @@index([status, detectedAt])
+  @@index([camSessionId, status])
+  @@index([alertType])
 }
 
 model CamWarning {

@@ -41,6 +41,24 @@ export class AlertInput {
   duration?: number; // seconds away
 }
 
+export class ResolveAlertInput {
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  alertType?: string;
+}
+
+export class GetActiveAlertsInput {
+  @IsOptional()
+  @IsDateString()
+  date?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsUUID()
+  branchId?: string;
+}
+
 export class GetSessionsInput {
   @IsOptional()
   @IsDateString()

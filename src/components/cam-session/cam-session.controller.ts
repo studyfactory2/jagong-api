@@ -1,4 +1,12 @@
-import { Controller, Post, Get, Body, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { CamSessionService } from './cam-session.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { MembershipGuard } from '../auth/guards/membership.guard';
@@ -10,7 +18,9 @@ import {
   JoinCamInput,
   LeaveCamInput,
   AlertInput,
+  ResolveAlertInput,
   CamTokenInput,
+  GetActiveAlertsInput,
   GetSessionsInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
@@ -77,6 +87,16 @@ export class CamSessionController {
     return await this.camSessionService.logAlert(userId, input);
   }
 
+  @UseGuards(MembershipGuard)
+  @Post('alert/resolve')
+  public async resolveAlert(
+    @AuthUser('userId') userId: string,
+    @Body() input: ResolveAlertInput,
+  ) {
+    console.log('POST: resolveAlert');
+    return await this.camSessionService.resolveMyAlert(userId, input.alertType);
+  }
+
   // ════════════ ADMIN / STAFF (manager) ════════════
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
@@ -84,6 +104,25 @@ export class CamSessionController {
   public async getSessions(@Query() input: GetSessionsInput) {
     console.log('GET: getSessions');
     return await this.camSessionService.getSessions(input);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('alerts')
+  public async getActiveAlerts(@Query() input: GetActiveAlertsInput) {
+    console.log('GET: getActiveAlerts');
+    return await this.camSessionService.getActiveAlerts(input);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('alerts/:id/ack')
+  public async acknowledgeAlert(
+    @AuthUser('userId') adminId: string,
+    @Param('id') id: string,
+  ) {
+    console.log('POST: acknowledgeAlert');
+    return await this.camSessionService.acknowledgeAlert(adminId, id);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
