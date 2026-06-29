@@ -14,8 +14,9 @@ import {
 } from 'class-validator';
 import { ConsultationStatus, ConsultationType } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
+import { ConsultationPolicyConsentInput } from '../policy/policy.input';
 
-export class CreateConsultationInput {
+export class CreateConsultationInput extends ConsultationPolicyConsentInput {
   @IsString()
   @MaxLength(30)
   name: string;

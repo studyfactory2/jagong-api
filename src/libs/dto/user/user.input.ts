@@ -13,6 +13,7 @@ import {
 import { Type } from 'class-transformer';
 import { Role } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
+import { RegistrationPolicyConsentInput } from '../policy/policy.input';
 
 export class LoginInput {
   @IsNotEmpty()
@@ -35,7 +36,7 @@ export class LoginInput {
   autoLogin?: boolean;
 }
 
-export class RegisterInput {
+export class RegisterInput extends RegistrationPolicyConsentInput {
   @IsNotEmpty()
   @IsString()
   @MaxLength(30)

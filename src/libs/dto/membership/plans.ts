@@ -7,6 +7,7 @@ export const PLANS: Record<
   3: { months: 3, days: 90, total: 990000 },
 };
 
-export const FULL_MONTHLY = 370000;
-export const FULL_DAILY = FULL_MONTHLY / 30; // ≈ 12,333.33원/일
+// Refund policy: discounted multi-month plans deduct used time at the
+// normal 1-month price, not the discounted average monthly price.
+export const NORMAL_MONTHLY_PRICE = PLANS[1].total;
 export const DAY_MS = 86_400_000;

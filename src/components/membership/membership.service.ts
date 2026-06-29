@@ -12,7 +12,11 @@ import { PrismaService } from '../../database/prisma.service';
 import { EventsGateway } from '../realtime/events.gateway';
 import { StorageService } from '../storage/storage.service';
 import { PaymentGatewayService } from './payments-gateway.service';
-import { PLANS, FULL_DAILY, DAY_MS } from '../../libs/dto/membership/plans';
+import {
+  PLANS,
+  NORMAL_MONTHLY_PRICE,
+  DAY_MS,
+} from '../../libs/dto/membership/plans';
 import {
   CheckoutInput,
   ConsultationCheckoutInput,
@@ -139,9 +143,12 @@ export class MembershipService {
       throw new BadRequestException('결제 승인에 실패했습니다.');
     }
 
+    const plan = PLANS[payment.planMonths];
+    if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
+
     const { periodStart, periodEnd, userStartDate } = await this.computePeriod(
       userId,
-      PLANS[payment.planMonths].days,
+      plan.months,
     );
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -407,7 +414,7 @@ export class MembershipService {
     }
 
     const periodStart = this.parseStartDate(input.startDate);
-    const periodEnd = this.addDays(periodStart, plan.days);
+    const periodEnd = this.addMembershipMonths(periodStart, plan.months);
 
     const paid = await this.prisma.payment.findFirst({
       where: { consultationId, status: 'PAID' },
@@ -512,9 +519,11 @@ export class MembershipService {
     });
     if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
 
+    const selectedStart = this.parseAdminStartDate(input.startDate);
     const { periodStart, periodEnd, userStartDate } = await this.computePeriod(
       input.userId,
-      plan.days,
+      plan.months,
+      selectedStart,
     );
 
     const [payment] = await this.prisma.$transaction([
@@ -526,7 +535,7 @@ export class MembershipService {
           method: 'TRANSFER',
           status: 'PAID',
           depositorName: input.depositorName,
-          paidAt: new Date(input.paidAt),
+          paidAt: this.parseDateOnly(input.paidAt),
           adminMemo: input.adminMemo ?? null,
           confirmedById,
           receiptUrl: input.receiptUrl ?? null,
@@ -582,6 +591,7 @@ export class MembershipService {
       payment.amount,
       payment.periodStart,
       payment.periodEnd,
+      payment.planMonths,
     );
   }
 
@@ -599,6 +609,7 @@ export class MembershipService {
       payment.amount,
       payment.periodStart,
       payment.periodEnd,
+      payment.planMonths,
     );
 
     if (calc.refund > 0 && payment.method === 'CARD') {
@@ -627,14 +638,14 @@ export class MembershipService {
       if (locked.count === 0) return;
 
       if (payment.userId) {
-        const membershipEnd = await this.rebuildOpenMembership(
+        const membershipWindow = await this.rebuildMembershipWindow(
           payment.userId,
           tx,
         );
 
         await tx.user.update({
           where: { id: payment.userId },
-          data: { membershipEnd },
+          data: membershipWindow,
         });
       }
     });
@@ -780,7 +791,7 @@ export class MembershipService {
 
     const { periodStart, periodEnd, userStartDate } = await this.computePeriod(
       payment.userId,
-      plan.days,
+      plan.months,
     );
 
     return await this.prisma.$transaction(async (tx) => {
@@ -975,33 +986,37 @@ export class MembershipService {
     return digits ? digits.slice(-4) : null;
   }
 
-  private async computePeriod(userId: string, days: number) {
+  private async computePeriod(
+    userId: string,
+    months: number,
+    selectedStart?: Date,
+  ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { startDate: true, membershipEnd: true },
     });
-    const now = new Date();
-    const hasOpenMembership = Boolean(
-      user?.membershipEnd && user.membershipEnd.getTime() > now.getTime(),
+
+    const preferredStart = this.startOfDay(selectedStart ?? new Date());
+    const hasLaterMembershipEnd = Boolean(
+      user?.membershipEnd &&
+      user.membershipEnd.getTime() > preferredStart.getTime(),
     );
     const base =
-      hasOpenMembership && user?.membershipEnd ? user.membershipEnd : now;
+      hasLaterMembershipEnd && user?.membershipEnd
+        ? user.membershipEnd
+        : preferredStart;
     const userStartDate =
-      hasOpenMembership && user?.startDate ? user.startDate : base;
+      hasLaterMembershipEnd && user?.startDate ? user.startDate : base;
 
     return {
       periodStart: base,
-      periodEnd: this.addDays(base, days),
+      periodEnd: this.addMembershipMonths(base, months),
       userStartDate,
     };
   }
 
   private parseStartDate(value: string): Date {
-    const start = new Date(value);
-    if (Number.isNaN(start.getTime())) {
-      throw new BadRequestException('시작일 형식이 올바르지 않습니다.');
-    }
-    start.setHours(0, 0, 0, 0);
+    const start = this.parseDateOnly(value);
 
     const today = this.startOfDay(new Date());
     const max = this.addDays(today, 30);
@@ -1017,13 +1032,45 @@ export class MembershipService {
     return start;
   }
 
-  private async rebuildOpenMembership(
+  private parseAdminStartDate(value: string): Date {
+    return this.parseDateOnly(value);
+  }
+
+  private parseDateOnly(value: string): Date {
+    const datePart = value.slice(0, 10);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart);
+    if (!match) {
+      throw new BadRequestException('시작일 형식이 올바르지 않습니다.');
+    }
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const start = new Date(year, month - 1, day);
+    if (
+      Number.isNaN(start.getTime()) ||
+      start.getFullYear() !== year ||
+      start.getMonth() !== month - 1 ||
+      start.getDate() !== day
+    ) {
+      throw new BadRequestException('시작일 형식이 올바르지 않습니다.');
+    }
+
+    return this.startOfDay(start);
+  }
+
+  private async rebuildMembershipWindow(
     userId: string,
     tx: Prisma.TransactionClient,
-  ): Promise<Date> {
+  ): Promise<{ startDate: Date | null; membershipEnd: Date | null }> {
     const now = new Date();
     const paid = await tx.payment.findMany({
-      where: { userId, status: 'PAID' },
+      where: {
+        userId,
+        status: 'PAID',
+        periodStart: { not: null },
+        periodEnd: { not: null },
+      },
       orderBy: [{ periodStart: 'asc' }, { createdAt: 'asc' }],
     });
 
@@ -1034,47 +1081,108 @@ export class MembershipService {
         p.periodStart <= now &&
         now < p.periodEnd,
     );
-    let cursor = current?.periodEnd ?? null;
+    const next = paid.find(
+      (p) => p.periodStart && p.periodEnd && p.periodEnd > now,
+    );
+    const seed = current ?? next;
 
-    for (const payment of paid) {
-      if (!payment.periodStart || !payment.periodEnd) continue;
-      if (payment.periodEnd <= now) continue;
-      if (current && payment.id === current.id) continue;
-      if (payment.periodStart <= now) continue;
-
-      const plan = PLANS[payment.planMonths];
-      if (!plan) continue;
-
-      const periodStart = cursor && cursor > now ? cursor : now;
-      const periodEnd = this.addDays(periodStart, plan.days);
-
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: { periodStart, periodEnd },
-      });
-      cursor = periodEnd;
+    if (!seed?.periodStart || !seed.periodEnd) {
+      return { startDate: null, membershipEnd: null };
     }
 
-    return cursor ?? now;
+    return {
+      startDate: seed.periodStart,
+      membershipEnd: this.contiguousMembershipEnd(seed.periodEnd, paid),
+    };
   }
 
   private calcRefund(
     amount: number,
     periodStart: Date | null,
     periodEnd: Date | null,
+    planMonths: number,
   ) {
     const now = new Date();
-    if (!periodStart || now <= periodStart) {
+    if (!periodStart || !periodEnd || now <= periodStart) {
       return { amount, usedDays: 0, charge: 0, refund: amount };
     }
-    const effectiveEnd = periodEnd && periodEnd < now ? periodEnd : now;
-    const usedDays = Math.max(
-      0,
-      Math.ceil((effectiveEnd.getTime() - periodStart.getTime()) / DAY_MS),
+    const effectiveEnd = periodEnd < now ? periodEnd : now;
+    const usage = this.calcMembershipUsageCharge(
+      periodStart,
+      effectiveEnd,
+      periodEnd,
+      planMonths,
     );
-    const charge = Math.round(usedDays * FULL_DAILY);
+    const charge = Math.min(amount, usage.charge);
     const refund = Math.max(0, amount - charge);
-    return { amount, usedDays, charge, refund };
+    return { amount, usedDays: usage.usedDays, charge, refund };
+  }
+
+  private contiguousMembershipEnd(
+    seedEnd: Date,
+    payments: Array<{ periodStart: Date | null; periodEnd: Date | null }>,
+  ): Date {
+    let end = seedEnd;
+
+    for (const payment of payments) {
+      if (!payment.periodStart || !payment.periodEnd) continue;
+      if (payment.periodStart.getTime() > end.getTime()) break;
+      if (payment.periodEnd.getTime() > end.getTime()) {
+        end = payment.periodEnd;
+      }
+    }
+
+    return end;
+  }
+
+  private calcMembershipUsageCharge(
+    periodStart: Date,
+    effectiveEnd: Date,
+    periodEnd: Date,
+    planMonths: number,
+  ): { usedDays: number; charge: number } {
+    let cursor = this.startOfDay(periodStart);
+    const finalEnd =
+      effectiveEnd.getTime() < periodEnd.getTime() ? effectiveEnd : periodEnd;
+    let usedDays = 0;
+    let charge = 0;
+
+    for (
+      let month = 0;
+      month < planMonths && cursor.getTime() < finalEnd.getTime();
+      month += 1
+    ) {
+      const segmentEnd = this.minDate(
+        this.addMembershipMonths(cursor, 1),
+        periodEnd,
+      );
+      const overlapEnd = this.minDate(finalEnd, segmentEnd);
+      const segmentDays = Math.max(
+        1,
+        Math.ceil((segmentEnd.getTime() - cursor.getTime()) / DAY_MS),
+      );
+      const segmentUsedDays = Math.max(
+        0,
+        Math.ceil((overlapEnd.getTime() - cursor.getTime()) / DAY_MS),
+      );
+
+      if (segmentUsedDays >= segmentDays) {
+        charge += NORMAL_MONTHLY_PRICE;
+      } else if (segmentUsedDays > 0) {
+        charge += Math.round(
+          (NORMAL_MONTHLY_PRICE * segmentUsedDays) / segmentDays,
+        );
+      }
+
+      usedDays += segmentUsedDays;
+      cursor = segmentEnd;
+    }
+
+    return { usedDays, charge };
+  }
+
+  private minDate(a: Date, b: Date): Date {
+    return a.getTime() <= b.getTime() ? a : b;
   }
 
   private hasValidImageSignature(buffer: Buffer, mimetype: string): boolean {
@@ -1102,6 +1210,21 @@ export class MembershipService {
     const d = new Date(date);
     d.setDate(d.getDate() + days);
     return d;
+  }
+  private addMembershipMonths(date: Date, months: number): Date {
+    const start = this.startOfDay(date);
+    const targetMonth = start.getMonth() + months;
+    const day = start.getDate();
+    const lastDay = this.daysInMonth(start.getFullYear(), targetMonth);
+
+    if (day > lastDay) {
+      return this.startOfDay(new Date(start.getFullYear(), targetMonth + 1, 1));
+    }
+
+    return this.startOfDay(new Date(start.getFullYear(), targetMonth, day));
+  }
+  private daysInMonth(year: number, monthIndex: number): number {
+    return new Date(year, monthIndex + 1, 0).getDate();
   }
   private startOfDay(date: Date): Date {
     const d = new Date(date);

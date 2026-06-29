@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthService } from '../auth/auth.service';
+import { PolicyService } from '../policy/policy.service';
 import {
   LoginInput,
   RegisterInput,
@@ -31,6 +32,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
+    private readonly policyService: PolicyService,
   ) {}
 
   // One place to strip the password hash before returning a user.
@@ -133,6 +135,7 @@ export class UsersService {
     input: RegisterInput,
   ): Promise<{ token: string; user: UserDto }> {
     const { name, branchId, password } = input;
+    this.policyService.assertRegistrationConsent(input);
 
     const response = await this.prisma.user.findFirst({
       where: { name, branchId, isActive: false, password: '' },
@@ -146,10 +149,16 @@ export class UsersService {
 
     const hashedPassword = await this.authService.hashPassword(password);
 
-    const user = await this.prisma.user.update({
-      where: { id: response.id },
-      data: { password: hashedPassword, isActive: true },
-      include: { branch: true },
+    const user = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id: response.id },
+        data: { password: hashedPassword, isActive: true },
+        include: { branch: true },
+      });
+
+      await this.policyService.recordRegistrationConsent(tx, updated.id, input);
+
+      return updated;
     });
 
     const token = await this.authService.createToken(user);

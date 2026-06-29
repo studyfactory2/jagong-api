@@ -133,6 +133,7 @@ model User {
   payments         Payment[]
   monthlyGoals     MonthlyGoal[]
   weeklyPlans      WeeklyPlan[]
+  policyConsents   PolicyConsent[]
 
   @@unique([name, branchId])
 }
@@ -311,8 +312,9 @@ model Consultation {
   reason        String?
   desiredDate   String?
   timeSlot      String?
-  feedback      ConsultationFeedback?
-  payments      Payment[]
+  feedback       ConsultationFeedback?
+  payments       Payment[]
+  policyConsents PolicyConsent[]
 
   user User? @relation(fields: [userId], references: [id])
 }
@@ -326,6 +328,31 @@ model ConsultationFeedback {
   createdAt      DateTime @default(now())
 
   consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+}
+
+model PolicyConsent {
+  id                String   @id @default(uuid())
+  userId            String?
+  consultationId    String?
+  policyVersion     String
+  termsAgreed       Boolean  @default(false)
+  privacyAgreed     Boolean  @default(false)
+  refundAgreed      Boolean  @default(false)
+  cameraAgreed      Boolean  @default(false)
+  operationAgreed   Boolean  @default(false)
+  marketingAgreed   Boolean  @default(false)
+  requiredAgreedAt  DateTime @default(now())
+  marketingAgreedAt DateTime?
+  ipAddress         String?
+  userAgent         String?
+  createdAt         DateTime @default(now())
+
+  user         User?         @relation(fields: [userId], references: [id])
+  consultation Consultation? @relation(fields: [consultationId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([consultationId, createdAt])
+  @@index([policyVersion])
 }
 
 model Timetable {

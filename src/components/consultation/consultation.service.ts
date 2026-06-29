@@ -6,6 +6,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { AlimtalkService } from '../notify/alimtalk.service';
+import { PolicyService } from '../policy/policy.service';
 import {
   CreateConsultationFeedbackInput,
   CreateConsultationInput,
@@ -19,6 +20,7 @@ export class ConsultationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly alimtalk: AlimtalkService,
+    private readonly policyService: PolicyService,
   ) {}
 
   // ════════════ PUBLIC ════════════
@@ -26,6 +28,8 @@ export class ConsultationService {
   // 입사상담예약 폼 제출 (전화/화상/질문/바로시작)
   public async createConsultation(input: CreateConsultationInput) {
     console.log('create consultation');
+    this.policyService.assertConsultationConsent(input);
+
     const phone = input.phone.trim();
     const name = input.name.trim();
 
@@ -85,7 +89,16 @@ export class ConsultationService {
       timeSlot: input.timeSlot ?? null,
       consultType,
     };
-    return await this.prisma.consultation.create({ data });
+
+    return await this.prisma.$transaction(async (tx) => {
+      const consultation = await tx.consultation.create({ data });
+      await this.policyService.recordConsultationConsent(
+        tx,
+        consultation.id,
+        input,
+      );
+      return consultation;
+    });
   }
 
   // 예약가능/예약완료 표시용: 해당 날짜에 이미 잡힌 시간대 목록

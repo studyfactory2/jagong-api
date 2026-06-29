@@ -69,6 +69,9 @@ export class ManualPaymentInput {
   @IsDateString()
   paidAt: string;
 
+  @IsDateString()
+  startDate: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(500)
