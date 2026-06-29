@@ -7,6 +7,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { AlimtalkService } from '../notify/alimtalk.service';
 import { PolicyService } from '../policy/policy.service';
+import { ConsentContext } from '../../libs/dto/policy/policy';
 import {
   CreateConsultationFeedbackInput,
   CreateConsultationInput,
@@ -26,7 +27,10 @@ export class ConsultationService {
   // ════════════ PUBLIC ════════════
 
   // 입사상담예약 폼 제출 (전화/화상/질문/바로시작)
-  public async createConsultation(input: CreateConsultationInput) {
+  public async createConsultation(
+    input: CreateConsultationInput,
+    consentContext?: ConsentContext,
+  ) {
     console.log('create consultation');
     this.policyService.assertConsultationConsent(input);
 
@@ -96,6 +100,7 @@ export class ConsultationService {
         tx,
         consultation.id,
         input,
+        consentContext,
       );
       return consultation;
     });

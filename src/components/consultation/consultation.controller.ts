@@ -17,6 +17,8 @@ import {
   GetConsultationsInput,
   UpdateConsultationInput,
 } from '../../libs/dto/consultation/consultation.input';
+import { PolicyConsentContext } from '../policy/decorators/consent-context.decorator';
+import type { ConsentContext } from '../../libs/dto/policy/policy';
 
 @Controller('consultations')
 export class ConsultationController {
@@ -24,9 +26,15 @@ export class ConsultationController {
 
   // ════════════ PUBLIC — anyone can book a consultation ════════════
   @Post()
-  public async createConsultation(@Body() input: CreateConsultationInput) {
+  public async createConsultation(
+    @Body() input: CreateConsultationInput,
+    @PolicyConsentContext() consentContext: ConsentContext,
+  ) {
     console.log('POST: createConsultation');
-    return await this.consultationService.createConsultation(input);
+    return await this.consultationService.createConsultation(
+      input,
+      consentContext,
+    );
   }
 
   @Get('availability')

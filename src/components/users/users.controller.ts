@@ -25,6 +25,8 @@ import {
   UpdateUserInput,
 } from '../../libs/dto/user/user.update';
 import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
+import { PolicyConsentContext } from '../policy/decorators/consent-context.decorator';
+import type { ConsentContext } from '../../libs/dto/policy/policy';
 
 @Controller('users')
 export class UsersController {
@@ -37,9 +39,12 @@ export class UsersController {
   }
 
   @Post('register')
-  public async register(@Body() input: RegisterInput) {
+  public async register(
+    @Body() input: RegisterInput,
+    @PolicyConsentContext() consentContext: ConsentContext,
+  ) {
     console.log('POST: register');
-    return await this.usersService.register(input);
+    return await this.usersService.register(input, consentContext);
   }
 
   @Get('online-count')

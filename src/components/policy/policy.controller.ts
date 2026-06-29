@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Param } from '@nestjs/common';
 import { PolicyService } from './policy.service';
 
 @Controller('policies')
@@ -9,5 +9,11 @@ export class PolicyController {
   public getCurrentPolicy() {
     console.log('GET: getCurrentPolicy');
     return this.policyService.getCurrentPolicy();
+  }
+
+  @Get(':key')
+  public getPolicyDocument(@Param('key') key: string) {
+    console.log('GET: getPolicyDocument');
+    return this.policyService.getPolicyDocument(key);
   }
 }

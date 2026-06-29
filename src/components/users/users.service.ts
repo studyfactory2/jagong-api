@@ -21,6 +21,7 @@ import {
 import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
 import { UserDto } from '../../libs/dto/user/user';
 import { Prisma, Role } from '@prisma/client';
+import { ConsentContext } from '../../libs/dto/policy/policy';
 import {
   paginated,
   PaginatedResult,
@@ -133,6 +134,7 @@ export class UsersService {
 
   public async register(
     input: RegisterInput,
+    consentContext?: ConsentContext,
   ): Promise<{ token: string; user: UserDto }> {
     const { name, branchId, password } = input;
     this.policyService.assertRegistrationConsent(input);
@@ -156,7 +158,12 @@ export class UsersService {
         include: { branch: true },
       });
 
-      await this.policyService.recordRegistrationConsent(tx, updated.id, input);
+      await this.policyService.recordRegistrationConsent(
+        tx,
+        updated.id,
+        input,
+        consentContext,
+      );
 
       return updated;
     });
