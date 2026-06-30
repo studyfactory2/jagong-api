@@ -533,7 +533,11 @@ export class CamSessionService {
       where,
       include: {
         user: { select: { id: true, name: true, branchId: true } },
-        alerts: true,
+        alerts: {
+          where: {
+            status: { not: CamAlertStatus.ACKNOWLEDGED },
+          },
+        },
       },
       orderBy: [{ joinedAt: 'asc' }],
     });
