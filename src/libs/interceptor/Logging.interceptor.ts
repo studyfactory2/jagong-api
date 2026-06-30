@@ -23,8 +23,7 @@ export class LoggingInterceptor implements NestInterceptor {
     const url = req.originalUrl || req.url;
     const startedAt = Date.now();
 
-    // The guards attach the logged-in user to req.body.authUser — show it if present.
-    const who = req.body?.authUser?.name ?? '-';
+    const who = req.user?.name ?? '-';
 
     this.logger.log(`→ ${method} ${url}  (${who})`);
 

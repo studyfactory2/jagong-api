@@ -9,9 +9,9 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { AuthService } from '../auth/auth.service';
+import { websocketCorsOptions } from '../../config/cors';
 
-// cors: '*' is fine for local dev / the test client. Lock it down before production.
-@WebSocketGateway({ cors: { origin: '*' } })
+@WebSocketGateway({ cors: websocketCorsOptions() })
 export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;

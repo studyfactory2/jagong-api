@@ -6,7 +6,9 @@ import {
   Param,
   UseGuards,
   Query,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { UsersService } from './users.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -32,10 +34,18 @@ import type { ConsentContext } from '../../libs/dto/policy/policy';
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
+  private clientKey(request: Request): string {
+    const forwardedFor = request.headers['x-forwarded-for'];
+    const value = Array.isArray(forwardedFor)
+      ? forwardedFor[0]
+      : forwardedFor?.split(',')[0];
+    return value?.trim() || request.ip || 'unknown';
+  }
+
   @Post('login')
-  public async login(@Body() input: LoginInput) {
+  public async login(@Body() input: LoginInput, @Req() request: Request) {
     console.log('POST: login');
-    return await this.usersService.login(input);
+    return await this.usersService.login(input, this.clientKey(request));
   }
 
   @Post('register')

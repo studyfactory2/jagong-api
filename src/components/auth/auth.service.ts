@@ -1,12 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { User } from '@prisma/client';
 import { JwtPayload } from '../../libs/dto/user/user';
+import { PrismaService } from '../../database/prisma.service';
 
 @Injectable()
 export class AuthService {
-  constructor(private jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   public async hashPassword(password: string): Promise<string> {
     const salt = await bcrypt.genSalt();
@@ -36,6 +40,27 @@ export class AuthService {
   }
 
   public async verifyToken(token: string): Promise<JwtPayload> {
-    return await this.jwtService.verify(token);
+    const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        branchId: true,
+        isActive: true,
+      },
+    });
+
+    if (!user?.isActive) {
+      throw new UnauthorizedException('Not Authenticated');
+    }
+
+    return {
+      userId: user.id,
+      name: user.name,
+      role: user.role,
+      branchId: user.branchId,
+    };
   }
 }

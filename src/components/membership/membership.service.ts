@@ -139,7 +139,7 @@ export class MembershipService {
       orderId: payment.id,
       amount: payment.amount,
     });
-    if (!verified.ok) {
+    if (!verified.ok || verified.stub) {
       throw new BadRequestException('결제 승인에 실패했습니다.');
     }
 

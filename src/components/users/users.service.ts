@@ -28,8 +28,21 @@ import {
   pagination,
 } from '../../libs/dto/common/pagination';
 
+type LoginThrottleEntry = {
+  attempts: number;
+  resetAt: number;
+  lockedUntil: number | null;
+};
+
 @Injectable()
 export class UsersService {
+  private readonly accountLoginAttempts = new Map<string, LoginThrottleEntry>();
+  private readonly ipLoginAttempts = new Map<string, LoginThrottleEntry>();
+  private readonly loginWindowMs = 10 * 60 * 1000;
+  private readonly loginLockMs = 15 * 60 * 1000;
+  private readonly maxAccountLoginAttempts = 5;
+  private readonly maxIpLoginAttempts = 50;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
@@ -103,32 +116,33 @@ export class UsersService {
 
   public async login(
     input: LoginInput,
+    clientKey = 'unknown',
   ): Promise<{ token: string; user: UserDto }> {
     const { name, branchId, password, autoLogin } = input;
+    const accountKey = this.loginAccountKey(name, branchId);
+    const ipKey = this.loginIpKey(clientKey);
+
+    this.assertLoginAllowed(this.accountLoginAttempts, accountKey);
+    this.assertLoginAllowed(this.ipLoginAttempts, ipKey);
 
     const response = await this.prisma.user.findFirst({
       where: { name, branchId, isActive: true },
       include: { branch: true },
     });
 
-    if (!response) {
-      throw new NotFoundException('사용자를 찾을 수 없습니다');
-    }
+    if (!response) return this.rejectLogin(accountKey, ipKey);
 
-    if (!response.password) {
-      throw new BadRequestException('먼저 회원가입을 완료해주세요');
-    }
+    if (!response.password) return this.rejectLogin(accountKey, ipKey);
 
     const isMatch = await this.authService.comparePasswords(
       password,
       response.password,
     );
 
-    if (!isMatch) {
-      throw new UnauthorizedException('비밀번호가 올바르지 않습니다');
-    }
+    if (!isMatch) return this.rejectLogin(accountKey, ipKey);
 
     const token = await this.authService.createToken(response, autoLogin);
+    this.clearLoginAttempts(accountKey, ipKey);
     return { token, user: this.excludePassword(response) };
   }
 
@@ -183,6 +197,71 @@ export class UsersService {
     });
 
     return { count: sessions.length };
+  }
+
+  private loginAccountKey(name: string, branchId: string): string {
+    return `account:${branchId}:${name.trim().toLowerCase()}`;
+  }
+
+  private loginIpKey(clientKey: string): string {
+    return `ip:${clientKey}`;
+  }
+
+  private assertLoginAllowed(
+    attempts: Map<string, LoginThrottleEntry>,
+    key: string,
+  ): void {
+    const entry = attempts.get(key);
+    if (!entry) return;
+
+    const now = Date.now();
+    if (entry.lockedUntil && entry.lockedUntil > now) {
+      throw new UnauthorizedException(
+        '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.',
+      );
+    }
+
+    if (entry.resetAt <= now) attempts.delete(key);
+  }
+
+  private rejectLogin(accountKey: string, ipKey: string): never {
+    this.recordLoginFailure(
+      this.accountLoginAttempts,
+      accountKey,
+      this.maxAccountLoginAttempts,
+    );
+    this.recordLoginFailure(
+      this.ipLoginAttempts,
+      ipKey,
+      this.maxIpLoginAttempts,
+    );
+
+    throw new UnauthorizedException('이름 또는 비밀번호를 확인해 주세요.');
+  }
+
+  private recordLoginFailure(
+    attempts: Map<string, LoginThrottleEntry>,
+    key: string,
+    maxAttempts: number,
+  ): void {
+    const now = Date.now();
+    const current = attempts.get(key);
+    const entry =
+      current && current.resetAt > now
+        ? current
+        : { attempts: 0, resetAt: now + this.loginWindowMs, lockedUntil: null };
+
+    entry.attempts += 1;
+    if (entry.attempts >= maxAttempts) {
+      entry.lockedUntil = now + this.loginLockMs;
+    }
+
+    attempts.set(key, entry);
+  }
+
+  private clearLoginAttempts(accountKey: string, ipKey: string): void {
+    this.accountLoginAttempts.delete(accountKey);
+    this.ipLoginAttempts.delete(ipKey);
   }
 
   public async getUser(userId: string): Promise<UserDto> {
