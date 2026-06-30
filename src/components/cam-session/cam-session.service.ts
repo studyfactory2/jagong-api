@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { CamAlertStatus, Prisma, Role } from '@prisma/client';
+import type { IncomingHttpHeaders } from 'http';
 import { PrismaService } from '../../database/prisma.service';
 import {
   AlertInput,
@@ -34,6 +35,16 @@ const ALLOWED_ALERT_TYPES = [
 
 const DAILY_WORK_ROOM_SLOT = 0;
 
+type LiveKitWebhookEvent = {
+  event?: string;
+  room?: {
+    name?: string;
+  };
+  participant?: {
+    identity?: string;
+  };
+};
+
 @Injectable()
 export class CamSessionService {
   constructor(
@@ -49,6 +60,31 @@ export class CamSessionService {
   }
 
   // ════════════ USER (student) ════════════
+
+  public async handleLiveKitWebhook(
+    rawBody: string,
+    headers: IncomingHttpHeaders,
+  ) {
+    console.log('handle livekit webhook');
+    const event = await this.verifyLiveKitWebhook(rawBody, headers);
+
+    switch (event.event) {
+      case 'participant_joined':
+        return await this.handleLiveKitParticipantJoined(event);
+      case 'participant_left':
+      case 'participant_connection_aborted':
+        return await this.handleLiveKitParticipantLeft(event);
+      case 'room_finished':
+        return await this.handleLiveKitRoomFinished(event);
+      default:
+        return {
+          ok: true,
+          ignored: true,
+          event: event.event ?? null,
+          reason: 'unsupported_event',
+        };
+    }
+  }
 
   // Join the work room for the day. The camera session is no longer tied to
   // a single period; slot 0 means "daily work-room presence".
@@ -651,5 +687,245 @@ export class CamSessionService {
       create: { userId, date, slot, status: 'PRESENT' },
       update: {},
     });
+  }
+
+  private async verifyLiveKitWebhook(
+    rawBody: string,
+    headers: IncomingHttpHeaders,
+  ): Promise<LiveKitWebhookEvent> {
+    if (!rawBody) {
+      throw new BadRequestException('웹훅 본문이 비어 있습니다.');
+    }
+
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+
+    if (!apiKey || !apiSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new InternalServerErrorException(
+          'LiveKit 웹훅 검증 설정이 누락되었습니다.',
+        );
+      }
+
+      console.log('[LiveKit Webhook STUB] signature check skipped');
+      return this.parseLiveKitWebhookBody(rawBody);
+    }
+
+    try {
+      const pkg: string = 'livekit-server-sdk';
+      const { WebhookReceiver } = (await import(pkg)) as {
+        WebhookReceiver: new (
+          apiKey: string,
+          apiSecret: string,
+        ) => {
+          receive: (
+            body: string,
+            authHeader?: string,
+          ) => Promise<LiveKitWebhookEvent>;
+        };
+      };
+      const receiver = new WebhookReceiver(apiKey, apiSecret);
+      return await receiver.receive(
+        rawBody,
+        this.liveKitAuthorizationHeader(headers),
+      );
+    } catch (err) {
+      console.error('[LiveKit Webhook] verify failed', err);
+      throw new BadRequestException('LiveKit 웹훅 검증에 실패했습니다.');
+    }
+  }
+
+  private parseLiveKitWebhookBody(rawBody: string): LiveKitWebhookEvent {
+    try {
+      const parsed = JSON.parse(rawBody) as LiveKitWebhookEvent;
+      return parsed;
+    } catch {
+      return {};
+    }
+  }
+
+  private liveKitAuthorizationHeader(
+    headers: IncomingHttpHeaders,
+  ): string | undefined {
+    const value = headers.authorization ?? headers.authorize;
+    if (Array.isArray(value)) return value[0];
+    return value;
+  }
+
+  private async handleLiveKitParticipantJoined(event: LiveKitWebhookEvent) {
+    const user = await this.liveKitMemberFromEvent(event);
+    if (!user) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'unknown_or_non_member_participant',
+      };
+    }
+
+    const date = this.today();
+    const now = new Date();
+    const session = await this.prisma.camSession.upsert({
+      where: {
+        userId_date_slot: {
+          userId: user.id,
+          date,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+      },
+      create: {
+        userId: user.id,
+        date,
+        slot: DAILY_WORK_ROOM_SLOT,
+        joinedAt: now,
+        attendanceStatus: 'PRESENT',
+      },
+      update: {
+        leftAt: null,
+        attendanceStatus: 'PRESENT',
+      },
+    });
+
+    this.events.markWorking(user.id);
+    this.events.emitToAdmins('cam:join', session);
+
+    return {
+      ok: true,
+      event: event.event,
+      userId: user.id,
+      room: event.room?.name ?? null,
+      status: 'joined',
+    };
+  }
+
+  private async handleLiveKitParticipantLeft(event: LiveKitWebhookEvent) {
+    const user = await this.liveKitMemberFromEvent(event);
+    if (!user) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'unknown_or_non_member_participant',
+      };
+    }
+
+    const session = await this.prisma.camSession.findUnique({
+      where: {
+        userId_date_slot: {
+          userId: user.id,
+          date: this.today(),
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+      },
+    });
+
+    if (!session || session.leftAt) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'no_open_session',
+      };
+    }
+
+    await this.prisma.camSession.update({
+      where: { id: session.id },
+      data: { leftAt: new Date() },
+    });
+
+    this.events.markNotWorking(user.id);
+    this.events.emitToAdmins('cam:leave', {
+      userId: user.id,
+      slot: DAILY_WORK_ROOM_SLOT,
+    });
+
+    return {
+      ok: true,
+      event: event.event,
+      userId: user.id,
+      room: event.room?.name ?? null,
+      status: 'left',
+    };
+  }
+
+  private async handleLiveKitRoomFinished(event: LiveKitWebhookEvent) {
+    const roomName = event.room?.name;
+    if (!roomName) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_room',
+      };
+    }
+
+    const sessions = await this.prisma.camSession.findMany({
+      where: {
+        date: this.today(),
+        slot: DAILY_WORK_ROOM_SLOT,
+        leftAt: null,
+        user: {
+          role: Role.MEMBER,
+          branchId: roomName,
+        },
+      },
+      select: { id: true, userId: true },
+    });
+
+    if (sessions.length === 0) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        room: roomName,
+        reason: 'no_open_sessions',
+      };
+    }
+
+    const now = new Date();
+    await this.prisma.camSession.updateMany({
+      where: { id: { in: sessions.map((session) => session.id) } },
+      data: { leftAt: now },
+    });
+
+    for (const session of sessions) {
+      this.events.markNotWorking(session.userId);
+      this.events.emitToAdmins('cam:leave', {
+        userId: session.userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+      });
+    }
+
+    return {
+      ok: true,
+      event: event.event,
+      room: roomName,
+      closed: sessions.length,
+    };
+  }
+
+  private async liveKitMemberFromEvent(event: LiveKitWebhookEvent): Promise<{
+    id: string;
+  } | null> {
+    const userId = event.participant?.identity;
+    if (!userId) return null;
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        role: true,
+        branchId: true,
+        isActive: true,
+      },
+    });
+
+    if (!user || !user.isActive || user.role !== Role.MEMBER) return null;
+    if (event.room?.name && user.branchId !== event.room.name) return null;
+
+    return {
+      id: user.id,
+    };
   }
 }

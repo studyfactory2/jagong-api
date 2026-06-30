@@ -5,8 +5,11 @@ import {
   Body,
   Param,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { RawBodyRequest } from '@nestjs/common';
+import type { Request } from 'express';
 import { CamSessionService } from './cam-session.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { MembershipGuard } from '../auth/guards/membership.guard';
@@ -28,6 +31,16 @@ import {
 @Controller('cam')
 export class CamSessionController {
   constructor(private readonly camSessionService: CamSessionService) {}
+
+  @Post('webhook/livekit')
+  public async handleLiveKitWebhook(@Req() request: RawBodyRequest<Request>) {
+    console.log('POST: handleLiveKitWebhook');
+    const rawBody = request.rawBody?.toString('utf8') ?? '';
+    return await this.camSessionService.handleLiveKitWebhook(
+      rawBody,
+      request.headers,
+    );
+  }
 
   @UseGuards(AuthGuard)
   @Post('token')

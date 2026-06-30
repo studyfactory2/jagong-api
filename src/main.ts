@@ -1,11 +1,15 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { LoggingInterceptor } from './libs/interceptor/Logging.interceptor';
 import { corsOptions } from './config/cors';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
+  app.useBodyParser('json', { type: 'application/webhook+json' });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
