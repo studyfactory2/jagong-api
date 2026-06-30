@@ -42,6 +42,7 @@ type LiveKitWebhookEvent = {
   };
   participant?: {
     identity?: string;
+    metadata?: string;
   };
 };
 
@@ -448,7 +449,9 @@ export class CamSessionService {
       }
     }
 
-    const canPublish = !isManager;
+    const isPreview = input.preview === true;
+    const identity = isPreview ? `preview:${user.id}:${Date.now()}` : user.id;
+    const canPublish = !isManager && !isPreview;
     const apiKey = process.env.LIVEKIT_API_KEY;
     const apiSecret = process.env.LIVEKIT_API_SECRET;
     const url = process.env.LIVEKIT_URL ?? '';
@@ -464,10 +467,10 @@ export class CamSessionService {
         'LIVEKIT stub: set LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET to enable real tokens',
       );
       return {
-        token: `stub.${user.id}.${room}`,
+        token: `stub.${identity}.${room}`,
         url,
         room,
-        identity: user.id,
+        identity,
         canPublish,
       };
     }
@@ -496,10 +499,14 @@ export class CamSessionService {
     };
 
     const token = new AccessToken(apiKey, apiSecret, {
-      identity: user.id,
-      name: user.name,
-      metadata: JSON.stringify({ role: user.role }),
-      ttl: '15h',
+      identity,
+      name: isPreview ? '작업장 미리보기' : user.name,
+      metadata: JSON.stringify({
+        role: user.role,
+        mode: isPreview ? 'preview' : 'workroom',
+        userId: user.id,
+      }),
+      ttl: isPreview ? '1h' : '15h',
     });
 
     token.addGrant({
@@ -507,14 +514,14 @@ export class CamSessionService {
       room,
       canPublish,
       canSubscribe: true,
-      canPublishData: true,
+      canPublishData: !isPreview,
     });
 
     return {
       token: await token.toJwt(),
       url,
       room,
-      identity: user.id,
+      identity,
       canPublish,
     };
   }
@@ -914,6 +921,10 @@ export class CamSessionService {
   } | null> {
     const userId = event.participant?.identity;
     if (!userId) return null;
+    if (userId.startsWith('preview:')) return null;
+
+    const metadata = this.parseParticipantMetadata(event.participant?.metadata);
+    if (metadata?.mode === 'preview') return null;
 
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -931,5 +942,16 @@ export class CamSessionService {
     return {
       id: user.id,
     };
+  }
+
+  private parseParticipantMetadata(
+    metadata?: string,
+  ): { mode?: string } | null {
+    if (!metadata) return null;
+    try {
+      return JSON.parse(metadata) as { mode?: string };
+    } catch {
+      return null;
+    }
   }
 }

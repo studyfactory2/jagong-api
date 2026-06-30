@@ -7,6 +7,7 @@ import {
   IsDateString,
   IsUUID,
   MaxLength,
+  IsBoolean,
 } from 'class-validator';
 
 export class JoinCamInput {
@@ -74,6 +75,10 @@ export class CamTokenInput {
   @IsOptional()
   @IsUUID()
   branchId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  preview?: boolean;
 }
 
 export class WarnStudentInput {
