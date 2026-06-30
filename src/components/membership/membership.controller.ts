@@ -200,8 +200,8 @@ export class MembershipController {
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post(':id/refund')
-  public async refundPayment(@Param('id') id: string) {
-    console.log('POST: refundPayment');
-    return await this.membershipService.refundPayment(id);
+  public async recordManualRefund(@Param('id') id: string) {
+    console.log('POST: recordManualRefund');
+    return await this.membershipService.recordManualRefund(id);
   }
 }

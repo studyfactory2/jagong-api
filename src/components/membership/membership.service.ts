@@ -30,6 +30,12 @@ import { paginated, pagination } from '../../libs/dto/common/pagination';
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 type RateLimitEntry = { count: number; resetAt: number };
 type GatewayVerification = Awaited<ReturnType<PaymentGatewayService['verify']>>;
+type RefundCalculation = {
+  amount: number;
+  refundAmount: number;
+  refundCharge: number;
+  refundUsedDays: number;
+};
 
 @Injectable()
 export class MembershipService {
@@ -587,16 +593,19 @@ export class MembershipService {
       where: { id: paymentId },
     });
     if (!payment) throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
+    if (payment.status !== 'PAID') {
+      throw new BadRequestException('환불 계산 가능한 결제가 아닙니다.');
+    }
+
     return this.calcRefund(
       payment.amount,
       payment.periodStart,
       payment.periodEnd,
-      payment.planMonths,
     );
   }
 
-  public async refundPayment(paymentId: string) {
-    console.log('refund payment');
+  public async recordManualRefund(paymentId: string) {
+    console.log('record manual refund');
     const payment = await this.prisma.payment.findUnique({
       where: { id: paymentId },
     });
@@ -609,33 +618,22 @@ export class MembershipService {
       payment.amount,
       payment.periodStart,
       payment.periodEnd,
-      payment.planMonths,
     );
 
-    if (calc.refund > 0 && payment.method === 'CARD') {
-      const cancelled = await this.pg.cancel({
-        paymentId: payment.id,
-        amount: calc.refund,
-        reason: '회원 환불',
-      });
-      if (!cancelled.ok) {
-        throw new BadRequestException('PG 환불에 실패했습니다.');
-      }
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      // Guard against a double-refund race: only flip PAID -> REFUNDED once.
+    const updated = await this.prisma.$transaction(async (tx) => {
       const locked = await tx.payment.updateMany({
         where: { id: paymentId, status: 'PAID' },
         data: {
           status: 'REFUNDED',
-          refundAmount: calc.refund,
-          refundCharge: calc.charge,
-          refundUsedDays: calc.usedDays,
+          refundAmount: calc.refundAmount,
+          refundCharge: calc.refundCharge,
+          refundUsedDays: calc.refundUsedDays,
           refundedAt: new Date(),
         },
       });
-      if (locked.count === 0) return;
+      if (locked.count !== 1) {
+        throw new BadRequestException('이미 처리된 환불입니다.');
+      }
 
       if (payment.userId) {
         const membershipWindow = await this.rebuildMembershipWindow(
@@ -648,9 +646,14 @@ export class MembershipService {
           data: membershipWindow,
         });
       }
+
+      const current = await tx.payment.findUnique({ where: { id: paymentId } });
+      if (!current)
+        throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
+      return current;
     });
 
-    return { ...calc, status: 'REFUNDED' };
+    return updated;
   }
 
   // ════════════ 만료 알림 CRON (매일 09:00 · D-5 / D-3 / D-1 / 당일) ════════════
@@ -1100,22 +1103,36 @@ export class MembershipService {
     amount: number,
     periodStart: Date | null,
     periodEnd: Date | null,
-    planMonths: number,
-  ) {
+  ): RefundCalculation {
     const now = new Date();
     if (!periodStart || !periodEnd || now <= periodStart) {
-      return { amount, usedDays: 0, charge: 0, refund: amount };
+      return {
+        amount,
+        refundUsedDays: 0,
+        refundCharge: 0,
+        refundAmount: amount,
+      };
     }
+
     const effectiveEnd = periodEnd < now ? periodEnd : now;
-    const usage = this.calcMembershipUsageCharge(
-      periodStart,
-      effectiveEnd,
-      periodEnd,
-      planMonths,
+    const usedDays = Math.max(
+      0,
+      Math.ceil(
+        (effectiveEnd.getTime() - this.startOfDay(periodStart).getTime()) /
+          DAY_MS,
+      ),
     );
-    const charge = Math.min(amount, usage.charge);
+    const charge = Math.min(
+      amount,
+      Math.round((NORMAL_MONTHLY_PRICE * usedDays) / 30),
+    );
     const refund = Math.max(0, amount - charge);
-    return { amount, usedDays: usage.usedDays, charge, refund };
+    return {
+      amount,
+      refundUsedDays: usedDays,
+      refundCharge: charge,
+      refundAmount: refund,
+    };
   }
 
   private contiguousMembershipEnd(
@@ -1133,56 +1150,6 @@ export class MembershipService {
     }
 
     return end;
-  }
-
-  private calcMembershipUsageCharge(
-    periodStart: Date,
-    effectiveEnd: Date,
-    periodEnd: Date,
-    planMonths: number,
-  ): { usedDays: number; charge: number } {
-    let cursor = this.startOfDay(periodStart);
-    const finalEnd =
-      effectiveEnd.getTime() < periodEnd.getTime() ? effectiveEnd : periodEnd;
-    let usedDays = 0;
-    let charge = 0;
-
-    for (
-      let month = 0;
-      month < planMonths && cursor.getTime() < finalEnd.getTime();
-      month += 1
-    ) {
-      const segmentEnd = this.minDate(
-        this.addMembershipMonths(cursor, 1),
-        periodEnd,
-      );
-      const overlapEnd = this.minDate(finalEnd, segmentEnd);
-      const segmentDays = Math.max(
-        1,
-        Math.ceil((segmentEnd.getTime() - cursor.getTime()) / DAY_MS),
-      );
-      const segmentUsedDays = Math.max(
-        0,
-        Math.ceil((overlapEnd.getTime() - cursor.getTime()) / DAY_MS),
-      );
-
-      if (segmentUsedDays >= segmentDays) {
-        charge += NORMAL_MONTHLY_PRICE;
-      } else if (segmentUsedDays > 0) {
-        charge += Math.round(
-          (NORMAL_MONTHLY_PRICE * segmentUsedDays) / segmentDays,
-        );
-      }
-
-      usedDays += segmentUsedDays;
-      cursor = segmentEnd;
-    }
-
-    return { usedDays, charge };
-  }
-
-  private minDate(a: Date, b: Date): Date {
-    return a.getTime() <= b.getTime() ? a : b;
   }
 
   private hasValidImageSignature(buffer: Buffer, mimetype: string): boolean {
