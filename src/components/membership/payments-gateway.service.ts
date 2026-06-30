@@ -8,6 +8,7 @@ type GatewayResult = {
   amount?: number;
   status?: string;
   method?: string;
+  currency?: string;
   approvedAt?: string;
   receiptUrl?: string;
 };
@@ -18,23 +19,23 @@ type VerifyParams = {
   pgKey?: string; // just for compatibility, unused by PortOne
 };
 
-type CancelParams = {
-  paymentId: string; // our Payment.id = PortOne paymentId
-  amount: number;
-  reason?: string;
-};
-
 type PortOnePayment = {
   id?: string;
   status?: string;
   transactionId?: string;
   pgTxId?: string;
+  currency?: string;
   amount?: {
     total?: number;
     cancelled?: number;
+    currency?: string;
   };
   method?: {
     type?: string;
+    provider?: string;
+    easyPayMethod?: {
+      type?: string;
+    };
   };
   paidAt?: string;
   receiptUrl?: string;
@@ -43,6 +44,7 @@ type PortOnePayment = {
 @Injectable()
 export class PaymentGatewayService {
   private readonly apiBase = 'https://api.portone.io';
+  private readonly verifyTimeoutMs = 10_000;
 
   public async verify(params: VerifyParams): Promise<GatewayResult> {
     const secret = process.env.PORTONE_API_SECRET;
@@ -76,6 +78,7 @@ export class PaymentGatewayService {
           headers: {
             Authorization: `PortOne ${secret}`,
           },
+          signal: AbortSignal.timeout(this.verifyTimeoutMs),
         },
       );
 
@@ -85,16 +88,24 @@ export class PaymentGatewayService {
       }
 
       const data = (await res.json()) as PortOnePayment;
+      const currency = data.currency ?? data.amount?.currency;
+      const idOk = data.id === params.orderId;
       const paid = data.status === 'PAID';
       const amountOk = data.amount?.total === params.amount;
-      const cardOk = this.isCardPayment(data);
+      const currencyOk = currency === 'KRW';
+      const cardOk = this.isAllowedCardPayment(data);
 
-      if (!paid || !amountOk || !cardOk) {
+      if (!idOk || !paid || !amountOk || !currencyOk || !cardOk) {
         console.error('[PG] verify failed: payment mismatch', {
+          id: data.id,
+          expectedId: params.orderId,
           status: data.status,
           total: data.amount?.total,
           expected: params.amount,
+          currency,
           method: data.method?.type,
+          easyPayProvider: data.method?.provider,
+          easyPayMethod: data.method?.easyPayMethod?.type,
         });
         return { ok: false };
       }
@@ -106,55 +117,12 @@ export class PaymentGatewayService {
         amount: data.amount?.total,
         status: data.status,
         method: data.method?.type,
+        currency,
         approvedAt: data.paidAt,
         receiptUrl: data.receiptUrl,
       };
     } catch (err) {
       console.error('[PG] verify failed', err);
-      return { ok: false };
-    }
-  }
-
-  public async cancel(params: CancelParams): Promise<GatewayResult> {
-    const secret = process.env.PORTONE_API_SECRET;
-
-    if (!secret) {
-      if (!this.isStubAllowed()) {
-        console.error('[PG] cancel failed: missing PORTONE_API_SECRET');
-        return { ok: false };
-      }
-
-      console.log('[PG STUB] auto-cancel ->', params.paymentId, params.amount);
-      return { ok: true, stub: true };
-    }
-
-    try {
-      console.log('[PG] cancel ->', params.paymentId, params.amount);
-
-      const res = await fetch(
-        `${this.apiBase}/payments/${encodeURIComponent(params.paymentId)}/cancel`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `PortOne ${secret}`,
-            'Content-Type': 'application/json',
-            'Idempotency-Key': this.idempotencyKey(params),
-          },
-          body: JSON.stringify({
-            reason: params.reason ?? '회원 환불',
-            amount: params.amount,
-          }),
-        },
-      );
-
-      if (!res.ok) {
-        console.error('[PG] cancel failed', await this.safeError(res));
-        return { ok: false };
-      }
-
-      return { ok: true };
-    } catch (err) {
-      console.error('[PG] cancel failed', err);
       return { ok: false };
     }
   }
@@ -166,18 +134,10 @@ export class PaymentGatewayService {
     );
   }
 
-  private isCardPayment(payment: PortOnePayment): boolean {
+  private isAllowedCardPayment(payment: PortOnePayment): boolean {
     const type = payment.method?.type;
 
-    return (
-      type === 'PaymentMethodCard' ||
-      type === 'CARD' ||
-      type?.toLowerCase().includes('card') === true
-    );
-  }
-
-  private idempotencyKey(params: CancelParams): string {
-    return `"refund-${params.paymentId}-${params.amount}"`;
+    return type === 'PaymentMethodCard' || type === 'CARD';
   }
 
   private async safeError(res: Response): Promise<string> {
