@@ -10,6 +10,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     rawBody: true,
   });
+  app.set('trust proxy', 1);
   app.use(helmet());
   app.useBodyParser('json', {
     type: ['application/json', 'application/*+json'],

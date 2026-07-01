@@ -33,6 +33,10 @@ export function corsOptions() {
 
       callback(null, allowedOrigins.includes(normalizeOrigin(origin)));
     },
+    credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'X-Requested-With'],
+    maxAge: 600,
   };
 }
 

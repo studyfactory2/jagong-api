@@ -3,36 +3,78 @@ import * as bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
 
+const DEFAULT_BRANCH_NAME = '망미점';
+const DEFAULT_BRANCH_LOCATION = '부산 수영구';
+
+function envValue(name: string): string | null {
+  const value = process.env[name]?.trim();
+  return value ? value : null;
+}
+
+function adminSeedPassword(): string | null {
+  const password = envValue('SEED_ADMIN_PASSWORD');
+
+  if (!password) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('SEED_ADMIN_PASSWORD is required in production.');
+    }
+
+    return null;
+  }
+
+  if (!/^\d{4}$/.test(password)) {
+    throw new Error('SEED_ADMIN_PASSWORD must be exactly 4 digits.');
+  }
+
+  return password;
+}
+
 async function main() {
-  console.log('🌱 Seeding database...');
+  console.log('Seeding database...');
 
   /** BRANCH **/
+  const branchName = envValue('SEED_BRANCH_NAME') ?? DEFAULT_BRANCH_NAME;
+  const branchLocation =
+    envValue('SEED_BRANCH_LOCATION') ?? DEFAULT_BRANCH_LOCATION;
+
   const branch = await prisma.branch.upsert({
-    where: { name: '망미점' },
+    where: { name: branchName },
     update: {},
     create: {
-      name: '망미점',
-      location: '부산 수영구',
+      name: branchName,
+      location: branchLocation,
     },
   });
-  console.log('✅ Branch created:', branch.name);
+  console.log('Branch ready:', branch.name);
 
   /** ADMIN **/
-  const salt = await bcrypt.genSalt();
-  const hashedPassword = await bcrypt.hash('1234', salt);
+  const adminName = envValue('SEED_ADMIN_NAME') ?? 'Admin';
+  const password = adminSeedPassword();
 
-  await prisma.user.upsert({
-    where: { name_branchId: { name: 'Admin', branchId: branch.id } },
-    update: {},
-    create: {
-      name: 'Admin',
-      password: hashedPassword,
-      role: Role.ADMIN,
-      branchId: branch.id,
-      isActive: true,
-    },
-  });
-  console.log('✅ Admin created: Admin');
+  if (password) {
+    const salt = await bcrypt.genSalt();
+    const hashedPassword = await bcrypt.hash(password, salt);
+    const resetPassword = process.env.SEED_ADMIN_RESET_PASSWORD === 'true';
+
+    await prisma.user.upsert({
+      where: { name_branchId: { name: adminName, branchId: branch.id } },
+      update: {
+        role: Role.ADMIN,
+        isActive: true,
+        ...(resetPassword ? { password: hashedPassword } : {}),
+      },
+      create: {
+        name: adminName,
+        password: hashedPassword,
+        role: Role.ADMIN,
+        branchId: branch.id,
+        isActive: true,
+      },
+    });
+    console.log('Admin ready:', adminName);
+  } else {
+    console.log('Admin seed skipped. Set SEED_ADMIN_PASSWORD to create admin.');
+  }
 
   /** TIMETABLE **/
   const timetable = [
@@ -157,15 +199,13 @@ async function main() {
       create: slot,
     });
   }
-  console.log('✅ Timetable created: 14 slots');
+  console.log('Timetable ready: 14 slots');
 
   console.log('');
-  console.log('🎉 Seed complete!');
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('Login credentials:');
-  console.log('name: Admin | password: 1234 | role: ADMIN');
+  console.log('Seed complete.');
+  console.log('Branch:');
+  console.log('name:', branch.name);
   console.log('branchId:', branch.id);
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 }
 
 main()

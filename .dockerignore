@@ -1,0 +1,14 @@
+.git
+.github
+.idea
+.vscode
+coverage
+dist
+dist-seed
+node_modules
+npm-debug.log*
+.env
+.env.*
+!.env.example
+Dockerfile
+docker-compose*.yml
