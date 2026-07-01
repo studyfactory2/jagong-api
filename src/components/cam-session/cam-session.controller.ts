@@ -27,6 +27,7 @@ import {
   GetSessionsInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
+import type { JwtPayload } from '../../libs/dto/user/user';
 
 @Controller('cam')
 export class CamSessionController {
@@ -114,38 +115,44 @@ export class CamSessionController {
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('sessions')
-  public async getSessions(@Query() input: GetSessionsInput) {
+  public async getSessions(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetSessionsInput,
+  ) {
     console.log('GET: getSessions');
-    return await this.camSessionService.getSessions(input);
+    return await this.camSessionService.getSessions(input, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('alerts')
-  public async getActiveAlerts(@Query() input: GetActiveAlertsInput) {
+  public async getActiveAlerts(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetActiveAlertsInput,
+  ) {
     console.log('GET: getActiveAlerts');
-    return await this.camSessionService.getActiveAlerts(input);
+    return await this.camSessionService.getActiveAlerts(input, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('alerts/:id/ack')
   public async acknowledgeAlert(
-    @AuthUser('userId') adminId: string,
+    @AuthUser() authUser: JwtPayload,
     @Param('id') id: string,
   ) {
     console.log('POST: acknowledgeAlert');
-    return await this.camSessionService.acknowledgeAlert(adminId, id);
+    return await this.camSessionService.acknowledgeAlert(authUser, id);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('warn')
   public async warnStudent(
-    @AuthUser('userId') adminId: string,
+    @AuthUser() authUser: JwtPayload,
     @Body() input: WarnStudentInput,
   ) {
     console.log('POST: warnStudent');
-    return await this.camSessionService.warnStudent(adminId, input);
+    return await this.camSessionService.warnStudent(authUser, input);
   }
 }

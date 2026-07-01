@@ -24,6 +24,11 @@ import {
   CamRoomMemberDto,
 } from '../../libs/dto/cam-session/cam-session';
 import { EventsGateway } from '../realtime/events.gateway';
+import type { JwtPayload } from '../../libs/dto/user/user';
+import {
+  assertManagerCanAccessBranch,
+  managerBranchScope,
+} from '../auth/branch-scope';
 
 const ALLOWED_ALERT_TYPES = [
   'FACE_MISSING',
@@ -119,7 +124,11 @@ export class CamSessionService {
 
     // Push the live "joined the room" event to every manager's grid.
     this.events.markWorking(userId);
-    this.events.emitToAdmins('cam:join', session);
+    this.events.emitToManagers(
+      'cam:join',
+      session,
+      await this.userBranchId(userId),
+    );
 
     return session;
   }
@@ -173,10 +182,14 @@ export class CamSessionService {
     });
 
     this.events.markNotWorking(userId);
-    this.events.emitToAdmins('cam:leave', {
-      userId,
-      slot: slot ?? DAILY_WORK_ROOM_SLOT,
-    });
+    this.events.emitToManagers(
+      'cam:leave',
+      {
+        userId,
+        slot: slot ?? DAILY_WORK_ROOM_SLOT,
+      },
+      await this.userBranchId(userId),
+    );
 
     return updated;
   }
@@ -228,18 +241,22 @@ export class CamSessionService {
         },
       });
 
-      this.events.emitToAdmins('cam:alert', {
-        id: updatedAlert.id,
-        userId,
-        userName: session.user.name,
-        branchId: session.user.branchId,
-        slot: updatedAlert.slot ?? DAILY_WORK_ROOM_SLOT,
-        alertType,
-        status: updatedAlert.status,
-        duration: updatedAlert.duration,
-        detectedAt: updatedAlert.detectedAt,
-        alertCount: session.alertCount,
-      });
+      this.events.emitToManagers(
+        'cam:alert',
+        {
+          id: updatedAlert.id,
+          userId,
+          userName: session.user.name,
+          branchId: session.user.branchId,
+          slot: updatedAlert.slot ?? DAILY_WORK_ROOM_SLOT,
+          alertType,
+          status: updatedAlert.status,
+          duration: updatedAlert.duration,
+          detectedAt: updatedAlert.detectedAt,
+          alertCount: session.alertCount,
+        },
+        session.user.branchId,
+      );
 
       return updatedAlert;
     }
@@ -264,18 +281,22 @@ export class CamSessionService {
     ]);
 
     // Push the 자리비움 alert to managers in real time (attendance stays PRESENT).
-    this.events.emitToAdmins('cam:alert', {
-      id: alert.id,
-      userId,
-      userName: session.user.name,
-      branchId: session.user.branchId,
-      slot: alert.slot ?? DAILY_WORK_ROOM_SLOT,
-      alertType,
-      status: alert.status,
-      duration: alert.duration,
-      detectedAt: alert.detectedAt,
-      alertCount: updated.alertCount,
-    });
+    this.events.emitToManagers(
+      'cam:alert',
+      {
+        id: alert.id,
+        userId,
+        userName: session.user.name,
+        branchId: session.user.branchId,
+        slot: alert.slot ?? DAILY_WORK_ROOM_SLOT,
+        alertType,
+        status: alert.status,
+        duration: alert.duration,
+        detectedAt: alert.detectedAt,
+        alertCount: updated.alertCount,
+      },
+      session.user.branchId,
+    );
 
     return alert;
   }
@@ -324,16 +345,20 @@ export class CamSessionService {
       },
     });
 
-    this.events.emitToAdmins('cam:alert-returned', {
-      id: updated.id,
-      userId,
-      userName: session.user.name,
-      branchId: session.user.branchId,
-      slot: updated.slot ?? DAILY_WORK_ROOM_SLOT,
-      alertType: updated.alertType,
-      status: updated.status,
-      returnedAt: updated.returnedAt,
-    });
+    this.events.emitToManagers(
+      'cam:alert-returned',
+      {
+        id: updated.id,
+        userId,
+        userName: session.user.name,
+        branchId: session.user.branchId,
+        slot: updated.slot ?? DAILY_WORK_ROOM_SLOT,
+        alertType: updated.alertType,
+        status: updated.status,
+        returnedAt: updated.returnedAt,
+      },
+      session.user.branchId,
+    );
 
     return updated;
   }
@@ -527,8 +552,12 @@ export class CamSessionService {
   }
 
   // The monitoring grid: who is currently present in the all-day work room.
-  public async getSessions(input: GetSessionsInput): Promise<CamSessionDto[]> {
-    const { date, branchId } = input;
+  public async getSessions(
+    input: GetSessionsInput,
+    authUser: JwtPayload,
+  ): Promise<CamSessionDto[]> {
+    const { date } = input;
+    const branchId = managerBranchScope(authUser, input.branchId);
 
     const where: Prisma.CamSessionWhereInput = {
       date: date ? new Date(date) : this.today(),
@@ -552,8 +581,10 @@ export class CamSessionService {
 
   public async getActiveAlerts(
     input: GetActiveAlertsInput,
+    authUser: JwtPayload,
   ): Promise<ActiveCamAlertDto[]> {
     const date = input.date ? new Date(input.date) : this.today();
+    const branchId = managerBranchScope(authUser, input.branchId);
 
     const where: Prisma.CamAlertWhereInput = {
       status: {
@@ -562,10 +593,10 @@ export class CamSessionService {
       camSession: {
         date,
         slot: DAILY_WORK_ROOM_SLOT,
-        ...(input.branchId
+        ...(branchId
           ? {
               user: {
-                branchId: input.branchId,
+                branchId,
               },
             }
           : {}),
@@ -592,16 +623,24 @@ export class CamSessionService {
   }
 
   public async acknowledgeAlert(
-    adminId: string,
+    authUser: JwtPayload,
     id: string,
   ): Promise<CamAlertDto> {
     const alert = await this.prisma.camAlert.findUnique({
       where: { id },
+      include: {
+        camSession: {
+          include: {
+            user: { select: { branchId: true } },
+          },
+        },
+      },
     });
 
     if (!alert) {
       throw new NotFoundException('알림을 찾을 수 없습니다.');
     }
+    assertManagerCanAccessBranch(authUser, alert.camSession.user.branchId);
 
     if (alert.status === CamAlertStatus.ACKNOWLEDGED) {
       return alert;
@@ -612,22 +651,26 @@ export class CamSessionService {
       data: {
         status: CamAlertStatus.ACKNOWLEDGED,
         acknowledgedAt: new Date(),
-        acknowledgedById: adminId,
+        acknowledgedById: authUser.userId,
       },
     });
 
-    this.events.emitToAdmins('cam:alert-acknowledged', {
-      id: updated.id,
-      status: updated.status,
-      acknowledgedAt: updated.acknowledgedAt,
-      acknowledgedById: updated.acknowledgedById,
-    });
+    this.events.emitToManagers(
+      'cam:alert-acknowledged',
+      {
+        id: updated.id,
+        status: updated.status,
+        acknowledgedAt: updated.acknowledgedAt,
+        acknowledgedById: updated.acknowledgedById,
+      },
+      alert.camSession.user.branchId,
+    );
 
     return updated;
   }
 
   public async warnStudent(
-    adminId: string,
+    authUser: JwtPayload,
     input: WarnStudentInput,
   ): Promise<CamWarningDto> {
     const message = input.message.trim();
@@ -638,17 +681,18 @@ export class CamSessionService {
 
     const user = await this.prisma.user.findUnique({
       where: { id: input.userId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, branchId: true },
     });
 
     if (!user) {
       throw new NotFoundException('경고를 보낼 회원을 찾을 수 없습니다.');
     }
+    assertManagerCanAccessBranch(authUser, user.branchId);
 
     const warning = await this.prisma.camWarning.create({
       data: {
         userId: input.userId,
-        adminId,
+        adminId: authUser.userId,
         type: input.type ?? null,
         message,
       },
@@ -661,14 +705,18 @@ export class CamSessionService {
       createdAt: warning.createdAt,
     });
 
-    this.events.emitToAdmins('cam:warning-sent', {
-      id: warning.id,
-      userId: input.userId,
-      userName: user.name,
-      type: warning.type,
-      message: warning.message,
-      createdAt: warning.createdAt,
-    });
+    this.events.emitToManagers(
+      'cam:warning-sent',
+      {
+        id: warning.id,
+        userId: input.userId,
+        userName: user.name,
+        type: warning.type,
+        message: warning.message,
+        createdAt: warning.createdAt,
+      },
+      user.branchId,
+    );
 
     return warning;
   }
@@ -698,6 +746,19 @@ export class CamSessionService {
       create: { userId, date, slot, status: 'PRESENT' },
       update: {},
     });
+  }
+
+  private async userBranchId(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { branchId: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('사용자를 찾을 수 없습니다.');
+    }
+
+    return user.branchId ?? null;
   }
 
   private async verifyLiveKitWebhook(
@@ -798,7 +859,7 @@ export class CamSessionService {
     });
 
     this.events.markWorking(user.id);
-    this.events.emitToAdmins('cam:join', session);
+    this.events.emitToManagers('cam:join', session, user.branchId);
 
     return {
       ok: true,
@@ -846,10 +907,14 @@ export class CamSessionService {
     });
 
     this.events.markNotWorking(user.id);
-    this.events.emitToAdmins('cam:leave', {
-      userId: user.id,
-      slot: DAILY_WORK_ROOM_SLOT,
-    });
+    this.events.emitToManagers(
+      'cam:leave',
+      {
+        userId: user.id,
+        slot: DAILY_WORK_ROOM_SLOT,
+      },
+      user.branchId,
+    );
 
     return {
       ok: true,
@@ -902,10 +967,14 @@ export class CamSessionService {
 
     for (const session of sessions) {
       this.events.markNotWorking(session.userId);
-      this.events.emitToAdmins('cam:leave', {
-        userId: session.userId,
-        slot: DAILY_WORK_ROOM_SLOT,
-      });
+      this.events.emitToManagers(
+        'cam:leave',
+        {
+          userId: session.userId,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+        roomName,
+      );
     }
 
     return {
@@ -918,6 +987,7 @@ export class CamSessionService {
 
   private async liveKitMemberFromEvent(event: LiveKitWebhookEvent): Promise<{
     id: string;
+    branchId: string | null;
   } | null> {
     const userId = event.participant?.identity;
     if (!userId) return null;
@@ -941,6 +1011,7 @@ export class CamSessionService {
 
     return {
       id: user.id,
+      branchId: user.branchId,
     };
   }
 

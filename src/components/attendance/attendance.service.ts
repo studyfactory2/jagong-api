@@ -6,6 +6,11 @@ import {
   GetAttendanceInput,
 } from '../../libs/dto/attendance/attendance.input';
 import { AttendanceDto } from '../../libs/dto/attendance/attendance';
+import type { JwtPayload } from '../../libs/dto/user/user';
+import {
+  assertManagerCanAccessBranch,
+  managerBranchScope,
+} from '../auth/branch-scope';
 
 @Injectable()
 export class AttendanceService {
@@ -33,16 +38,21 @@ export class AttendanceService {
   // student is in the workroom) will be fed in from the cam-session module.
   public async markAttendance(
     input: MarkAttendanceInput,
-    markedBy: string,
+    authUser: JwtPayload,
   ): Promise<AttendanceDto> {
     const { userId, date, slot, status } = input;
 
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, branchId: true },
+    });
     if (!user) {
       throw new NotFoundException('사용자를 찾을 수 없습니다');
     }
+    assertManagerCanAccessBranch(authUser, user.branchId);
 
     const attendanceDate = new Date(date);
+    const markedBy = authUser.userId;
 
     // Upsert on the @@unique([userId, date, slot]) constraint, so re-marking
     // the same slot updates instead of creating a duplicate.
@@ -58,8 +68,10 @@ export class AttendanceService {
   // View attendance, optionally filtered by date / branch / a single user.
   public async getAttendance(
     input: GetAttendanceInput,
+    authUser: JwtPayload,
   ): Promise<AttendanceDto[]> {
-    const { date, branchId, userId } = input;
+    const { date, userId } = input;
+    const branchId = managerBranchScope(authUser, input.branchId);
 
     const where: Prisma.AttendanceWhereInput = {};
     if (date) where.date = new Date(date);

@@ -9,6 +9,7 @@ import {
   MarkAttendanceInput,
   GetAttendanceInput,
 } from '../../libs/dto/attendance/attendance.input';
+import type { JwtPayload } from '../../libs/dto/user/user';
 
 @Controller('attendance')
 export class AttendanceController {
@@ -30,18 +31,21 @@ export class AttendanceController {
   @UseGuards(RolesGuard)
   @Post('mark')
   public async markAttendance(
-    @AuthUser('userId') markedBy: string,
+    @AuthUser() authUser: JwtPayload,
     @Body() input: MarkAttendanceInput,
   ) {
     console.log('POST: markAttendance');
-    return await this.attendanceService.markAttendance(input, markedBy);
+    return await this.attendanceService.markAttendance(input, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get()
-  public async getAttendance(@Query() input: GetAttendanceInput) {
+  public async getAttendance(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetAttendanceInput,
+  ) {
     console.log('GET: getAttendance');
-    return await this.attendanceService.getAttendance(input);
+    return await this.attendanceService.getAttendance(input, authUser);
   }
 }

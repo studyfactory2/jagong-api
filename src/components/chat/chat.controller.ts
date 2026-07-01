@@ -22,6 +22,7 @@ import {
   SendRoomMessageInput,
   GetChatRoomsInput,
 } from '../../libs/dto/chat/chat.input';
+import type { JwtPayload } from '../../libs/dto/user/user';
 
 @Controller('chat')
 export class ChatController {
@@ -70,33 +71,36 @@ export class ChatController {
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('rooms')
-  public async getRooms(@Query() input: GetChatRoomsInput) {
+  public async getRooms(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetChatRoomsInput,
+  ) {
     console.log('GET: getRooms');
-    return await this.chatService.getRooms(input);
+    return await this.chatService.getRooms(input, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('rooms/:userId')
   public async getUserRoom(
-    @AuthUser('userId') readerId: string,
+    @AuthUser() authUser: JwtPayload,
     @Param('userId') userId: string,
   ) {
     console.log('GET: getUserRoom');
-    return await this.chatService.getUserRoom(userId, readerId);
+    return await this.chatService.getUserRoom(userId, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('rooms/:userId/messages')
   public async sendManagerRoomMessage(
-    @AuthUser('userId') adminId: string,
+    @AuthUser() authUser: JwtPayload,
     @Param('userId') userId: string,
     @Body() input: SendRoomMessageInput,
   ) {
     console.log('POST: sendManagerRoomMessage');
     return await this.chatService.sendManagerRoomMessage(
-      adminId,
+      authUser,
       userId,
       input,
     );
@@ -106,41 +110,45 @@ export class ChatController {
   @UseGuards(RolesGuard)
   @Post('rooms/:userId/read')
   public async markRoomRead(
-    @AuthUser('userId') readerId: string,
+    @AuthUser() authUser: JwtPayload,
     @Param('userId') userId: string,
   ) {
     console.log('POST: markRoomRead');
-    return await this.chatService.markRoomRead(userId, readerId);
+    return await this.chatService.markRoomRead(userId, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get()
-  public async getMessages(@Query() input: GetMessagesInput) {
+  public async getMessages(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetMessagesInput,
+  ) {
     console.log('GET: getMessages');
-    return await this.chatService.getMessages(input);
+    return await this.chatService.getMessages(input, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('reply/:id')
   public async replyMessage(
-    @AuthUser('userId') adminId: string,
+    @AuthUser() authUser: JwtPayload,
     @Param('id') id: string,
     @Body() input: ReplyMessageInput,
   ) {
     console.log('POST: replyMessage');
-    return await this.chatService.replyMessage(adminId, id, input);
+    return await this.chatService.replyMessage(authUser, id, input);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('status/:id')
   public async updateStatus(
+    @AuthUser() authUser: JwtPayload,
     @Param('id') id: string,
     @Body() input: UpdateChatStatusInput,
   ) {
     console.log('POST: updateStatus');
-    return await this.chatService.updateStatus(id, input);
+    return await this.chatService.updateStatus(authUser, id, input);
   }
 }

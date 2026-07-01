@@ -29,6 +29,7 @@ import {
 import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
 import { PolicyConsentContext } from '../policy/decorators/consent-context.decorator';
 import type { ConsentContext } from '../../libs/dto/policy/policy';
+import type { JwtPayload } from '../../libs/dto/user/user';
 
 @Controller('users')
 export class UsersController {
@@ -118,25 +119,31 @@ export class UsersController {
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('admin-stats')
-  public async getAdminStats() {
+  public async getAdminStats(@AuthUser() authUser: JwtPayload) {
     console.log('GET: getAdminStats');
-    return await this.usersService.getAdminStats();
+    return await this.usersService.getAdminStats(authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('members/all')
-  public async getAllMembers(@Query() input: GetUsersInput) {
+  public async getAllMembers(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetUsersInput,
+  ) {
     console.log('GET: getAllMembers');
-    return await this.usersService.getAllMembers(input);
+    return await this.usersService.getAllMembers(input, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get()
-  public async getUsers(@Query() input: GetUsersInput) {
+  public async getUsers(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetUsersInput,
+  ) {
     console.log('GET: getUsers');
-    return await this.usersService.getUsers(input);
+    return await this.usersService.getUsers(input, authUser);
   }
 
   @Roles(Role.ADMIN)

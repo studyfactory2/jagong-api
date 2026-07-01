@@ -19,7 +19,7 @@ import {
   UpdateUserInput,
 } from '../../libs/dto/user/user.update';
 import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
-import { UserDto } from '../../libs/dto/user/user';
+import { JwtPayload, UserDto } from '../../libs/dto/user/user';
 import { Prisma, Role } from '@prisma/client';
 import { ConsentContext } from '../../libs/dto/policy/policy';
 import {
@@ -27,6 +27,7 @@ import {
   PaginatedResult,
   pagination,
 } from '../../libs/dto/common/pagination';
+import { managerBranchScope } from '../auth/branch-scope';
 
 type LoginThrottleEntry = {
   attempts: number;
@@ -467,9 +468,13 @@ export class UsersService {
 
   public async getUsers(
     input: GetUsersInput,
+    authUser?: JwtPayload,
   ): Promise<PaginatedResult<UserDto>> {
     const { page, limit, skip } = pagination(input);
-    const where = this.buildUserSearchWhere(input);
+    const branchId = authUser
+      ? managerBranchScope(authUser, input.branchId)
+      : input.branchId;
+    const where = this.buildUserSearchWhere({ ...input, branchId });
 
     const [list, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
@@ -486,9 +491,16 @@ export class UsersService {
     return paginated(cleanList, total, page, limit);
   }
 
-  public async getAllMembers(input: GetUsersInput): Promise<UserDto[]> {
+  public async getAllMembers(
+    input: GetUsersInput,
+    authUser?: JwtPayload,
+  ): Promise<UserDto[]> {
+    const branchId = authUser
+      ? managerBranchScope(authUser, input.branchId)
+      : input.branchId;
     const where = this.buildUserSearchWhere({
       ...input,
+      branchId,
       role: Role.MEMBER,
     });
 
@@ -502,7 +514,7 @@ export class UsersService {
     return list.map((user) => this.excludePassword(user));
   }
 
-  public async getAdminStats(): Promise<{
+  public async getAdminStats(authUser?: JwtPayload): Promise<{
     activeMembers: number;
     totalMembers: number;
     pendingConsultations: number;
@@ -511,6 +523,38 @@ export class UsersService {
     unanswered: number;
     working: number;
   }> {
+    const branchId = authUser ? managerBranchScope(authUser) : undefined;
+    const memberWhere: Prisma.UserWhereInput = {
+      role: Role.MEMBER,
+      ...(branchId ? { branchId } : {}),
+    };
+    const memberRelationWhere: Prisma.UserWhereInput = {
+      ...(branchId ? { branchId } : {}),
+    };
+    const pendingConsultationWhere: Prisma.ConsultationWhereInput = {
+      status: 'PENDING',
+      ...(branchId ? { user: { branchId } } : {}),
+    };
+    const paidWhere: Prisma.PaymentWhereInput = {
+      status: 'PAID',
+      ...(branchId ? { user: { branchId } } : {}),
+    };
+    const pendingLeavesWhere: Prisma.LeaveRequestWhereInput = {
+      status: 'PENDING',
+      ...(branchId ? { user: { branchId } } : {}),
+    };
+    const unreadWhere: Prisma.ChatRoomMessageWhereInput = {
+      isRead: false,
+      sender: {
+        role: Role.MEMBER,
+        ...memberRelationWhere,
+      },
+    };
+    const workingWhere: Prisma.CamSessionWhereInput = {
+      leftAt: null,
+      ...(branchId ? { user: { branchId } } : {}),
+    };
+
     const [
       activeMembers,
       totalMembers,
@@ -521,28 +565,25 @@ export class UsersService {
       workingRows,
     ] = await this.prisma.$transaction([
       this.prisma.user.count({
-        where: { role: Role.MEMBER, isActive: true },
+        where: { ...memberWhere, isActive: true },
       }),
       this.prisma.user.count({
-        where: { role: Role.MEMBER },
+        where: memberWhere,
       }),
       this.prisma.consultation.count({
-        where: { status: 'PENDING' },
+        where: pendingConsultationWhere,
       }),
       this.prisma.payment.count({
-        where: { status: 'PAID' },
+        where: paidWhere,
       }),
       this.prisma.leaveRequest.count({
-        where: { status: 'PENDING' },
+        where: pendingLeavesWhere,
       }),
       this.prisma.chatRoomMessage.count({
-        where: {
-          isRead: false,
-          sender: { role: Role.MEMBER },
-        },
+        where: unreadWhere,
       }),
       this.prisma.camSession.findMany({
-        where: { leftAt: null },
+        where: workingWhere,
         select: { userId: true },
         distinct: ['userId'],
       }),

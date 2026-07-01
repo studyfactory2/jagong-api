@@ -37,12 +37,15 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.data.userId = user.userId;
       client.data.name = user.name;
       client.data.role = user.role;
+      client.data.branchId = user.branchId;
 
-      // Rooms let us target pushes: a private room per user, and a shared
-      // room for all managers (so we can blast new questions to the desk).
+      // Rooms let us target pushes: a private room per user, a global admin
+      // room, and branch-scoped staff rooms.
       await client.join(`user:${user.userId}`);
-      if (user.role === 'ADMIN' || user.role === 'STAFF') {
+      if (user.role === 'ADMIN') {
         await client.join('admins');
+      } else if (user.role === 'STAFF' && user.branchId) {
+        await client.join(this.staffRoom(user.branchId));
       }
 
       this.addOnline(user.userId);
@@ -94,9 +97,22 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(`user:${userId}`).emit(event, payload);
   }
 
-  // Send an event to every connected manager.
+  // Send an event to every admin. Prefer emitToManagers when student data is
+  // branch-scoped.
   emitToAdmins(event: string, payload: unknown): void {
     this.server.to('admins').emit(event, payload);
+  }
+
+  // Send an event to all admins and only the staff for the affected branch.
+  emitToManagers(
+    event: string,
+    payload: unknown,
+    branchId?: string | null,
+  ): void {
+    this.server.to('admins').emit(event, payload);
+    if (branchId) {
+      this.server.to(this.staffRoom(branchId)).emit(event, payload);
+    }
   }
 
   // Send an event to EVERYONE connected (e.g. the bell).
@@ -124,6 +140,10 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const n = (this.online.get(userId) ?? 1) - 1;
     if (n <= 0) this.online.delete(userId);
     else this.online.set(userId, n);
+  }
+
+  private staffRoom(branchId: string): string {
+    return `staff:${branchId}`;
   }
 
   // Tell everyone the current number of distinct online users (전국 근무현황).

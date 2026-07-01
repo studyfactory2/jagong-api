@@ -22,6 +22,11 @@ import {
 } from '../../libs/dto/chat/chat';
 import { EventsGateway } from '../realtime/events.gateway';
 import { paginated, pagination } from '../../libs/dto/common/pagination';
+import type { JwtPayload } from '../../libs/dto/user/user';
+import {
+  assertManagerCanAccessBranch,
+  managerBranchScope,
+} from '../auth/branch-scope';
 
 @Injectable()
 export class ChatService {
@@ -49,27 +54,37 @@ export class ChatService {
 
     const room = await this.getOrCreateRoom(userId);
     const message = await this.createRoomMessage(room.id, userId, content);
+    const branchId = await this.userBranchId(userId);
 
-    this.events.emitToAdmins('chat:room-updated', {
-      roomId: room.id,
-      userId,
-      message,
-    });
+    this.events.emitToManagers(
+      'chat:room-updated',
+      {
+        roomId: room.id,
+        userId,
+        message,
+      },
+      branchId,
+    );
 
     return message;
   }
 
-  public async getRooms(input: GetChatRoomsInput) {
+  public async getRooms(input: GetChatRoomsInput, authUser: JwtPayload) {
     const { page, limit, skip } = pagination(input);
+    const branchId = managerBranchScope(authUser);
     const where: Prisma.ChatRoomWhereInput = {};
+    const userWhere: Prisma.UserWhereInput = {};
 
+    if (branchId) userWhere.branchId = branchId;
     if (input.text) {
-      where.user = {
-        OR: [
-          { name: { contains: input.text, mode: 'insensitive' } },
-          { phone: { contains: input.text, mode: 'insensitive' } },
-        ],
-      };
+      userWhere.OR = [
+        { name: { contains: input.text, mode: 'insensitive' } },
+        { phone: { contains: input.text, mode: 'insensitive' } },
+      ];
+    }
+
+    if (Object.keys(userWhere).length > 0) {
+      where.user = userWhere;
     }
 
     const rooms = await this.prisma.chatRoom.findMany({
@@ -121,15 +136,16 @@ export class ChatService {
 
   public async getUserRoom(
     userId: string,
-    readerId: string,
+    authUser: JwtPayload,
   ): Promise<ChatRoomDto> {
+    await this.assertCanManageUser(authUser, userId);
     const room = await this.getOrCreateRoom(userId);
-    await this.markMessagesRead(room.id, readerId);
+    await this.markMessagesRead(room.id, authUser.userId);
     return await this.getRoomById(room.id);
   }
 
   public async sendManagerRoomMessage(
-    adminId: string,
+    authUser: JwtPayload,
     userId: string,
     input: SendRoomMessageInput,
   ): Promise<ChatRoomMessageDto> {
@@ -138,29 +154,39 @@ export class ChatService {
       throw new BadRequestException('답변 내용을 입력해 주세요');
     }
 
+    const branchId = await this.assertCanManageUser(authUser, userId);
     const room = await this.getOrCreateRoom(userId);
-    const message = await this.createRoomMessage(room.id, adminId, content);
+    const message = await this.createRoomMessage(
+      room.id,
+      authUser.userId,
+      content,
+    );
 
     this.events.emitToUser(userId, 'chat:new-message', {
       roomId: room.id,
       userId,
       message,
     });
-    this.events.emitToAdmins('chat:room-updated', {
-      roomId: room.id,
-      userId,
-      message,
-    });
+    this.events.emitToManagers(
+      'chat:room-updated',
+      {
+        roomId: room.id,
+        userId,
+        message,
+      },
+      branchId,
+    );
 
     return message;
   }
 
   public async markRoomRead(
     userId: string,
-    readerId: string,
+    authUser: JwtPayload,
   ): Promise<{ ok: true }> {
+    await this.assertCanManageUser(authUser, userId);
     const room = await this.getOrCreateRoom(userId);
-    await this.markMessagesRead(room.id, readerId);
+    await this.markMessagesRead(room.id, authUser.userId);
     return { ok: true };
   }
 
@@ -176,9 +202,10 @@ export class ChatService {
     const message = await this.prisma.chatMessage.create({
       data: { userId, content, category, status: ChatStatus.NEW },
     });
+    const branchId = await this.userBranchId(userId);
 
     // REST saved it; now push it live to every manager's screen.
-    this.events.emitToAdmins('chat:new', message);
+    this.events.emitToManagers('chat:new', message, branchId);
 
     return message;
   }
@@ -223,11 +250,16 @@ export class ChatService {
   // ════════════ ADMIN / STAFF (manager) ════════════
 
   // Manager's inbox. Pass ?status=NEW to see only the unanswered queue.
-  public async getMessages(input: GetMessagesInput): Promise<ChatMessageDto[]> {
+  public async getMessages(
+    input: GetMessagesInput,
+    authUser: JwtPayload,
+  ): Promise<ChatMessageDto[]> {
     const { status } = input;
+    const branchId = managerBranchScope(authUser);
 
     const where: Prisma.ChatMessageWhereInput = {};
     if (status) where.status = status;
+    if (branchId) where.user = { branchId };
 
     return this.prisma.chatMessage.findMany({
       where,
@@ -239,7 +271,7 @@ export class ChatService {
 
   // Manager answers → writes the reply onto the row + marks it ANSWERED.
   public async replyMessage(
-    adminId: string,
+    authUser: JwtPayload,
     id: string,
     input: ReplyMessageInput,
   ): Promise<ChatMessageDto> {
@@ -248,12 +280,12 @@ export class ChatService {
       throw new BadRequestException('답변 내용을 입력해 주세요');
     }
 
-    await this.ensureExists(id);
+    await this.findMessageForManager(authUser, id);
     const updated = await this.prisma.chatMessage.update({
       where: { id },
       data: {
         replyText,
-        replyId: adminId, // which admin answered
+        replyId: authUser.userId, // which admin/staff answered
         repliedAt: new Date(),
         status: ChatStatus.ANSWERED,
       },
@@ -267,21 +299,59 @@ export class ChatService {
 
   // Manager flags a message (e.g. NEEDS_CHECK) without replying yet.
   public async updateStatus(
+    authUser: JwtPayload,
     id: string,
     input: UpdateChatStatusInput,
   ): Promise<ChatMessageDto> {
-    await this.ensureExists(id);
+    await this.findMessageForManager(authUser, id);
     return this.prisma.chatMessage.update({
       where: { id },
       data: { status: input.status },
     });
   }
 
-  private async ensureExists(id: string): Promise<void> {
-    const msg = await this.prisma.chatMessage.findUnique({ where: { id } });
-    if (!msg) {
+  private async assertCanManageUser(
+    authUser: JwtPayload,
+    userId: string,
+  ): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { branchId: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('사용자를 찾을 수 없습니다');
+    }
+
+    assertManagerCanAccessBranch(authUser, user.branchId);
+    return user.branchId ?? null;
+  }
+
+  private async userBranchId(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { branchId: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('사용자를 찾을 수 없습니다');
+    }
+
+    return user.branchId ?? null;
+  }
+
+  private async findMessageForManager(authUser: JwtPayload, id: string) {
+    const message = await this.prisma.chatMessage.findUnique({
+      where: { id },
+      include: { user: { select: { branchId: true } } },
+    });
+
+    if (!message) {
       throw new NotFoundException('메시지를 찾을 수 없습니다');
     }
+
+    assertManagerCanAccessBranch(authUser, message.user.branchId);
+    return message;
   }
 
   private async getOrCreateRoom(userId: string) {
