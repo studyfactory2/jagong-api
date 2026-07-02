@@ -115,25 +115,27 @@ model User {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  branch           Branch?           @relation(fields: [branchId], references: [id])
-  attendance       Attendance[]
-  leaveRequests    LeaveRequest[]
-  fixedLeaves      FixedLeave[]
-  specialLeaves    SpecialLeave[]
-  camSessions      CamSession[]
-  camWarnings      CamWarning[]      @relation("CamWarningUser")
-  sentWarnings     CamWarning[]      @relation("CamWarningAdmin")
-  chatMessages     ChatMessage[]     @relation("UserMessages")
-  chatReplies      ChatMessage[]     @relation("AdminReplies")
-  chatRoom         ChatRoom?         @relation("StudentChatRoom")
-  chatRoomMessages ChatRoomMessage[] @relation("ChatRoomMessageSender")
-  consultations    Consultation[]
-  userPref         UserPref?
-  membershipEnd    DateTime?
-  payments         Payment[]
-  monthlyGoals     MonthlyGoal[]
-  weeklyPlans      WeeklyPlan[]
-  policyConsents   PolicyConsent[]
+  branch             Branch?           @relation(fields: [branchId], references: [id])
+  attendance         Attendance[]
+  leaveRequests      LeaveRequest[]
+  fixedLeaves        FixedLeave[]
+  specialLeaves      SpecialLeave[]
+  camSessions        CamSession[]
+  camWarnings        CamWarning[]      @relation("CamWarningUser")
+  sentWarnings       CamWarning[]      @relation("CamWarningAdmin")
+  chatMessages       ChatMessage[]     @relation("UserMessages")
+  chatReplies        ChatMessage[]     @relation("AdminReplies")
+  chatRoom           ChatRoom?         @relation("StudentChatRoom")
+  chatRoomMessages   ChatRoomMessage[] @relation("ChatRoomMessageSender")
+  consultations      Consultation[]
+  userPref           UserPref?
+  membershipEnd      DateTime?
+  payments           Payment[]
+  monthlyGoals       MonthlyGoal[]
+  weeklyPlans        WeeklyPlan[]
+  policyConsents     PolicyConsent[]
+  membershipGrants   MembershipGrant[] @relation("MembershipGrantUser")
+  grantedMemberships MembershipGrant[] @relation("MembershipGrantAdmin")
 
   @@unique([name, branchId])
 }
@@ -429,6 +431,26 @@ model Payment {
 
   @@index([userId])
   @@index([consultationId])
+}
+
+model MembershipGrant {
+  id          String    @id @default(uuid())
+  userId      String
+  days        Int
+  periodStart DateTime
+  periodEnd   DateTime
+  adminMemo   String?
+  grantedById String?
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user      User  @relation("MembershipGrantUser", fields: [userId], references: [id])
+  grantedBy User? @relation("MembershipGrantAdmin", fields: [grantedById], references: [id])
+
+  @@index([userId])
+  @@index([periodStart, periodEnd])
+  @@index([cancelledAt])
 }
 
 model MonthlyGoal {

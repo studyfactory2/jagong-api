@@ -36,6 +36,11 @@ type RefundCalculation = {
   refundCharge: number;
   refundUsedDays: number;
 };
+type MembershipWindowSegment = {
+  periodStart: Date | null;
+  periodEnd: Date | null;
+  createdAt: Date;
+};
 
 @Injectable()
 export class MembershipService {
@@ -1071,24 +1076,40 @@ export class MembershipService {
     tx: Prisma.TransactionClient,
   ): Promise<{ startDate: Date | null; membershipEnd: Date | null }> {
     const now = new Date();
-    const paid = await tx.payment.findMany({
-      where: {
-        userId,
-        status: 'PAID',
-        periodStart: { not: null },
-        periodEnd: { not: null },
-      },
-      orderBy: [{ periodStart: 'asc' }, { createdAt: 'asc' }],
+    const [paid, grants] = await Promise.all([
+      tx.payment.findMany({
+        where: {
+          userId,
+          status: 'PAID',
+          periodStart: { not: null },
+          periodEnd: { not: null },
+        },
+        select: { periodStart: true, periodEnd: true, createdAt: true },
+      }),
+      tx.membershipGrant.findMany({
+        where: {
+          userId,
+          cancelledAt: null,
+        },
+        select: { periodStart: true, periodEnd: true, createdAt: true },
+      }),
+    ]);
+
+    const segments = [...paid, ...grants].sort((a, b) => {
+      const startDiff =
+        (a.periodStart?.getTime() ?? 0) - (b.periodStart?.getTime() ?? 0);
+      if (startDiff !== 0) return startDiff;
+      return a.createdAt.getTime() - b.createdAt.getTime();
     });
 
-    const current = paid.find(
+    const current = segments.find(
       (p) =>
         p.periodStart &&
         p.periodEnd &&
         p.periodStart <= now &&
         now < p.periodEnd,
     );
-    const next = paid.find(
+    const next = segments.find(
       (p) => p.periodStart && p.periodEnd && p.periodEnd > now,
     );
     const seed = current ?? next;
@@ -1099,7 +1120,7 @@ export class MembershipService {
 
     return {
       startDate: seed.periodStart,
-      membershipEnd: this.contiguousMembershipEnd(seed.periodEnd, paid),
+      membershipEnd: this.contiguousMembershipEnd(seed.periodEnd, segments),
     };
   }
 
@@ -1141,15 +1162,15 @@ export class MembershipService {
 
   private contiguousMembershipEnd(
     seedEnd: Date,
-    payments: Array<{ periodStart: Date | null; periodEnd: Date | null }>,
+    segments: MembershipWindowSegment[],
   ): Date {
     let end = seedEnd;
 
-    for (const payment of payments) {
-      if (!payment.periodStart || !payment.periodEnd) continue;
-      if (payment.periodStart.getTime() > end.getTime()) break;
-      if (payment.periodEnd.getTime() > end.getTime()) {
-        end = payment.periodEnd;
+    for (const segment of segments) {
+      if (!segment.periodStart || !segment.periodEnd) continue;
+      if (segment.periodStart.getTime() > end.getTime()) break;
+      if (segment.periodEnd.getTime() > end.getTime()) {
+        end = segment.periodEnd;
       }
     }
 

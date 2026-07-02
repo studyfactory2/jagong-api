@@ -15,6 +15,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { MembershipService } from './membership.service';
+import { FreeTrialService } from './free-trial.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
@@ -25,12 +26,16 @@ import {
   ConsultationCheckoutInput,
   ConfirmPaymentInput,
   ManualPaymentInput,
+  GrantFreeTrialInput,
   GetPaymentsInput,
 } from '../../libs/dto/membership/membership.input';
 
 @Controller('memberships')
 export class MembershipController {
-  constructor(private readonly membershipService: MembershipService) {}
+  constructor(
+    private readonly membershipService: MembershipService,
+    private readonly freeTrialService: FreeTrialService,
+  ) {}
 
   private clientKey(request: Request): string {
     const forwardedFor = request.headers['x-forwarded-for'];
@@ -152,6 +157,17 @@ export class MembershipController {
       confirmedById,
       input,
     );
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('free-trials')
+  public async grantFreeTrial(
+    @AuthUser('userId') grantedById: string,
+    @Body() input: GrantFreeTrialInput,
+  ) {
+    console.log('POST: grantFreeTrial');
+    return await this.freeTrialService.grantFreeTrial(grantedById, input);
   }
 
   // 영수증 사진 업로드 (multipart, field name: file)
