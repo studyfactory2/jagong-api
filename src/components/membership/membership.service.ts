@@ -162,6 +162,7 @@ export class MembershipService {
         where: { id: payment.id, status: 'PENDING', userId },
         data: {
           status: 'PAID',
+          method: verified.method ?? payment.method ?? 'CARD',
           pgTxId: verified.paymentKey ?? input.pgKey ?? null,
           paidAt: verified.approvedAt
             ? new Date(verified.approvedAt)
@@ -303,6 +304,7 @@ export class MembershipService {
       },
       data: {
         status: 'PAID',
+        method: verified.method ?? payment.method ?? 'CARD',
         pgTxId: verified.paymentKey ?? input.pgKey ?? null,
         paidAt: verified.approvedAt
           ? new Date(verified.approvedAt)
@@ -802,6 +804,7 @@ export class MembershipService {
         where: { id: payment.id, status: 'PENDING', userId: payment.userId },
         data: {
           status: 'PAID',
+          method: verified.method ?? 'CARD',
           pgTxId: verified.paymentKey ?? null,
           paidAt: verified.approvedAt
             ? new Date(verified.approvedAt)
@@ -857,6 +860,7 @@ export class MembershipService {
       },
       data: {
         status: 'PAID',
+        method: verified.method ?? 'CARD',
         pgTxId: verified.paymentKey ?? null,
         paidAt: verified.approvedAt
           ? new Date(verified.approvedAt)

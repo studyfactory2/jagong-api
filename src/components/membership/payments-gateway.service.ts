@@ -8,6 +8,8 @@ type GatewayResult = {
   amount?: number;
   status?: string;
   method?: string;
+  provider?: string;
+  easyPayMethod?: string;
   currency?: string;
   approvedAt?: string;
   receiptUrl?: string;
@@ -64,6 +66,7 @@ export class PaymentGatewayService {
         amount: params.amount,
         status: 'PAID',
         method: 'CARD',
+        currency: 'KRW',
         approvedAt: new Date().toISOString(),
       };
     }
@@ -93,9 +96,9 @@ export class PaymentGatewayService {
       const paid = data.status === 'PAID';
       const amountOk = data.amount?.total === params.amount;
       const currencyOk = currency === 'KRW';
-      const cardOk = this.isAllowedCardPayment(data);
+      const method = this.normalizedPaymentMethod(data);
 
-      if (!idOk || !paid || !amountOk || !currencyOk || !cardOk) {
+      if (!idOk || !paid || !amountOk || !currencyOk || !method) {
         console.error('[PG] verify failed: payment mismatch', {
           id: data.id,
           expectedId: params.orderId,
@@ -106,6 +109,7 @@ export class PaymentGatewayService {
           method: data.method?.type,
           easyPayProvider: data.method?.provider,
           easyPayMethod: data.method?.easyPayMethod?.type,
+          normalizedMethod: method?.method,
         });
         return { ok: false };
       }
@@ -116,7 +120,9 @@ export class PaymentGatewayService {
         orderId: data.id,
         amount: data.amount?.total,
         status: data.status,
-        method: data.method?.type,
+        method: method.method,
+        provider: method.provider,
+        easyPayMethod: method.easyPayMethod,
         currency,
         approvedAt: data.paidAt,
         receiptUrl: data.receiptUrl,
@@ -134,10 +140,25 @@ export class PaymentGatewayService {
     );
   }
 
-  private isAllowedCardPayment(payment: PortOnePayment): boolean {
+  private normalizedPaymentMethod(payment: PortOnePayment): {
+    method: 'CARD' | 'EASY_PAY';
+    provider?: string;
+    easyPayMethod?: string;
+  } | null {
     const type = payment.method?.type;
+    if (type === 'PaymentMethodCard' || type === 'CARD') {
+      return { method: 'CARD' };
+    }
 
-    return type === 'PaymentMethodCard' || type === 'CARD';
+    if (type === 'PaymentMethodEasyPay' || type === 'EASY_PAY') {
+      return {
+        method: 'EASY_PAY',
+        provider: payment.method?.provider,
+        easyPayMethod: payment.method?.easyPayMethod?.type,
+      };
+    }
+
+    return null;
   }
 
   private async safeError(res: Response): Promise<string> {
