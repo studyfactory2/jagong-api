@@ -7,6 +7,7 @@ type S3Like = {
   S3Client: new (cfg: unknown) => { send: (cmd: unknown) => Promise<unknown> };
   PutObjectCommand: new (input: unknown) => unknown;
   GetObjectCommand: new (input: unknown) => unknown;
+  DeleteObjectCommand: new (input: unknown) => unknown;
 };
 type Presigner = {
   getSignedUrl: (
@@ -96,6 +97,22 @@ export class StorageService {
       client,
       new s3.GetObjectCommand({ Bucket: this.bucket, Key: key }),
       { expiresIn },
+    );
+  }
+
+  public async delete(key: string | null): Promise<void> {
+    if (!key) return;
+    if (!this.configured()) {
+      console.log('[Storage STUB] would delete →', key);
+      return;
+    }
+
+    const { s3, client } = await this.load();
+    await client.send(
+      new s3.DeleteObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      }),
     );
   }
 }

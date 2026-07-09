@@ -1,12 +1,16 @@
 import {
+  BadRequestException,
   Controller,
   Post,
   Get,
   Body,
   Param,
   Query,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ChatService } from './chat.service';
 import { MembershipGuard } from '../auth/guards/membership.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -23,6 +27,47 @@ import {
   GetChatRoomsInput,
 } from '../../libs/dto/chat/chat.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
+
+type ChatUploadFile = {
+  buffer: Buffer;
+  mimetype: string;
+  size: number;
+  originalname?: string;
+};
+
+type ChatUploadFields = {
+  file?: ChatUploadFile[];
+  files?: ChatUploadFile[];
+};
+
+const CHAT_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const CHAT_IMAGE_MAX_SIZE = 5 * 1024 * 1024;
+const CHAT_IMAGE_MAX_COUNT = 5;
+
+const ChatRoomFilesInterceptor = FileFieldsInterceptor(
+  [
+    { name: 'file', maxCount: 1 },
+    { name: 'files', maxCount: CHAT_IMAGE_MAX_COUNT },
+  ],
+  {
+    limits: { fileSize: CHAT_IMAGE_MAX_SIZE },
+    fileFilter: (_req, file, callback) => {
+      if (!CHAT_IMAGE_MIME_TYPES.includes(file.mimetype)) {
+        callback(
+          new BadRequestException('이미지 파일만 업로드할 수 있습니다.'),
+          false,
+        );
+        return;
+      }
+      callback(null, true);
+    },
+  },
+);
+
+const chatUploadFiles = (uploaded?: ChatUploadFields): ChatUploadFile[] => [
+  ...(uploaded?.file ?? []),
+  ...(uploaded?.files ?? []),
+];
 
 @Controller('chat')
 export class ChatController {
@@ -48,12 +93,18 @@ export class ChatController {
 
   @UseGuards(MembershipGuard)
   @Post('me/messages')
+  @UseInterceptors(ChatRoomFilesInterceptor)
   public async sendMyRoomMessage(
     @AuthUser('userId') userId: string,
     @Body() input: SendRoomMessageInput,
+    @UploadedFiles() uploaded?: ChatUploadFields,
   ) {
     console.log('POST: sendMyRoomMessage');
-    return await this.chatService.sendMyRoomMessage(userId, input);
+    return await this.chatService.sendMyRoomMessage(
+      userId,
+      input,
+      chatUploadFiles(uploaded),
+    );
   }
 
   @UseGuards(MembershipGuard)
@@ -93,16 +144,19 @@ export class ChatController {
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('rooms/:userId/messages')
+  @UseInterceptors(ChatRoomFilesInterceptor)
   public async sendManagerRoomMessage(
     @AuthUser() authUser: JwtPayload,
     @Param('userId') userId: string,
     @Body() input: SendRoomMessageInput,
+    @UploadedFiles() uploaded?: ChatUploadFields,
   ) {
     console.log('POST: sendManagerRoomMessage');
     return await this.chatService.sendManagerRoomMessage(
       authUser,
       userId,
       input,
+      chatUploadFiles(uploaded),
     );
   }
 

@@ -285,11 +285,27 @@ model ChatRoomMessage {
   isRead    Boolean  @default(false)
   createdAt DateTime @default(now())
 
-  room   ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  sender User     @relation("ChatRoomMessageSender", fields: [senderId], references: [id])
+  room        ChatRoom         @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender      User             @relation("ChatRoomMessageSender", fields: [senderId], references: [id])
+  attachments ChatAttachment[]
 
   @@index([roomId, createdAt])
   @@index([senderId, createdAt])
+}
+
+model ChatAttachment {
+  id        String   @id @default(uuid())
+  messageId String
+  objectKey String
+  fileName  String?
+  mimeType  String
+  size      Int
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  message ChatRoomMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId, position])
 }
 
 model Consultation {

@@ -21,6 +21,7 @@ import {
   ChatRoomMessageDto,
 } from '../../libs/dto/chat/chat';
 import { EventsGateway } from '../realtime/events.gateway';
+import { StorageService } from '../storage/storage.service';
 import { paginated, pagination } from '../../libs/dto/common/pagination';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import {
@@ -28,11 +29,31 @@ import {
   managerBranchScope,
 } from '../auth/branch-scope';
 
+type ChatUploadFile = {
+  buffer: Buffer;
+  mimetype: string;
+  size: number;
+  originalname?: string;
+};
+
+type ChatRoomMessageWithRelations = Prisma.ChatRoomMessageGetPayload<{
+  include: {
+    sender: { select: { id: true; name: true; role: true } };
+    attachments: true;
+  };
+}>;
+
+const CHAT_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const CHAT_IMAGE_MAX_SIZE = 5 * 1024 * 1024;
+const CHAT_IMAGE_MAX_COUNT = 5;
+const CHAT_ATTACHMENT_SIGNED_URL_SECONDS = 30 * 60;
+
 @Injectable()
 export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsGateway,
+    private readonly storage: StorageService,
   ) {}
 
   // ════════════ PRIVATE ROOM CHAT (student ↔ admin/staff) ════════════
@@ -46,14 +67,22 @@ export class ChatService {
   public async sendMyRoomMessage(
     userId: string,
     input: SendRoomMessageInput,
+    files: ChatUploadFile[] = [],
   ): Promise<ChatRoomMessageDto> {
-    const content = input.content.trim();
-    if (!content) {
-      throw new BadRequestException('문의 내용을 입력해 주세요');
-    }
+    const content = this.roomMessageContent(input);
+    this.assertRoomMessagePayload(
+      content,
+      files,
+      '문의 내용을 입력하거나 이미지를 첨부해 주세요',
+    );
 
     const room = await this.getOrCreateRoom(userId);
-    const message = await this.createRoomMessage(room.id, userId, content);
+    const message = await this.createRoomMessage(
+      room.id,
+      userId,
+      content,
+      files,
+    );
     const branchId = await this.userBranchId(userId);
 
     this.events.emitToManagers(
@@ -104,6 +133,7 @@ export class ChatService {
           take: 1,
           include: {
             sender: { select: { id: true, name: true, role: true } },
+            attachments: { orderBy: { position: 'asc' } },
           },
         },
       },
@@ -112,6 +142,22 @@ export class ChatService {
       take: limit,
     });
     const total = await this.prisma.chatRoom.count({ where });
+    const roomIds = rooms.map((room) => room.id);
+    const unreadCounts =
+      roomIds.length > 0
+        ? await this.prisma.chatRoomMessage.groupBy({
+            by: ['roomId'],
+            where: {
+              roomId: { in: roomIds },
+              isRead: false,
+              sender: { role: Role.MEMBER },
+            },
+            _count: { _all: true },
+          })
+        : [];
+    const unreadCountByRoomId = new Map(
+      unreadCounts.map((row) => [row.roomId, row._count._all]),
+    );
 
     const list = await Promise.all(
       rooms.map(async (room) => ({
@@ -120,14 +166,10 @@ export class ChatService {
         user: room.user,
         createdAt: room.createdAt,
         updatedAt: room.updatedAt,
-        latestMessage: room.messages[0] ?? null,
-        unreadCount: await this.prisma.chatRoomMessage.count({
-          where: {
-            roomId: room.id,
-            isRead: false,
-            sender: { role: Role.MEMBER },
-          },
-        }),
+        latestMessage: room.messages[0]
+          ? await this.toRoomMessageDto(room.messages[0])
+          : null,
+        unreadCount: unreadCountByRoomId.get(room.id) ?? 0,
       })),
     );
 
@@ -148,11 +190,14 @@ export class ChatService {
     authUser: JwtPayload,
     userId: string,
     input: SendRoomMessageInput,
+    files: ChatUploadFile[] = [],
   ): Promise<ChatRoomMessageDto> {
-    const content = input.content.trim();
-    if (!content) {
-      throw new BadRequestException('답변 내용을 입력해 주세요');
-    }
+    const content = this.roomMessageContent(input);
+    this.assertRoomMessagePayload(
+      content,
+      files,
+      '답변 내용을 입력하거나 이미지를 첨부해 주세요',
+    );
 
     const branchId = await this.assertCanManageUser(authUser, userId);
     const room = await this.getOrCreateRoom(userId);
@@ -160,6 +205,7 @@ export class ChatService {
       room.id,
       authUser.userId,
       content,
+      files,
     );
 
     this.events.emitToUser(userId, 'chat:new-message', {
@@ -208,14 +254,6 @@ export class ChatService {
     this.events.emitToManagers('chat:new', message, branchId);
 
     return message;
-  }
-
-  // Student sees their own questions + any replies, newest first.
-  public async getMyMessages(userId: string): Promise<ChatMessageDto[]> {
-    return this.prisma.chatMessage.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-    });
   }
 
   // Student edits their OWN question — only while it's still unanswered.
@@ -378,6 +416,7 @@ export class ChatService {
         messages: {
           include: {
             sender: { select: { id: true, name: true, role: true } },
+            attachments: { orderBy: { position: 'asc' } },
           },
           orderBy: { createdAt: 'asc' },
         },
@@ -388,14 +427,21 @@ export class ChatService {
       throw new NotFoundException('채팅방을 찾을 수 없습니다');
     }
 
-    return room;
+    const messages = await Promise.all(
+      room.messages.map((message) => this.toRoomMessageDto(message)),
+    );
+
+    return { ...room, messages };
   }
 
   private async createRoomMessage(
     roomId: string,
     senderId: string,
     content: string,
+    files: ChatUploadFile[] = [],
   ): Promise<ChatRoomMessageDto> {
+    this.validateChatAttachments(files);
+
     const message = await this.prisma.chatRoomMessage.create({
       data: {
         roomId,
@@ -404,15 +450,52 @@ export class ChatService {
       },
       include: {
         sender: { select: { id: true, name: true, role: true } },
+        attachments: true,
       },
     });
 
-    await this.prisma.chatRoom.update({
-      where: { id: roomId },
-      data: { updatedAt: new Date() },
-    });
+    const uploadedKeys: string[] = [];
 
-    return message;
+    try {
+      const attachments = [];
+      for (const [position, file] of files.entries()) {
+        const objectKey = await this.storage.upload(
+          file.buffer,
+          file.mimetype,
+          `chat/attachments/${roomId}/${message.id}`,
+        );
+        uploadedKeys.push(objectKey);
+        attachments.push(
+          await this.prisma.chatAttachment.create({
+            data: {
+              messageId: message.id,
+              objectKey,
+              fileName: file.originalname ?? null,
+              mimeType: file.mimetype,
+              size: file.size,
+              position,
+            },
+          }),
+        );
+      }
+
+      await this.prisma.chatRoom.update({
+        where: { id: roomId },
+        data: { updatedAt: new Date() },
+      });
+
+      return await this.toRoomMessageDto({ ...message, attachments });
+    } catch (err) {
+      await Promise.all(
+        uploadedKeys.map((key) =>
+          this.storage.delete(key).catch(() => undefined),
+        ),
+      );
+      await this.prisma.chatRoomMessage
+        .delete({ where: { id: message.id } })
+        .catch(() => undefined);
+      throw err;
+    }
   }
 
   private async markMessagesRead(
@@ -435,5 +518,81 @@ export class ChatService {
       throw new BadRequestException('문의 내용을 입력해 주세요');
     }
     return content;
+  }
+
+  private roomMessageContent(input: SendRoomMessageInput): string {
+    return input.content?.trim() ?? '';
+  }
+
+  private assertRoomMessagePayload(
+    content: string,
+    files: ChatUploadFile[],
+    message: string,
+  ): void {
+    if (!content && files.length === 0) {
+      throw new BadRequestException(message);
+    }
+  }
+
+  private validateChatAttachments(files: ChatUploadFile[]): void {
+    if (files.length > CHAT_IMAGE_MAX_COUNT) {
+      throw new BadRequestException(
+        '이미지는 최대 5개까지 첨부할 수 있습니다.',
+      );
+    }
+
+    for (const file of files) {
+      if (!CHAT_IMAGE_MIME_TYPES.includes(file.mimetype)) {
+        throw new BadRequestException('이미지 파일만 업로드할 수 있습니다.');
+      }
+      if (file.size > CHAT_IMAGE_MAX_SIZE) {
+        throw new BadRequestException('5MB 이하 이미지만 가능합니다.');
+      }
+      if (!this.hasValidImageSignature(file.buffer, file.mimetype)) {
+        throw new BadRequestException('올바른 이미지 파일이 아닙니다.');
+      }
+    }
+  }
+
+  private async toRoomMessageDto(
+    message: ChatRoomMessageWithRelations,
+  ): Promise<ChatRoomMessageDto> {
+    const attachments = await Promise.all(
+      message.attachments.map(async (attachment) => ({
+        id: attachment.id,
+        messageId: attachment.messageId,
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+        signedUrl: await this.storage.signedUrl(
+          attachment.objectKey,
+          CHAT_ATTACHMENT_SIGNED_URL_SECONDS,
+        ),
+        createdAt: attachment.createdAt,
+      })),
+    );
+
+    return { ...message, attachments };
+  }
+
+  private hasValidImageSignature(buffer: Buffer, mimetype: string): boolean {
+    if (mimetype === 'image/png') {
+      return buffer
+        .subarray(0, 8)
+        .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+
+    if (mimetype === 'image/jpeg') {
+      return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    }
+
+    if (mimetype === 'image/webp') {
+      return (
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    }
+
+    return false;
   }
 }

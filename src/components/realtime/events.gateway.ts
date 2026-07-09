@@ -104,6 +104,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   // Send an event to all admins and only the staff for the affected branch.
+  // A null branchId intentionally means admins only, never all staff.
   emitToManagers(
     event: string,
     payload: unknown,

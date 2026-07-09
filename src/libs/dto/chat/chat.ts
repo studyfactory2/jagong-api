@@ -28,6 +28,16 @@ export class ChatRoomUserDto {
   branchId?: string | null;
 }
 
+export class ChatAttachmentDto {
+  id: string;
+  messageId: string;
+  fileName?: string | null;
+  mimeType: string;
+  size: number;
+  signedUrl?: string | null;
+  createdAt: Date;
+}
+
 export class ChatRoomMessageDto {
   id: string;
   roomId: string;
@@ -36,6 +46,7 @@ export class ChatRoomMessageDto {
   isRead: boolean;
   createdAt: Date;
   sender?: ChatRoomSenderDto;
+  attachments?: ChatAttachmentDto[];
 }
 
 export class ChatRoomDto {
