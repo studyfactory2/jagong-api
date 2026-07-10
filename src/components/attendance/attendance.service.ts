@@ -1,5 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AttendanceStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
   MarkAttendanceInput,
@@ -21,7 +25,7 @@ export class AttendanceService {
     date?: string,
   ): Promise<AttendanceDto[]> {
     const where: Prisma.AttendanceWhereInput = { userId };
-    if (date) where.date = new Date(date);
+    if (date) where.date = this.parseDateOnly(date);
 
     return this.prisma.attendance.findMany({
       where,
@@ -41,6 +45,12 @@ export class AttendanceService {
     authUser: JwtPayload,
   ): Promise<AttendanceDto> {
     const { userId, date, slot, status } = input;
+    const reasonType =
+      status === AttendanceStatus.EXCUSED
+        ? input.reasonType?.trim() || null
+        : null;
+    const reason =
+      status === AttendanceStatus.EXCUSED ? input.reason?.trim() || null : null;
 
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -51,7 +61,7 @@ export class AttendanceService {
     }
     assertManagerCanAccessBranch(authUser, user.branchId);
 
-    const attendanceDate = new Date(date);
+    const attendanceDate = this.parseDateOnly(date);
     const markedBy = authUser.userId;
 
     // Upsert on the @@unique([userId, date, slot]) constraint, so re-marking
@@ -60,8 +70,16 @@ export class AttendanceService {
       where: {
         userId_date_slot: { userId, date: attendanceDate, slot },
       },
-      update: { status, markedBy },
-      create: { userId, date: attendanceDate, slot, status, markedBy },
+      update: { status, markedBy, reasonType, reason },
+      create: {
+        userId,
+        date: attendanceDate,
+        slot,
+        status,
+        markedBy,
+        reasonType,
+        reason,
+      },
     });
   }
 
@@ -74,7 +92,7 @@ export class AttendanceService {
     const branchId = managerBranchScope(authUser, input.branchId);
 
     const where: Prisma.AttendanceWhereInput = {};
-    if (date) where.date = new Date(date);
+    if (date) where.date = this.parseDateOnly(date);
     if (userId) where.userId = userId;
     if (branchId) where.user = { branchId };
 
@@ -86,5 +104,28 @@ export class AttendanceService {
       },
       orderBy: [{ date: 'desc' }, { slot: 'asc' }],
     });
+  }
+
+  private parseDateOnly(value: string): Date {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) {
+      throw new BadRequestException('날짜는 YYYY-MM-DD 형식이어야 합니다.');
+    }
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+
+    if (
+      Number.isNaN(date.getTime()) ||
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) {
+      throw new BadRequestException('날짜가 올바르지 않습니다.');
+    }
+
+    return date;
   }
 }

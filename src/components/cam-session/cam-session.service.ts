@@ -5,7 +5,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { CamAlertStatus, Prisma, Role } from '@prisma/client';
+import { AttendanceStatus, CamAlertStatus, Prisma, Role } from '@prisma/client';
 import type { IncomingHttpHeaders } from 'http';
 import { PrismaService } from '../../database/prisma.service';
 import {
@@ -743,7 +743,7 @@ export class CamSessionService {
     // PRESENT, but we do not overwrite a manager's manual correction.
     await this.prisma.attendance.upsert({
       where: { userId_date_slot: { userId, date, slot } },
-      create: { userId, date, slot, status: 'PRESENT' },
+      create: { userId, date, slot, status: AttendanceStatus.PRESENT },
       update: {},
     });
   }

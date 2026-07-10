@@ -4,17 +4,11 @@ import {
   IsInt,
   IsEnum,
   IsOptional,
-  IsDateString,
+  Matches,
   Min,
   IsUUID,
 } from 'class-validator';
-
-export enum AttendanceStatus {
-  PRESENT = 'PRESENT', // 출석
-  LATE = 'LATE', // 지각
-  ABSENT = 'ABSENT', // 결석
-  EXCUSED = 'EXCUSED', // 인정
-}
+import { AttendanceStatus } from '@prisma/client';
 
 export class MarkAttendanceInput {
   @IsNotEmpty()
@@ -23,7 +17,9 @@ export class MarkAttendanceInput {
   userId: string;
 
   @IsNotEmpty()
-  @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
   date: string; // 'YYYY-MM-DD'
 
   @IsInt()
@@ -32,11 +28,21 @@ export class MarkAttendanceInput {
 
   @IsEnum(AttendanceStatus)
   status: AttendanceStatus;
+
+  @IsOptional()
+  @IsString()
+  reasonType?: string;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 export class GetAttendanceInput {
   @IsOptional()
-  @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
   date?: string;
 
   @IsOptional()
