@@ -46,6 +46,8 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         await client.join('admins');
       } else if (user.role === 'STAFF' && user.branchId) {
         await client.join(this.staffRoom(user.branchId));
+      } else if (user.role === 'MEMBER' && user.branchId) {
+        await client.join(this.memberRoom(user.branchId));
       }
 
       this.addOnline(user.userId);
@@ -116,6 +118,16 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  // Send room-presence updates to members in the same branch work room.
+  emitToBranchMembers(
+    event: string,
+    payload: unknown,
+    branchId?: string | null,
+  ): void {
+    if (!branchId) return;
+    this.server.to(this.memberRoom(branchId)).emit(event, payload);
+  }
+
   // Send an event to EVERYONE connected (e.g. the bell).
   broadcast(event: string, payload: unknown): void {
     this.server.emit(event, payload);
@@ -145,6 +157,10 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private staffRoom(branchId: string): string {
     return `staff:${branchId}`;
+  }
+
+  private memberRoom(branchId: string): string {
+    return `members:${branchId}`;
   }
 
   // Tell everyone the current number of distinct online users (전국 근무현황).

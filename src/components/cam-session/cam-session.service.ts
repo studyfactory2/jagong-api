@@ -124,11 +124,9 @@ export class CamSessionService {
 
     // Push the live "joined the room" event to every manager's grid.
     this.events.markWorking(userId);
-    this.events.emitToManagers(
-      'cam:join',
-      session,
-      await this.userBranchId(userId),
-    );
+    const branchId = await this.userBranchId(userId);
+    this.events.emitToManagers('cam:join', session, branchId);
+    this.events.emitToBranchMembers('cam:join', session, branchId);
 
     return session;
   }
@@ -182,13 +180,22 @@ export class CamSessionService {
     });
 
     this.events.markNotWorking(userId);
+    const branchId = await this.userBranchId(userId);
     this.events.emitToManagers(
       'cam:leave',
       {
         userId,
         slot: slot ?? DAILY_WORK_ROOM_SLOT,
       },
-      await this.userBranchId(userId),
+      branchId,
+    );
+    this.events.emitToBranchMembers(
+      'cam:leave',
+      {
+        userId,
+        slot: slot ?? DAILY_WORK_ROOM_SLOT,
+      },
+      branchId,
     );
 
     return updated;
@@ -860,6 +867,7 @@ export class CamSessionService {
 
     this.events.markWorking(user.id);
     this.events.emitToManagers('cam:join', session, user.branchId);
+    this.events.emitToBranchMembers('cam:join', session, user.branchId);
 
     return {
       ok: true,
@@ -908,6 +916,14 @@ export class CamSessionService {
 
     this.events.markNotWorking(user.id);
     this.events.emitToManagers(
+      'cam:leave',
+      {
+        userId: user.id,
+        slot: DAILY_WORK_ROOM_SLOT,
+      },
+      user.branchId,
+    );
+    this.events.emitToBranchMembers(
       'cam:leave',
       {
         userId: user.id,
@@ -968,6 +984,14 @@ export class CamSessionService {
     for (const session of sessions) {
       this.events.markNotWorking(session.userId);
       this.events.emitToManagers(
+        'cam:leave',
+        {
+          userId: session.userId,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+        roomName,
+      );
+      this.events.emitToBranchMembers(
         'cam:leave',
         {
           userId: session.userId,
