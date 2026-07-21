@@ -20,6 +20,7 @@ import {
   CreateSpecialLeaveInput,
   GetFixedLeavesInput,
   GetLeaveAttendanceCoverageInput,
+  GetMemberLeaveCalendarInput,
   GetSpecialLeavesInput,
   GetLeavesInput,
   LeaveCalendarQuery,
@@ -78,6 +79,16 @@ export class LeaveController {
     @Query() input: GetLeaveAttendanceCoverageInput,
   ) {
     return await this.leaveService.getAttendanceCoverage(input, authUser);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('member-calendar')
+  public async getMemberCalendar(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetMemberLeaveCalendarInput,
+  ) {
+    return await this.leaveService.getMemberCalendar(input, authUser);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)

@@ -475,6 +475,19 @@ export class LeaveService {
     };
   }
 
+  public async getMemberCalendar(
+    input: { userId: string; month: string },
+    authUser: JwtPayload,
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { id: true, branchId: true },
+    });
+    if (!user) throw new NotFoundException('회원을 찾을 수 없습니다');
+    assertManagerCanAccessBranch(authUser, user.branchId);
+    return await this.getCalendar(user.id, input.month);
+  }
+
   public async createSpecialLeave(
     authUser: JwtPayload,
     input: CreateSpecialLeaveInput,
