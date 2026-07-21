@@ -23,7 +23,7 @@ export class MarkAttendanceInput {
   date: string; // 'YYYY-MM-DD'
 
   @IsInt()
-  @Min(0)
+  @Min(1)
   slot: number;
 
   @IsEnum(AttendanceStatus)

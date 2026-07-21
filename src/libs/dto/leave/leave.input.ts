@@ -3,7 +3,6 @@ import {
   IsString,
   IsOptional,
   IsEnum,
-  IsDateString,
   IsArray,
   IsBoolean,
   IsInt,
@@ -11,14 +10,22 @@ import {
   Matches,
   MaxLength,
   Min,
+  ArrayNotEmpty,
 } from 'class-validator';
-import { LeaveType, LeaveStatus, SpecialLeaveType } from '@prisma/client';
+import {
+  DayOfWeek,
+  LeaveType,
+  LeaveStatus,
+  SpecialLeaveType,
+} from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
 
 // 월차 = FULL, 오전반차 = MORNING, 오후반차 = AFTERNOON
 export class CreateLeaveInput {
   @IsNotEmpty()
-  @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
   date: string;
 
   @IsEnum(LeaveType)
@@ -41,7 +48,9 @@ export class GetLeavesInput extends PaginationQuery {
   branchId?: string;
 
   @IsOptional()
-  @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
   date?: string;
 
   @IsOptional()
@@ -51,7 +60,9 @@ export class GetLeavesInput extends PaginationQuery {
 }
 
 export class LeaveCalendarQuery {
-  @Matches(/^\d{4}-\d{2}$/, { message: '월은 YYYY-MM 형식이어야 합니다.' })
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
+    message: '월은 YYYY-MM 형식이어야 합니다.',
+  })
   month: string;
 }
 
@@ -62,7 +73,9 @@ export class CreateSpecialLeaveInput {
   userId: string;
 
   @IsNotEmpty()
-  @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
   date: string;
 
   @IsEnum(SpecialLeaveType)
@@ -76,7 +89,7 @@ export class CreateSpecialLeaveInput {
   @IsOptional()
   @IsArray()
   @IsInt({ each: true })
-  @Min(0, { each: true })
+  @Min(1, { each: true })
   slots?: number[];
 
   @IsOptional()
@@ -91,8 +104,74 @@ export class GetSpecialLeavesInput {
   userId?: string;
 
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}$/, { message: '월은 YYYY-MM 형식이어야 합니다.' })
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
+    message: '월은 YYYY-MM 형식이어야 합니다.',
+  })
   month?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsUUID()
+  branchId?: string;
+}
+
+export class GetLeaveAttendanceCoverageInput {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  date: string;
+
+  @IsOptional()
+  @IsString()
+  @IsUUID()
+  branchId?: string;
+}
+
+export class CreateFixedLeaveInput {
+  @IsNotEmpty()
+  @IsString()
+  @IsUUID()
+  userId: string;
+
+  @IsEnum(DayOfWeek)
+  dayOfWeek: DayOfWeek;
+
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  slots: number[];
+
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(500)
+  reason: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '시작일은 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  startDate?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '종료일은 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  endDate?: string;
+}
+
+export class CreateFixedLeaveExceptionInput {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  date: string;
+}
+
+export class GetFixedLeavesInput extends PaginationQuery {
+  @IsOptional()
+  @IsString()
+  @IsUUID()
+  userId?: string;
 
   @IsOptional()
   @IsString()

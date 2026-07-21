@@ -15,11 +15,16 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '@prisma/client';
 import {
   CreateLeaveInput,
+  CreateFixedLeaveExceptionInput,
+  CreateFixedLeaveInput,
   CreateSpecialLeaveInput,
+  GetFixedLeavesInput,
+  GetLeaveAttendanceCoverageInput,
   GetSpecialLeavesInput,
   GetLeavesInput,
   LeaveCalendarQuery,
 } from '../../libs/dto/leave/leave.input';
+import type { JwtPayload } from '../../libs/dto/user/user';
 
 @Controller('leaves')
 export class LeaveController {
@@ -64,54 +69,135 @@ export class LeaveController {
   }
 
   // ════════════ ADMIN / STAFF ════════════
-  @Roles(Role.ADMIN)
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('attendance-coverage')
+  public async getAttendanceCoverage(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetLeaveAttendanceCoverageInput,
+  ) {
+    return await this.leaveService.getAttendanceCoverage(input, authUser);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get()
-  public async getLeaves(@Query() input: GetLeavesInput) {
+  public async getLeaves(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetLeavesInput,
+  ) {
     console.log('GET: getLeaves');
-    return await this.leaveService.getLeaves(input);
+    return await this.leaveService.getLeaves(input, authUser);
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('approve/:id')
-  public async approveLeave(@Param('id') id: string) {
+  public async approveLeave(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id') id: string,
+  ) {
     console.log('POST: approveLeave');
-    return await this.leaveService.approveLeave(id);
+    return await this.leaveService.approveLeave(id, authUser);
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('reject/:id')
-  public async rejectLeave(@Param('id') id: string) {
+  public async rejectLeave(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id') id: string,
+  ) {
     console.log('POST: rejectLeave');
-    return await this.leaveService.rejectLeave(id);
+    return await this.leaveService.rejectLeave(id, authUser);
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('attendance/cancel/:id')
+  public async cancelLeaveForManager(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id') id: string,
+  ) {
+    return await this.leaveService.cancelLeaveForManager(id, authUser);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('fixed')
+  public async createFixedLeave(
+    @AuthUser() authUser: JwtPayload,
+    @Body() input: CreateFixedLeaveInput,
+  ) {
+    return await this.leaveService.createFixedLeave(authUser, input);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('fixed')
+  public async getFixedLeaves(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetFixedLeavesInput,
+  ) {
+    return await this.leaveService.getFixedLeaves(input, authUser);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('fixed/cancel/:id')
+  public async cancelFixedLeave(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id') id: string,
+  ) {
+    return await this.leaveService.cancelFixedLeave(id, authUser);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Post('fixed/:id/exceptions')
+  public async cancelFixedLeaveOccurrence(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id') id: string,
+    @Body() input: CreateFixedLeaveExceptionInput,
+  ) {
+    return await this.leaveService.cancelFixedLeaveOccurrence(
+      id,
+      input,
+      authUser,
+    );
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('special')
   public async createSpecialLeave(
-    @AuthUser('userId') adminId: string,
+    @AuthUser() authUser: JwtPayload,
     @Body() input: CreateSpecialLeaveInput,
   ) {
     console.log('POST: createSpecialLeave');
-    return await this.leaveService.createSpecialLeave(adminId, input);
+    return await this.leaveService.createSpecialLeave(authUser, input);
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('special')
-  public async getSpecialLeaves(@Query() input: GetSpecialLeavesInput) {
+  public async getSpecialLeaves(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetSpecialLeavesInput,
+  ) {
     console.log('GET: getSpecialLeaves');
-    return await this.leaveService.getSpecialLeaves(input);
+    return await this.leaveService.getSpecialLeaves(input, authUser);
   }
 
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Post('special/cancel/:id')
-  public async cancelSpecialLeave(@Param('id') id: string) {
+  public async cancelSpecialLeave(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id') id: string,
+  ) {
     console.log('POST: cancelSpecialLeave');
-    return await this.leaveService.cancelSpecialLeave(id);
+    return await this.leaveService.cancelSpecialLeave(id, authUser);
   }
 }

@@ -170,7 +170,7 @@ model LeaveRequest {
   date      DateTime    @db.Date
   leaveType LeaveType
   reason    String?
-  status    LeaveStatus @default(PENDING)
+  status    LeaveStatus @default(APPROVED)
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
 
@@ -185,10 +185,29 @@ model FixedLeave {
   reason    String
   isActive  Boolean   @default(true)
   branchId  String?
+  startDate DateTime? @db.Date
+  endDate   DateTime? @db.Date
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  user User @relation(fields: [userId], references: [id])
+  user       User                  @relation(fields: [userId], references: [id])
+  exceptions FixedLeaveException[]
+
+  @@index([userId, isActive])
+  @@index([branchId, isActive])
+}
+
+model FixedLeaveException {
+  id           String   @id @default(uuid())
+  fixedLeaveId String
+  date         DateTime @db.Date
+  createdBy    String
+  createdAt    DateTime @default(now())
+
+  fixedLeave FixedLeave @relation(fields: [fixedLeaveId], references: [id], onDelete: Cascade)
+
+  @@unique([fixedLeaveId, date])
+  @@index([date])
 }
 
 model SpecialLeave {
@@ -318,27 +337,27 @@ model ChatAttachment {
 }
 
 model Consultation {
-  id            String                @id @default(uuid())
-  name          String
-  phone         String
-  residenceArea String?
-  examType      String?
-  prepDuration  String?
-  studyPlace    String?
-  isFullTime    Boolean?
-  knowsService  Boolean?
-  scheduledAt   DateTime?
-  consultType   ConsultationType      @default(PHONE)
-  status        ConsultationStatus    @default(PENDING)
-  userId        String?
-  adminNotes    String?
-  agoraRoomId   String?
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
-  age           Int?
-  reason        String?
-  desiredDate   String?
-  timeSlot      String?
+  id             String                @id @default(uuid())
+  name           String
+  phone          String
+  residenceArea  String?
+  examType       String?
+  prepDuration   String?
+  studyPlace     String?
+  isFullTime     Boolean?
+  knowsService   Boolean?
+  scheduledAt    DateTime?
+  consultType    ConsultationType      @default(PHONE)
+  status         ConsultationStatus    @default(PENDING)
+  userId         String?
+  adminNotes     String?
+  agoraRoomId    String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  age            Int?
+  reason         String?
+  desiredDate    String?
+  timeSlot       String?
   feedback       ConsultationFeedback?
   payments       Payment[]
   policyConsents PolicyConsent[]
@@ -358,21 +377,21 @@ model ConsultationFeedback {
 }
 
 model PolicyConsent {
-  id                String   @id @default(uuid())
+  id                String    @id @default(uuid())
   userId            String?
   consultationId    String?
   policyVersion     String
-  termsAgreed       Boolean  @default(false)
-  privacyAgreed     Boolean  @default(false)
-  refundAgreed      Boolean  @default(false)
-  cameraAgreed      Boolean  @default(false)
-  operationAgreed   Boolean  @default(false)
-  marketingAgreed   Boolean  @default(false)
-  requiredAgreedAt  DateTime @default(now())
+  termsAgreed       Boolean   @default(false)
+  privacyAgreed     Boolean   @default(false)
+  refundAgreed      Boolean   @default(false)
+  cameraAgreed      Boolean   @default(false)
+  operationAgreed   Boolean   @default(false)
+  marketingAgreed   Boolean   @default(false)
+  requiredAgreedAt  DateTime  @default(now())
   marketingAgreedAt DateTime?
   ipAddress         String?
   userAgent         String?
-  createdAt         DateTime @default(now())
+  createdAt         DateTime  @default(now())
 
   user         User?         @relation(fields: [userId], references: [id])
   consultation Consultation? @relation(fields: [consultationId], references: [id])
