@@ -29,6 +29,7 @@ import {
   CamTokenDto,
   CamRoomMemberDto,
 } from '../../libs/dto/cam-session/cam-session';
+import { seoulDateOnly } from '../../libs/seoul-time';
 import { EventsGateway } from '../realtime/events.gateway';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import {
@@ -66,11 +67,9 @@ export class CamSessionService {
     private readonly studyTime: StudyTimeService,
   ) {}
 
-  // Local midnight — matches the @db.Date columns used for date.
+  // Store the current Seoul calendar date as UTC midnight for @db.Date fields.
   private today(): Date {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
+    return seoulDateOnly();
   }
 
   // ════════════ USER (student) ════════════
@@ -842,7 +841,7 @@ export class CamSessionService {
   }
 
   private async handleLiveKitParticipantJoined(event: LiveKitWebhookEvent) {
-    const user = await this.liveKitMemberFromEvent(event);
+    const user = await this.liveKitMemberFromEvent(event, true);
     if (!user) {
       return {
         ok: true,
@@ -1036,7 +1035,10 @@ export class CamSessionService {
     };
   }
 
-  private async liveKitMemberFromEvent(event: LiveKitWebhookEvent): Promise<{
+  private async liveKitMemberFromEvent(
+    event: LiveKitWebhookEvent,
+    requireEligibleMembership = false,
+  ): Promise<{
     id: string;
     branchId: string | null;
   } | null> {
@@ -1054,15 +1056,30 @@ export class CamSessionService {
         role: true,
         branchId: true,
         isActive: true,
+        startDate: true,
+        membershipEnd: true,
       },
     });
 
-    if (!user || !user.isActive || user.role !== Role.MEMBER) return null;
-    if (event.room?.name && user.branchId !== event.room.name) return null;
+    if (!user) return null;
+    if (requireEligibleMembership) {
+      const now = new Date();
+      if (
+        !user.isActive ||
+        user.role !== Role.MEMBER ||
+        !user.startDate ||
+        user.startDate > now ||
+        !user.membershipEnd ||
+        user.membershipEnd <= now
+      ) {
+        return null;
+      }
+      if (event.room?.name && user.branchId !== event.room.name) return null;
+    }
 
     return {
       id: user.id,
-      branchId: user.branchId,
+      branchId: event.room?.name ?? user.branchId,
     };
   }
 

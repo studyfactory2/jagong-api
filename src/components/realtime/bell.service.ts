@@ -2,10 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { StudyIntervalState } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { toSeoulHHMM } from '../../libs/seoul-time';
 import { StudyTimeService } from '../study-time/study-time.service';
 import { EventsGateway } from './events.gateway';
-
-const SEOUL_TIME_ZONE = 'Asia/Seoul';
 
 @Injectable()
 export class BellService {
@@ -23,8 +22,8 @@ export class BellService {
   @Cron(CronExpression.EVERY_MINUTE)
   public async tick(): Promise<void> {
     const now = new Date();
-    const hhmm = this.toHHMM(now); // "09:00"
-    const inOneMin = this.toHHMM(new Date(now.getTime() + 60_000)); // "09:01"
+    const hhmm = toSeoulHHMM(now); // "09:00"
+    const inOneMin = toSeoulHHMM(new Date(now.getTime() + 60_000)); // "09:01"
 
     const timetable = await this.prisma.timetable.findMany({
       orderBy: { slot: 'asc' },
@@ -57,17 +56,5 @@ export class BellService {
         this.logger.log(`🔔 ${type} → slot ${t.slot} (${t.label})`);
       }
     }
-  }
-
-  private toHHMM(d: Date): string {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: SEOUL_TIME_ZONE,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(d);
-    const hour = parts.find((part) => part.type === 'hour')?.value ?? '00';
-    const minute = parts.find((part) => part.type === 'minute')?.value ?? '00';
-    return `${hour}:${minute}`;
   }
 }

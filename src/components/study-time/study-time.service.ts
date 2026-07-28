@@ -14,9 +14,9 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { StudyTimeStatusDto } from '../../libs/dto/study-time/study-time';
+import { minuteInSeoul } from '../../libs/seoul-time';
 
 const SERIALIZABLE_ATTEMPTS = 3;
-const SEOUL_TIME_ZONE = 'Asia/Seoul';
 
 type ActiveStudySession = Prisma.StudySessionGetPayload<{
   include: {
@@ -43,14 +43,14 @@ export class StudyTimeService {
       },
     });
 
-    return this.toStatus(session);
+    return session ? this.toStatus(session) : this.inactiveStatus();
   }
 
   public async startForRoom(userId: string): Promise<StudyTimeStatusDto> {
     const now = this.now();
 
     return await this.runSerializable(async (tx) => {
-      const member = await this.getMember(tx, userId);
+      const member = await this.getMember(tx, userId, now);
       const sessions = await this.getActiveSessions(tx, userId);
       const session = await this.keepLatestSession(tx, sessions, now);
 
@@ -164,7 +164,7 @@ export class StudyTimeService {
     const now = this.now();
 
     return await this.runSerializable(async (tx) => {
-      await this.getMember(tx, userId);
+      await this.getMember(tx, userId, now);
       const sessions = await this.getActiveSessions(tx, userId);
       const session = await this.keepLatestSession(tx, sessions, now);
       if (!session) {
@@ -199,15 +199,36 @@ export class StudyTimeService {
     });
   }
 
-  private async getMember(tx: Prisma.TransactionClient, userId: string) {
+  private async getMember(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    now: Date,
+  ) {
     const member = await tx.user.findUnique({
       where: { id: userId },
-      select: { id: true, branchId: true, isActive: true, role: true },
+      select: {
+        id: true,
+        branchId: true,
+        isActive: true,
+        role: true,
+        startDate: true,
+        membershipEnd: true,
+      },
     });
     if (!member) throw new NotFoundException('사용자를 찾을 수 없습니다.');
     if (!member.isActive || member.role !== Role.MEMBER) {
       throw new BadRequestException(
         '활성 회원만 공부시간을 기록할 수 있습니다.',
+      );
+    }
+    if (!member.startDate || member.startDate > now) {
+      throw new BadRequestException(
+        '이용 시작일부터 공부시간을 기록할 수 있습니다.',
+      );
+    }
+    if (!member.membershipEnd || member.membershipEnd <= now) {
+      throw new BadRequestException(
+        '이용권 기간에만 공부시간을 기록할 수 있습니다.',
       );
     }
     return member;
@@ -278,7 +299,7 @@ export class StudyTimeService {
     const slots = await tx.timetable.findMany({
       select: { startTime: true, endTime: true, isBreak: true },
     });
-    const currentMinute = this.minuteInSeoul(now);
+    const currentMinute = minuteInSeoul(now);
     const currentSlot = slots.find((slot) =>
       this.isMinuteInRange(currentMinute, slot.startTime, slot.endTime),
     );
@@ -293,20 +314,6 @@ export class StudyTimeService {
       state: StudyIntervalState.STUDY,
       source: StudyTransitionSource.ROOM,
     };
-  }
-
-  private minuteInSeoul(date: Date): number {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: SEOUL_TIME_ZONE,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(date);
-    const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0);
-    const minute = Number(
-      parts.find((part) => part.type === 'minute')?.value ?? 0,
-    );
-    return hour * 60 + minute;
   }
 
   private isMinuteInRange(
