@@ -22,6 +22,11 @@ export class LeaveCamInput {
   @IsInt()
   @Min(0)
   slot?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  participantSid?: string;
 }
 
 //MediaPipe

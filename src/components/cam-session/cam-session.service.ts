@@ -47,15 +47,27 @@ const ALLOWED_ALERT_TYPES = [
 ] as const;
 
 const DAILY_WORK_ROOM_SLOT = 0;
+const LIVEKIT_TRACK_TYPE_VIDEO = 1;
+const LIVEKIT_TRACK_SOURCE_CAMERA = 1;
 
 type LiveKitWebhookEvent = {
   event?: string;
+  id?: string;
+  createdAt?: bigint | number | string;
   room?: {
+    sid?: string;
     name?: string;
   };
   participant?: {
+    sid?: string;
     identity?: string;
+    name?: string;
     metadata?: string;
+  };
+  track?: {
+    sid?: string;
+    type?: number | string;
+    source?: number | string;
   };
 };
 
@@ -84,6 +96,10 @@ export class CamSessionService {
     switch (event.event) {
       case 'participant_joined':
         return await this.handleLiveKitParticipantJoined(event);
+      case 'track_published':
+        return await this.handleLiveKitTrackPublished(event);
+      case 'track_unpublished':
+        return await this.handleLiveKitTrackUnpublished(event);
       case 'participant_left':
       case 'participant_connection_aborted':
         return await this.handleLiveKitParticipantLeft(event);
@@ -99,44 +115,34 @@ export class CamSessionService {
     }
   }
 
-  // Join the work room for the day. The camera session is no longer tied to
-  // a single period; slot 0 means "daily work-room presence".
-  public async join(userId: string, slot?: number): Promise<CamSessionDto> {
-    const date = this.today();
-    const now = new Date();
-
-    // Open (or re-open) today's all-day cam session.
-    const session = await this.prisma.camSession.upsert({
+  // Compatibility endpoint for deployed clients. LiveKit camera webhooks are
+  // the only authority allowed to open presence or study-time state.
+  public async join(userId: string, _slot?: number) {
+    const session = await this.prisma.camSession.findFirst({
       where: {
-        userId_date_slot: {
-          userId,
-          date,
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
-      },
-      create: {
         userId,
-        date,
         slot: DAILY_WORK_ROOM_SLOT,
-        joinedAt: now,
-        attendanceStatus: 'PRESENT',
+        OR: [
+          { liveKitParticipantSid: { not: null } },
+          { liveKitCameraTrackSid: { not: null } },
+        ],
       },
-      update: {
-        leftAt: null,
-        attendanceStatus: 'PRESENT',
+      select: {
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
+        leftAt: true,
       },
+      orderBy: { updatedAt: 'desc' },
     });
 
-    await this.studyTime.startForRoom(userId);
-    await this.markAttendanceIfStudySlot(userId, date, slot);
-
-    // Push the live "joined the room" event to every manager's grid.
-    this.events.markWorking(userId);
-    const branchId = await this.userBranchId(userId);
-    this.events.emitToManagers('cam:join', session, branchId);
-    this.events.emitToBranchMembers('cam:join', session, branchId);
-
-    return session;
+    return {
+      ok: true,
+      authoritative: 'livekit_webhook',
+      participantBound: Boolean(session?.liveKitParticipantSid),
+      cameraActive: Boolean(
+        session?.liveKitCameraTrackSid && session.leftAt === null,
+      ),
+    };
   }
 
   // The frontend calls this when the active study period changes while the
@@ -147,17 +153,17 @@ export class CamSessionService {
     slot?: number,
   ): Promise<CamSessionDto> {
     const date = this.today();
-    const session = await this.prisma.camSession.findUnique({
+    const session = await this.prisma.camSession.findFirst({
       where: {
-        userId_date_slot: {
-          userId,
-          date,
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
+        userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        leftAt: null,
+        liveKitCameraTrackSid: { not: null },
       },
+      orderBy: { joinedAt: 'desc' },
     });
 
-    if (!session || session.leftAt) {
+    if (!session || session.leftAt || !session.liveKitCameraTrackSid) {
       throw new BadRequestException(
         '작업장 입장 후 출석을 기록할 수 있습니다.',
       );
@@ -167,47 +173,95 @@ export class CamSessionService {
     return session;
   }
 
-  // Leave the all-day work room.
-  public async leave(userId: string, slot?: number): Promise<CamSessionDto> {
-    const date = this.today();
-    const session = await this.prisma.camSession.findUnique({
-      where: {
-        userId_date_slot: {
-          userId,
-          date,
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
-      },
-    });
-    if (!session) {
-      throw new NotFoundException('참여 중인 세션이 없습니다');
+  // Compatibility endpoint. A caller must prove which LiveKit participant it
+  // is closing; requests without an exact SID cannot affect current presence.
+  public async leave(userId: string, participantSid?: string, _slot?: number) {
+    if (!participantSid) {
+      return {
+        ok: true,
+        ignored: true,
+        reason: 'missing_participant_sid',
+      };
     }
-    const updated = await this.prisma.camSession.update({
-      where: { id: session.id },
-      data: { leftAt: new Date() },
+
+    const session = await this.prisma.camSession.findUnique({
+      where: { liveKitParticipantSid: participantSid },
+      select: {
+        userId: true,
+        slot: true,
+        liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
+        liveKitBindingAt: true,
+        user: { select: { branchId: true } },
+      },
     });
-    await this.studyTime.endForRoom(userId, StudySessionEndReason.USER_LEFT);
 
-    this.events.markNotWorking(userId);
-    const branchId = await this.userBranchId(userId);
-    this.events.emitToManagers(
-      'cam:leave',
-      {
-        userId,
-        slot: slot ?? DAILY_WORK_ROOM_SLOT,
-      },
-      branchId,
-    );
-    this.events.emitToBranchMembers(
-      'cam:leave',
-      {
-        userId,
-        slot: slot ?? DAILY_WORK_ROOM_SLOT,
-      },
-      branchId,
-    );
+    if (
+      !session ||
+      session.userId !== userId ||
+      session.slot !== DAILY_WORK_ROOM_SLOT
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        reason: 'stale_or_unknown_participant',
+      };
+    }
 
-    return updated;
+    const occurredAt = new Date();
+    const roomSid = session.liveKitRoomSid;
+    if (!roomSid) {
+      return {
+        ok: true,
+        ignored: true,
+        reason: 'missing_room_binding',
+      };
+    }
+
+    if (!session.liveKitCameraTrackSid) {
+      const cleared = await this.prisma.camSession.updateMany({
+        where: {
+          userId,
+          slot: DAILY_WORK_ROOM_SLOT,
+          liveKitRoomSid: roomSid,
+          liveKitParticipantSid: participantSid,
+          liveKitCameraTrackSid: null,
+          OR: [
+            { liveKitBindingAt: null },
+            { liveKitBindingAt: { lte: occurredAt } },
+          ],
+        },
+        data: {
+          leftAt: occurredAt,
+          liveKitRoomSid: null,
+          liveKitParticipantSid: null,
+          liveKitBindingAt: occurredAt,
+        },
+      });
+      return {
+        ok: true,
+        ignored: cleared.count === 0,
+        reason: cleared.count === 0 ? 'stale_participant' : 'no_camera_track',
+      };
+    }
+
+    const closed = await this.closeExactCameraBinding({
+      userId,
+      branchId: session.user.branchId,
+      roomSid,
+      participantSid,
+      trackSid: session.liveKitCameraTrackSid,
+      reason: StudySessionEndReason.USER_LEFT,
+      clearParticipant: true,
+      occurredAt,
+    });
+
+    return {
+      ok: true,
+      ignored: !closed,
+      reason: closed ? undefined : 'stale_camera_binding',
+    };
   }
 
   // The student's browser (MediaPipe) reports a 자리비움 alert.
@@ -217,25 +271,23 @@ export class CamSessionService {
     input: AlertInput,
   ): Promise<CamAlertDto> {
     const { slot, alertType, duration } = input;
-    const date = this.today();
-
     if (!ALLOWED_ALERT_TYPES.includes(alertType as never)) {
       throw new BadRequestException('지원하지 않는 카메라 알림 유형입니다.');
     }
 
-    const session = await this.prisma.camSession.findUnique({
+    const session = await this.prisma.camSession.findFirst({
       where: {
-        userId_date_slot: {
-          userId,
-          date,
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
+        userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        leftAt: null,
+        liveKitCameraTrackSid: { not: null },
       },
       include: {
         user: { select: { id: true, name: true, branchId: true } },
       },
+      orderBy: { joinedAt: 'desc' },
     });
-    if (!session || session.leftAt) {
+    if (!session || session.leftAt || !session.liveKitCameraTrackSid) {
       throw new NotFoundException('참여 중인 세션이 없습니다');
     }
 
@@ -321,22 +373,20 @@ export class CamSessionService {
     userId: string,
     alertType?: string,
   ): Promise<CamAlertDto> {
-    const date = this.today();
-
-    const session = await this.prisma.camSession.findUnique({
+    const session = await this.prisma.camSession.findFirst({
       where: {
-        userId_date_slot: {
-          userId,
-          date,
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
+        userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        leftAt: null,
+        liveKitCameraTrackSid: { not: null },
       },
       include: {
         user: { select: { id: true, name: true, branchId: true } },
       },
+      orderBy: { joinedAt: 'desc' },
     });
 
-    if (!session || session.leftAt) {
+    if (!session || session.leftAt || !session.liveKitCameraTrackSid) {
       throw new NotFoundException('참여 중인 세션이 없습니다');
     }
 
@@ -409,9 +459,9 @@ export class CamSessionService {
       }),
       this.prisma.camSession.findMany({
         where: {
-          date: this.today(),
           slot: DAILY_WORK_ROOM_SLOT,
           leftAt: null,
+          liveKitCameraTrackSid: { not: null },
           user: {
             role: Role.MEMBER,
             isActive: true,
@@ -764,19 +814,6 @@ export class CamSessionService {
     });
   }
 
-  private async userBranchId(userId: string): Promise<string | null> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { branchId: true },
-    });
-
-    if (!user) {
-      throw new NotFoundException('사용자를 찾을 수 없습니다.');
-    }
-
-    return user.branchId ?? null;
-  }
-
   private async verifyLiveKitWebhook(
     rawBody: string,
     headers: IncomingHttpHeaders,
@@ -841,6 +878,25 @@ export class CamSessionService {
   }
 
   private async handleLiveKitParticipantJoined(event: LiveKitWebhookEvent) {
+    const roomSid = event.room?.sid;
+    const participantSid = event.participant?.sid;
+    if (!roomSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_room_sid',
+      };
+    }
+    if (!participantSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_participant_sid',
+      };
+    }
+
     const user = await this.liveKitMemberFromEvent(event, true);
     if (!user) {
       return {
@@ -851,44 +907,473 @@ export class CamSessionService {
       };
     }
 
-    const date = this.today();
-    const now = new Date();
-    const session = await this.prisma.camSession.upsert({
+    const now = this.liveKitEventTime(event);
+    const existing = await this.prisma.camSession.findFirst({
       where: {
-        userId_date_slot: {
-          userId: user.id,
-          date,
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
-      },
-      create: {
         userId: user.id,
-        date,
         slot: DAILY_WORK_ROOM_SLOT,
-        joinedAt: now,
-        attendanceStatus: 'PRESENT',
+        OR: [
+          { liveKitParticipantSid: { not: null } },
+          { liveKitCameraTrackSid: { not: null } },
+        ],
       },
-      update: {
-        leftAt: null,
-        attendanceStatus: 'PRESENT',
+      select: {
+        id: true,
+        leftAt: true,
+        liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
+        liveKitBindingAt: true,
       },
+      orderBy: { updatedAt: 'desc' },
     });
 
-    await this.studyTime.startForRoom(user.id);
-    this.events.markWorking(user.id);
-    this.events.emitToManagers('cam:join', session, user.branchId);
-    this.events.emitToBranchMembers('cam:join', session, user.branchId);
+    if (
+      existing?.liveKitBindingAt &&
+      now.getTime() < existing.liveKitBindingAt.getTime()
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'older_participant_join',
+      };
+    }
+
+    if (
+      existing?.liveKitRoomSid === roomSid &&
+      existing.liveKitParticipantSid === participantSid
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        room: event.room?.name ?? null,
+        reason: 'participant_already_bound',
+      };
+    }
+
+    if (existing?.liveKitParticipantSid === participantSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'participant_room_mismatch',
+      };
+    }
+
+    if (existing) {
+      const previousRoomSid = existing.liveKitRoomSid;
+      const previousParticipantSid = existing.liveKitParticipantSid;
+      const previousTrackSid = existing.liveKitCameraTrackSid;
+      const previousWasWorking = Boolean(previousTrackSid && !existing.leftAt);
+      if (previousRoomSid && previousParticipantSid && previousTrackSid) {
+        await this.studyTime.endForCamera(
+          user.id,
+          previousRoomSid,
+          previousParticipantSid,
+          previousTrackSid,
+          StudySessionEndReason.DISCONNECTED,
+          now,
+        );
+      }
+
+      const cleared = await this.prisma.camSession.updateMany({
+        where: {
+          id: existing.id,
+          liveKitRoomSid: previousRoomSid,
+          liveKitParticipantSid: previousParticipantSid,
+          liveKitCameraTrackSid: previousTrackSid,
+          liveKitBindingAt: existing.liveKitBindingAt,
+        },
+        data: {
+          liveKitRoomSid: null,
+          liveKitParticipantSid: null,
+          liveKitCameraTrackSid: null,
+          liveKitBindingAt: now,
+          leftAt: now,
+        },
+      });
+
+      if (cleared.count === 0) {
+        return {
+          ok: true,
+          ignored: true,
+          event: event.event,
+          userId: user.id,
+          reason: 'stale_participant_join',
+        };
+      }
+
+      if (previousWasWorking) {
+        await this.emitCameraLeaveIfInactive(user.id, user.branchId);
+      }
+    }
+
+    const bound = await this.bindParticipantForToday(
+      user.id,
+      roomSid,
+      participantSid,
+      now,
+    );
+    if (!bound) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'newer_participant_already_bound',
+      };
+    }
 
     return {
       ok: true,
       event: event.event,
       userId: user.id,
       room: event.room?.name ?? null,
-      status: 'joined',
+      status: 'participant_bound',
+    };
+  }
+
+  private async handleLiveKitTrackPublished(event: LiveKitWebhookEvent) {
+    const roomSid = event.room?.sid;
+    if (!roomSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_room_sid',
+      };
+    }
+    if (!this.isCameraVideoTrack(event)) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'non_camera_video_track',
+      };
+    }
+
+    const participantSid = event.participant?.sid;
+    const trackSid = event.track?.sid;
+    if (!participantSid || !trackSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_camera_binding',
+      };
+    }
+
+    const user = await this.liveKitMemberFromEvent(event, true);
+    if (!user) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'unknown_or_non_member_participant',
+      };
+    }
+
+    const occurredAt = this.liveKitEventTime(event);
+
+    const participantBinding = await this.prisma.camSession.findUnique({
+      where: { liveKitParticipantSid: participantSid },
+      select: {
+        userId: true,
+        slot: true,
+        liveKitRoomSid: true,
+        liveKitBindingAt: true,
+      },
+    });
+    if (
+      participantBinding &&
+      (participantBinding.userId !== user.id ||
+        participantBinding.slot !== DAILY_WORK_ROOM_SLOT ||
+        participantBinding.liveKitRoomSid !== roomSid)
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'participant_binding_mismatch',
+      };
+    }
+    if (
+      participantBinding?.liveKitBindingAt &&
+      occurredAt.getTime() < participantBinding.liveKitBindingAt.getTime()
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'older_camera_publish',
+      };
+    }
+
+    if (!participantBinding) {
+      const competingBinding = await this.prisma.camSession.findFirst({
+        where: {
+          userId: user.id,
+          slot: DAILY_WORK_ROOM_SLOT,
+          OR: [
+            { liveKitParticipantSid: { not: null } },
+            { liveKitCameraTrackSid: { not: null } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (
+        competingBinding ||
+        !(await this.bindParticipantForToday(
+          user.id,
+          roomSid,
+          participantSid,
+          occurredAt,
+        ))
+      ) {
+        return {
+          ok: true,
+          ignored: true,
+          event: event.event,
+          userId: user.id,
+          reason: 'stale_camera_publish',
+        };
+      }
+    }
+
+    const historicalTrack = await this.prisma.studySession.findUnique({
+      where: { liveKitCameraTrackSid: trackSid },
+      select: {
+        userId: true,
+        endedAt: true,
+        liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+      },
+    });
+    if (
+      historicalTrack &&
+      (historicalTrack.endedAt ||
+        historicalTrack.userId !== user.id ||
+        historicalTrack.liveKitRoomSid !== roomSid ||
+        historicalTrack.liveKitParticipantSid !== participantSid)
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'ended_or_mismatched_camera_track',
+      };
+    }
+
+    const opened = await this.prisma.camSession.updateMany({
+      where: {
+        userId: user.id,
+        slot: DAILY_WORK_ROOM_SLOT,
+        liveKitRoomSid: roomSid,
+        liveKitParticipantSid: participantSid,
+        liveKitCameraTrackSid: null,
+        OR: [
+          { liveKitBindingAt: null },
+          { liveKitBindingAt: { lte: occurredAt } },
+        ],
+      },
+      data: {
+        joinedAt: occurredAt,
+        leftAt: null,
+        attendanceStatus: 'PRESENT',
+        liveKitCameraTrackSid: trackSid,
+        liveKitBindingAt: occurredAt,
+      },
+    });
+
+    if (opened.count === 0) {
+      const current = await this.prisma.camSession.findUnique({
+        where: { liveKitParticipantSid: participantSid },
+        select: {
+          userId: true,
+          slot: true,
+          leftAt: true,
+          liveKitRoomSid: true,
+          liveKitParticipantSid: true,
+          liveKitCameraTrackSid: true,
+          liveKitBindingAt: true,
+        },
+      });
+      const alreadyCurrent = Boolean(
+        current &&
+        current.userId === user.id &&
+        current.slot === DAILY_WORK_ROOM_SLOT &&
+        current.leftAt === null &&
+        current.liveKitRoomSid === roomSid &&
+        current.liveKitParticipantSid === participantSid &&
+        current.liveKitCameraTrackSid === trackSid &&
+        (!current.liveKitBindingAt ||
+          current.liveKitBindingAt.getTime() <= occurredAt.getTime()),
+      );
+      if (alreadyCurrent) {
+        // Repair a prior partial attempt where the camera row committed but
+        // starting the exact keyed study session failed before the 2xx reply.
+        const study = await this.studyTime.startForCamera(
+          user.id,
+          roomSid,
+          participantSid,
+          trackSid,
+          occurredAt,
+        );
+        if (!study.active) {
+          await this.clearRejectedCameraTrack(
+            user.id,
+            roomSid,
+            participantSid,
+            trackSid,
+            occurredAt,
+          );
+        }
+      }
+
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: alreadyCurrent
+          ? 'camera_already_published'
+          : 'stale_camera_publish',
+      };
+    }
+
+    const session = await this.prisma.camSession.findUnique({
+      where: { liveKitCameraTrackSid: trackSid },
+    });
+
+    const study = await this.studyTime.startForCamera(
+      user.id,
+      roomSid,
+      participantSid,
+      trackSid,
+      occurredAt,
+    );
+    if (!study.active) {
+      await this.clearRejectedCameraTrack(
+        user.id,
+        roomSid,
+        participantSid,
+        trackSid,
+        occurredAt,
+      );
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'ended_camera_track',
+      };
+    }
+
+    this.events.markWorking(user.id);
+    if (session) {
+      this.events.emitToManagers('cam:join', session, user.branchId);
+      this.events.emitToBranchMembers('cam:join', session, user.branchId);
+    }
+
+    return {
+      ok: true,
+      event: event.event,
+      userId: user.id,
+      room: event.room?.name ?? null,
+      status: 'camera_published',
+    };
+  }
+
+  private async handleLiveKitTrackUnpublished(event: LiveKitWebhookEvent) {
+    const roomSid = event.room?.sid;
+    if (!roomSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_room_sid',
+      };
+    }
+    if (!this.isCameraVideoTrack(event)) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'non_camera_video_track',
+      };
+    }
+
+    const participantSid = event.participant?.sid;
+    const trackSid = event.track?.sid;
+    if (!participantSid || !trackSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_camera_binding',
+      };
+    }
+
+    const user = await this.liveKitMemberFromEvent(event);
+    if (!user) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'unknown_or_non_member_participant',
+      };
+    }
+
+    const occurredAt = this.liveKitEventTime(event);
+    const closed = await this.closeExactCameraBinding({
+      userId: user.id,
+      branchId: user.branchId,
+      roomSid,
+      participantSid,
+      trackSid,
+      reason: StudySessionEndReason.DISCONNECTED,
+      clearParticipant: false,
+      occurredAt,
+    });
+
+    return {
+      ok: true,
+      ignored: !closed,
+      event: event.event,
+      userId: user.id,
+      room: event.room?.name ?? null,
+      status: closed ? 'camera_unpublished' : 'stale_camera_unpublish',
     };
   }
 
   private async handleLiveKitParticipantLeft(event: LiveKitWebhookEvent) {
+    const roomSid = event.room?.sid;
+    const participantSid = event.participant?.sid;
+    if (!roomSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_room_sid',
+      };
+    }
+    if (!participantSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_participant_sid',
+      };
+    }
+
     const user = await this.liveKitMemberFromEvent(event);
     if (!user) {
       return {
@@ -900,67 +1385,109 @@ export class CamSessionService {
     }
 
     const session = await this.prisma.camSession.findUnique({
-      where: {
-        userId_date_slot: {
-          userId: user.id,
-          date: this.today(),
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
+      where: { liveKitParticipantSid: participantSid },
+      select: {
+        userId: true,
+        slot: true,
+        liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
+        liveKitBindingAt: true,
       },
     });
 
-    if (!session || session.leftAt) {
-      await this.studyTime.endForRoom(
-        user.id,
-        StudySessionEndReason.DISCONNECTED,
-      );
+    const occurredAt = this.liveKitEventTime(event);
+    if (
+      !session ||
+      session.userId !== user.id ||
+      session.slot !== DAILY_WORK_ROOM_SLOT ||
+      session.liveKitRoomSid !== roomSid
+    ) {
       return {
         ok: true,
         ignored: true,
         event: event.event,
         userId: user.id,
-        reason: 'no_open_session',
+        reason: 'stale_or_unknown_participant',
+      };
+    }
+    if (
+      session.liveKitBindingAt &&
+      occurredAt.getTime() < session.liveKitBindingAt.getTime()
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'older_participant_leave',
       };
     }
 
-    await this.prisma.camSession.update({
-      where: { id: session.id },
-      data: { leftAt: new Date() },
-    });
-    await this.studyTime.endForRoom(
-      user.id,
-      StudySessionEndReason.DISCONNECTED,
-    );
+    if (!session.liveKitCameraTrackSid) {
+      const cleared = await this.prisma.camSession.updateMany({
+        where: {
+          userId: user.id,
+          slot: DAILY_WORK_ROOM_SLOT,
+          liveKitRoomSid: roomSid,
+          liveKitParticipantSid: participantSid,
+          liveKitCameraTrackSid: null,
+          OR: [
+            { liveKitBindingAt: null },
+            { liveKitBindingAt: { lte: occurredAt } },
+          ],
+        },
+        data: {
+          leftAt: occurredAt,
+          liveKitRoomSid: null,
+          liveKitParticipantSid: null,
+          liveKitBindingAt: occurredAt,
+        },
+      });
 
-    this.events.markNotWorking(user.id);
-    this.events.emitToManagers(
-      'cam:leave',
-      {
+      return {
+        ok: true,
+        ignored: cleared.count === 0,
+        event: event.event,
         userId: user.id,
-        slot: DAILY_WORK_ROOM_SLOT,
-      },
-      user.branchId,
-    );
-    this.events.emitToBranchMembers(
-      'cam:leave',
-      {
-        userId: user.id,
-        slot: DAILY_WORK_ROOM_SLOT,
-      },
-      user.branchId,
-    );
+        room: event.room?.name ?? null,
+        status:
+          cleared.count === 0 ? 'stale_participant_leave' : 'participant_left',
+      };
+    }
+
+    const closed = await this.closeExactCameraBinding({
+      userId: user.id,
+      branchId: user.branchId,
+      roomSid,
+      participantSid,
+      trackSid: session.liveKitCameraTrackSid,
+      reason: StudySessionEndReason.DISCONNECTED,
+      clearParticipant: true,
+      occurredAt,
+    });
 
     return {
       ok: true,
+      ignored: !closed,
       event: event.event,
       userId: user.id,
       room: event.room?.name ?? null,
-      status: 'left',
+      status: closed ? 'participant_left' : 'stale_participant_leave',
     };
   }
 
   private async handleLiveKitRoomFinished(event: LiveKitWebhookEvent) {
+    const roomSid = event.room?.sid;
     const roomName = event.room?.name;
+    if (!roomSid) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'missing_room_sid',
+      };
+    }
     if (!roomName) {
       return {
         ok: true,
@@ -972,15 +1499,22 @@ export class CamSessionService {
 
     const sessions = await this.prisma.camSession.findMany({
       where: {
-        date: this.today(),
         slot: DAILY_WORK_ROOM_SLOT,
-        leftAt: null,
+        liveKitRoomSid: roomSid,
+        liveKitParticipantSid: { not: null },
         user: {
           role: Role.MEMBER,
           branchId: roomName,
         },
       },
-      select: { id: true, userId: true },
+      select: {
+        id: true,
+        userId: true,
+        liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
+        liveKitBindingAt: true,
+      },
     });
 
     if (sessions.length === 0) {
@@ -989,50 +1523,286 @@ export class CamSessionService {
         ignored: true,
         event: event.event,
         room: roomName,
-        reason: 'no_open_sessions',
+        reason: 'no_livekit_bindings',
       };
     }
 
-    const now = new Date();
-    await this.prisma.camSession.updateMany({
-      where: { id: { in: sessions.map((session) => session.id) } },
-      data: { leftAt: now },
-    });
-    await Promise.all(
-      sessions.map((session) =>
-        this.studyTime.endForRoom(
-          session.userId,
-          StudySessionEndReason.ROOM_FINISHED,
-        ),
-      ),
-    );
+    const occurredAt = this.liveKitEventTime(event);
+    let closed = 0;
+    let cleared = 0;
 
     for (const session of sessions) {
-      this.events.markNotWorking(session.userId);
-      this.events.emitToManagers(
-        'cam:leave',
-        {
+      const participantSid = session.liveKitParticipantSid;
+      if (!participantSid) continue;
+
+      const trackSid = session.liveKitCameraTrackSid;
+      if (trackSid) {
+        const didClose = await this.closeExactCameraBinding({
           userId: session.userId,
-          slot: DAILY_WORK_ROOM_SLOT,
+          branchId: roomName,
+          roomSid,
+          participantSid,
+          trackSid,
+          reason: StudySessionEndReason.ROOM_FINISHED,
+          clearParticipant: true,
+          occurredAt,
+        });
+        if (didClose) {
+          closed += 1;
+          cleared += 1;
+        }
+        continue;
+      }
+
+      const result = await this.prisma.camSession.updateMany({
+        where: {
+          id: session.id,
+          liveKitRoomSid: roomSid,
+          liveKitParticipantSid: participantSid,
+          liveKitCameraTrackSid: null,
+          OR: [
+            { liveKitBindingAt: null },
+            { liveKitBindingAt: { lte: occurredAt } },
+          ],
         },
-        roomName,
-      );
-      this.events.emitToBranchMembers(
-        'cam:leave',
-        {
-          userId: session.userId,
-          slot: DAILY_WORK_ROOM_SLOT,
+        data: {
+          leftAt: occurredAt,
+          liveKitRoomSid: null,
+          liveKitParticipantSid: null,
+          liveKitBindingAt: occurredAt,
         },
-        roomName,
-      );
+      });
+      if (result.count === 0) continue;
+
+      cleared += 1;
     }
 
     return {
       ok: true,
       event: event.event,
       room: roomName,
-      closed: sessions.length,
+      closed,
+      cleared,
     };
+  }
+
+  private async bindParticipantForToday(
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    boundAt: Date,
+  ): Promise<boolean> {
+    const date = this.today();
+    const session = await this.prisma.camSession.upsert({
+      where: {
+        userId_date_slot: {
+          userId,
+          date,
+          slot: DAILY_WORK_ROOM_SLOT,
+        },
+      },
+      create: {
+        userId,
+        date,
+        slot: DAILY_WORK_ROOM_SLOT,
+        joinedAt: boundAt,
+        leftAt: boundAt,
+        liveKitRoomSid: roomSid,
+        liveKitParticipantSid: participantSid,
+        liveKitBindingAt: boundAt,
+      },
+      update: {},
+      select: {
+        id: true,
+        liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
+        liveKitBindingAt: true,
+      },
+    });
+
+    if (
+      session.liveKitRoomSid === roomSid &&
+      session.liveKitParticipantSid === participantSid &&
+      (!session.liveKitBindingAt ||
+        session.liveKitBindingAt.getTime() <= boundAt.getTime())
+    ) {
+      return true;
+    }
+    if (session.liveKitParticipantSid || session.liveKitCameraTrackSid) {
+      return false;
+    }
+
+    const bound = await this.prisma.camSession.updateMany({
+      where: {
+        id: session.id,
+        liveKitRoomSid: null,
+        liveKitParticipantSid: null,
+        liveKitCameraTrackSid: null,
+        OR: [
+          { liveKitBindingAt: null },
+          { liveKitBindingAt: { lte: boundAt } },
+        ],
+      },
+      data: {
+        leftAt: boundAt,
+        liveKitRoomSid: roomSid,
+        liveKitParticipantSid: participantSid,
+        liveKitBindingAt: boundAt,
+      },
+    });
+    return bound.count === 1;
+  }
+
+  private async closeExactCameraBinding(input: {
+    userId: string;
+    branchId: string | null;
+    roomSid: string;
+    participantSid: string;
+    trackSid: string;
+    reason: StudySessionEndReason;
+    clearParticipant: boolean;
+    occurredAt: Date;
+  }): Promise<boolean> {
+    const current = await this.prisma.camSession.findUnique({
+      where: { liveKitCameraTrackSid: input.trackSid },
+      select: {
+        userId: true,
+        slot: true,
+        leftAt: true,
+        liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+        liveKitBindingAt: true,
+      },
+    });
+    if (
+      !current ||
+      current.userId !== input.userId ||
+      current.slot !== DAILY_WORK_ROOM_SLOT ||
+      current.leftAt ||
+      current.liveKitRoomSid !== input.roomSid ||
+      current.liveKitParticipantSid !== input.participantSid ||
+      (current.liveKitBindingAt &&
+        input.occurredAt.getTime() < current.liveKitBindingAt.getTime())
+    ) {
+      return false;
+    }
+
+    // Close the immutable study epoch first. If the mutable camera update then
+    // fails, a webhook retry can still find this exact binding and finish the
+    // cleanup without ever touching a newer participant or track.
+    await this.studyTime.endForCamera(
+      input.userId,
+      input.roomSid,
+      input.participantSid,
+      input.trackSid,
+      input.reason,
+      input.occurredAt,
+    );
+
+    const closed = await this.prisma.camSession.updateMany({
+      where: {
+        userId: input.userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        leftAt: null,
+        liveKitRoomSid: input.roomSid,
+        liveKitParticipantSid: input.participantSid,
+        liveKitCameraTrackSid: input.trackSid,
+        OR: [
+          { liveKitBindingAt: null },
+          { liveKitBindingAt: { lte: input.occurredAt } },
+        ],
+      },
+      data: {
+        leftAt: input.occurredAt,
+        liveKitCameraTrackSid: null,
+        liveKitBindingAt: input.occurredAt,
+        ...(input.clearParticipant
+          ? { liveKitRoomSid: null, liveKitParticipantSid: null }
+          : {}),
+      },
+    });
+
+    if (closed.count === 0) return false;
+    await this.emitCameraLeaveIfInactive(input.userId, input.branchId);
+    return true;
+  }
+
+  private async clearRejectedCameraTrack(
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    occurredAt: Date,
+  ): Promise<void> {
+    await this.prisma.camSession.updateMany({
+      where: {
+        userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        liveKitRoomSid: roomSid,
+        liveKitParticipantSid: participantSid,
+        liveKitCameraTrackSid: trackSid,
+        OR: [
+          { liveKitBindingAt: null },
+          { liveKitBindingAt: { lte: occurredAt } },
+        ],
+      },
+      data: {
+        leftAt: occurredAt,
+        liveKitCameraTrackSid: null,
+        liveKitBindingAt: occurredAt,
+      },
+    });
+  }
+
+  private async emitCameraLeaveIfInactive(
+    userId: string,
+    branchId: string | null,
+  ): Promise<void> {
+    const activeCamera = await this.prisma.camSession.findFirst({
+      where: {
+        userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        leftAt: null,
+        liveKitCameraTrackSid: { not: null },
+      },
+      select: { id: true },
+    });
+    if (!activeCamera) this.emitCameraLeave(userId, branchId);
+  }
+
+  private emitCameraLeave(userId: string, branchId: string | null): void {
+    this.events.markNotWorking(userId);
+    const payload = {
+      userId,
+      slot: DAILY_WORK_ROOM_SLOT,
+    };
+    this.events.emitToManagers('cam:leave', payload, branchId);
+    this.events.emitToBranchMembers('cam:leave', payload, branchId);
+  }
+
+  private isCameraVideoTrack(event: LiveKitWebhookEvent): boolean {
+    const type = event.track?.type;
+    const source = event.track?.source;
+    const isVideo =
+      type === LIVEKIT_TRACK_TYPE_VIDEO ||
+      (typeof type === 'string' &&
+        (type.toUpperCase() === 'VIDEO' ||
+          Number(type) === LIVEKIT_TRACK_TYPE_VIDEO));
+    const isCamera =
+      source === LIVEKIT_TRACK_SOURCE_CAMERA ||
+      (typeof source === 'string' &&
+        (source.toUpperCase() === 'CAMERA' ||
+          Number(source) === LIVEKIT_TRACK_SOURCE_CAMERA));
+    return isVideo && isCamera;
+  }
+
+  private liveKitEventTime(event: LiveKitWebhookEvent): Date {
+    const seconds = Number(event.createdAt);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return new Date(seconds * 1000);
+    }
+    return new Date();
   }
 
   private async liveKitMemberFromEvent(
@@ -1040,7 +1810,7 @@ export class CamSessionService {
     requireEligibleMembership = false,
   ): Promise<{
     id: string;
-    branchId: string | null;
+    branchId: string;
   } | null> {
     const userId = event.participant?.identity;
     if (!userId) return null;
@@ -1061,12 +1831,14 @@ export class CamSessionService {
       },
     });
 
-    if (!user) return null;
+    if (!user || user.role !== Role.MEMBER) return null;
+    const roomName = event.room?.name;
+    if (!roomName || !user.branchId || user.branchId !== roomName) return null;
+
     if (requireEligibleMembership) {
       const now = new Date();
       if (
         !user.isActive ||
-        user.role !== Role.MEMBER ||
         !user.startDate ||
         user.startDate > now ||
         !user.membershipEnd ||
@@ -1074,12 +1846,11 @@ export class CamSessionService {
       ) {
         return null;
       }
-      if (event.room?.name && user.branchId !== event.room.name) return null;
     }
 
     return {
       id: user.id,
-      branchId: event.room?.name ?? user.branchId,
+      branchId: user.branchId,
     };
   }
 

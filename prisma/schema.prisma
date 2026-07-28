@@ -250,32 +250,41 @@ model SpecialLeave {
 }
 
 model CamSession {
-  id               String    @id @default(uuid())
-  userId           String
-  date             DateTime  @db.Date
-  slot             Int
-  joinedAt         DateTime
-  leftAt           DateTime?
-  attendanceStatus String?
-  alertCount       Int       @default(0)
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                    String    @id @default(uuid())
+  userId                String
+  date                  DateTime  @db.Date
+  slot                  Int
+  joinedAt              DateTime
+  leftAt                DateTime?
+  attendanceStatus      String?
+  alertCount            Int       @default(0)
+  liveKitRoomSid        String?
+  liveKitParticipantSid String?   @unique
+  liveKitCameraTrackSid String?   @unique
+  liveKitBindingAt      DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   user   User       @relation(fields: [userId], references: [id])
   alerts CamAlert[]
 
   @@unique([userId, date, slot])
+  @@index([liveKitRoomSid])
 }
 
 model StudySession {
-  id        String                 @id @default(uuid())
-  userId    String
-  branchId  String?
-  startedAt DateTime
-  endedAt   DateTime?
-  endReason StudySessionEndReason?
-  createdAt DateTime               @default(now())
-  updatedAt DateTime               @updatedAt
+  id                    String                 @id @default(uuid())
+  userId                String
+  branchId              String?
+  startedAt             DateTime
+  endedAt               DateTime?
+  endReason             StudySessionEndReason?
+  liveKitRoomSid        String?
+  liveKitParticipantSid String?
+  liveKitCameraTrackSid String?                @unique
+  openUserKey           String?                @unique
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
 
   user      User            @relation(fields: [userId], references: [id])
   branch    Branch?         @relation(fields: [branchId], references: [id])
@@ -283,19 +292,22 @@ model StudySession {
 
   @@index([userId, startedAt])
   @@index([branchId, startedAt])
+  @@index([liveKitRoomSid])
+  @@index([liveKitParticipantSid])
   @@index([endedAt])
 }
 
 model StudyInterval {
-  id        String                @id @default(uuid())
-  sessionId String
-  userId    String
-  state     StudyIntervalState
-  source    StudyTransitionSource
-  startedAt DateTime
-  endedAt   DateTime?
-  createdAt DateTime              @default(now())
-  updatedAt DateTime              @updatedAt
+  id             String                @id @default(uuid())
+  sessionId      String
+  userId         String
+  state          StudyIntervalState
+  source         StudyTransitionSource
+  startedAt      DateTime
+  endedAt        DateTime?
+  openSessionKey String?               @unique
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
 
   session StudySession @relation(fields: [sessionId], references: [id])
   user    User         @relation(fields: [userId], references: [id])

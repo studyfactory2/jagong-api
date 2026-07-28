@@ -31,46 +31,102 @@ export class StudyTimeService {
   constructor(private readonly prisma: PrismaService) {}
 
   public async getStatus(userId: string): Promise<StudyTimeStatusDto> {
-    const session = await this.prisma.studySession.findFirst({
-      where: { userId, endedAt: null },
-      orderBy: { startedAt: 'desc' },
+    const session = await this.prisma.studySession.findUnique({
+      where: { openUserKey: userId },
       include: {
         intervals: {
-          where: { endedAt: null },
+          where: {
+            endedAt: null,
+            openSessionKey: { not: null },
+          },
           orderBy: { startedAt: 'desc' },
-          take: 1,
         },
       },
     });
 
-    return session ? this.toStatus(session) : this.inactiveStatus();
+    return session && !session.endedAt
+      ? this.toStatus(session)
+      : this.inactiveStatus();
   }
 
-  public async startForRoom(userId: string): Promise<StudyTimeStatusDto> {
-    const now = this.now();
+  public async startForCamera(
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
+    this.assertLiveKitIds(roomSid, participantSid, trackSid);
+    const now = this.validTime(occurredAt);
 
     return await this.runSerializable(async (tx) => {
       const member = await this.getMember(tx, userId, now);
-      const sessions = await this.getActiveSessions(tx, userId);
-      const session = await this.keepLatestSession(tx, sessions, now);
+      const existing = await tx.studySession.findUnique({
+        where: { liveKitCameraTrackSid: trackSid },
+        include: {
+          intervals: {
+            where: {
+              endedAt: null,
+              openSessionKey: { not: null },
+            },
+            orderBy: { startedAt: 'desc' },
+          },
+        },
+      });
 
-      if (session) {
-        const interval = await this.keepLatestInterval(tx, session, now);
-        if (interval) return this.toStatus(session);
+      // Webhooks may be delivered more than once. A published track maps to
+      // exactly one study session and must never be reopened after it ended.
+      if (existing) {
+        if (
+          existing.userId !== userId ||
+          existing.liveKitRoomSid !== roomSid ||
+          existing.liveKitParticipantSid !== participantSid
+        ) {
+          throw new ConflictException(
+            '카메라 연결 정보가 기존 공부 세션과 일치하지 않습니다.',
+          );
+        }
 
+        if (existing.endedAt || existing.openUserKey !== userId) {
+          return this.inactiveStatus();
+        }
+
+        const currentInterval = this.currentInterval(existing);
+        if (currentInterval) {
+          return this.toStatus(existing, currentInterval);
+        }
+
+        await this.closeOpenIntervalsForSession(tx, existing.id, now);
         const initial = await this.initialRoomState(tx, now);
         const createdInterval = await tx.studyInterval.create({
           data: {
-            sessionId: session.id,
+            sessionId: existing.id,
             userId,
             state: initial.state,
             source: initial.source,
             startedAt: now,
+            openSessionKey: existing.id,
           },
         });
 
-        return this.toStatus(session, createdInterval);
+        return this.toStatus(existing, createdInterval);
       }
+
+      // A new published camera track is a new verified study epoch. Close any
+      // keyed current row and any pre-key migration row before creating it.
+      const activeSessions = await tx.studySession.findMany({
+        where: {
+          userId,
+          OR: [{ endedAt: null }, { openUserKey: { not: null } }],
+        },
+        select: { id: true },
+      });
+      await this.closeSessions(
+        tx,
+        activeSessions.map((session) => session.id),
+        now,
+        StudySessionEndReason.DISCONNECTED,
+      );
 
       const initial = await this.initialRoomState(tx, now);
       const createdSession = await tx.studySession.create({
@@ -78,6 +134,10 @@ export class StudyTimeService {
           userId,
           branchId: member.branchId,
           startedAt: now,
+          liveKitRoomSid: roomSid,
+          liveKitParticipantSid: participantSid,
+          liveKitCameraTrackSid: trackSid,
+          openUserKey: userId,
         },
       });
       const createdInterval = await tx.studyInterval.create({
@@ -87,6 +147,7 @@ export class StudyTimeService {
           state: initial.state,
           source: initial.source,
           startedAt: now,
+          openSessionKey: createdSession.id,
         },
       });
 
@@ -110,33 +171,46 @@ export class StudyTimeService {
     );
   }
 
-  public async endForRoom(
+  public async endForCamera(
     userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
     reason: StudySessionEndReason,
+    occurredAt: Date = this.now(),
   ): Promise<StudyTimeStatusDto> {
-    const now = this.now();
+    this.assertLiveKitIds(roomSid, participantSid, trackSid);
+    const now = this.validTime(occurredAt);
 
     return await this.runSerializable(async (tx) => {
-      const sessions = await this.getActiveSessions(tx, userId);
-      if (sessions.length === 0) return this.inactiveStatus();
-
-      const sessionIds = sessions.map((session) => session.id);
-      await tx.studyInterval.updateMany({
-        where: { sessionId: { in: sessionIds }, endedAt: null },
-        data: { endedAt: now },
-      });
-      await tx.studySession.updateMany({
-        where: { id: { in: sessionIds }, endedAt: null },
-        data: { endedAt: now, endReason: reason },
+      const session = await tx.studySession.findUnique({
+        where: { liveKitCameraTrackSid: trackSid },
       });
 
-      return this.inactiveStatus();
+      // An old track-unpublished/participant-left event must not close the
+      // newer keyed session for the same user.
+      if (
+        !session ||
+        session.userId !== userId ||
+        session.liveKitRoomSid !== roomSid ||
+        session.liveKitParticipantSid !== participantSid ||
+        session.endedAt ||
+        session.openUserKey !== userId
+      ) {
+        return await this.statusForCurrent(tx, userId);
+      }
+
+      await this.closeSessions(tx, [session.id], now, reason);
+      return await this.statusForCurrent(tx, userId);
     });
   }
 
   public async applyScheduleState(state: StudyIntervalState): Promise<void> {
     const sessions = await this.prisma.studySession.findMany({
-      where: { endedAt: null },
+      where: {
+        endedAt: null,
+        openUserKey: { not: null },
+      },
       select: { userId: true },
       distinct: ['userId'],
     });
@@ -165,25 +239,19 @@ export class StudyTimeService {
 
     return await this.runSerializable(async (tx) => {
       await this.getMember(tx, userId, now);
-      const sessions = await this.getActiveSessions(tx, userId);
-      const session = await this.keepLatestSession(tx, sessions, now);
+      const session = await this.findCurrentSession(tx, userId);
       if (!session) {
         throw new BadRequestException(
           '작업장에 입장한 뒤 공부 상태를 변경할 수 있습니다.',
         );
       }
 
-      const currentInterval = await this.keepLatestInterval(tx, session, now);
+      const currentInterval = this.currentInterval(session);
       if (currentInterval?.state === nextState) {
-        return this.toStatus(session);
+        return this.toStatus(session, currentInterval);
       }
 
-      if (currentInterval) {
-        await tx.studyInterval.updateMany({
-          where: { sessionId: session.id, endedAt: null },
-          data: { endedAt: now },
-        });
-      }
+      await this.closeOpenIntervalsForSession(tx, session.id, now);
 
       const nextInterval = await tx.studyInterval.create({
         data: {
@@ -192,6 +260,7 @@ export class StudyTimeService {
           state: nextState,
           source,
           startedAt: now,
+          openSessionKey: session.id,
         },
       });
 
@@ -234,59 +303,115 @@ export class StudyTimeService {
     return member;
   }
 
-  private async getActiveSessions(
+  private async findCurrentSession(
     tx: Prisma.TransactionClient,
     userId: string,
-  ): Promise<ActiveStudySession[]> {
-    return await tx.studySession.findMany({
-      where: { userId, endedAt: null },
-      orderBy: { startedAt: 'desc' },
+  ): Promise<ActiveStudySession | null> {
+    const session = await tx.studySession.findUnique({
+      where: { openUserKey: userId },
       include: {
         intervals: {
-          where: { endedAt: null },
+          where: {
+            endedAt: null,
+            openSessionKey: { not: null },
+          },
           orderBy: { startedAt: 'desc' },
         },
       },
     });
+
+    return session && !session.endedAt ? session : null;
   }
 
-  private async keepLatestSession(
+  private async statusForCurrent(
     tx: Prisma.TransactionClient,
-    sessions: ActiveStudySession[],
+    userId: string,
+  ): Promise<StudyTimeStatusDto> {
+    const current = await this.findCurrentSession(tx, userId);
+    return current ? this.toStatus(current) : this.inactiveStatus();
+  }
+
+  private currentInterval(session: ActiveStudySession) {
+    return session.intervals.find(
+      (interval) => !interval.endedAt && interval.openSessionKey === session.id,
+    );
+  }
+
+  private async closeIntervals(
+    tx: Prisma.TransactionClient,
+    intervalIds: string[],
     now: Date,
-  ): Promise<ActiveStudySession | null> {
-    const current = sessions[0] ?? null;
-    const staleIds = sessions.slice(1).map((session) => session.id);
-    if (staleIds.length === 0) return current;
+  ): Promise<void> {
+    if (intervalIds.length === 0) return;
 
     await tx.studyInterval.updateMany({
-      where: { sessionId: { in: staleIds }, endedAt: null },
-      data: { endedAt: now },
+      where: { id: { in: intervalIds }, endedAt: null },
+      data: { endedAt: now, openSessionKey: null },
     });
-    await tx.studySession.updateMany({
-      where: { id: { in: staleIds }, endedAt: null },
-      data: {
-        endedAt: now,
-        endReason: StudySessionEndReason.DISCONNECTED,
+    await tx.studyInterval.updateMany({
+      where: {
+        id: { in: intervalIds },
+        openSessionKey: { not: null },
       },
+      data: { openSessionKey: null },
     });
-    return current;
   }
 
-  private async keepLatestInterval(
+  private async closeOpenIntervalsForSession(
     tx: Prisma.TransactionClient,
-    session: ActiveStudySession,
+    sessionId: string,
     now: Date,
-  ) {
-    const current = session.intervals[0];
-    const staleIds = session.intervals.slice(1).map((interval) => interval.id);
-    if (staleIds.length > 0) {
-      await tx.studyInterval.updateMany({
-        where: { id: { in: staleIds }, endedAt: null },
-        data: { endedAt: now },
-      });
-    }
-    return current;
+  ): Promise<void> {
+    const intervals = await tx.studyInterval.findMany({
+      where: {
+        sessionId,
+        OR: [{ endedAt: null }, { openSessionKey: { not: null } }],
+      },
+      select: { id: true },
+    });
+    await this.closeIntervals(
+      tx,
+      intervals.map((interval) => interval.id),
+      now,
+    );
+  }
+
+  private async closeSessions(
+    tx: Prisma.TransactionClient,
+    sessionIds: string[],
+    now: Date,
+    reason: StudySessionEndReason,
+  ): Promise<void> {
+    if (sessionIds.length === 0) return;
+
+    const intervals = await tx.studyInterval.findMany({
+      where: {
+        sessionId: { in: sessionIds },
+        OR: [{ endedAt: null }, { openSessionKey: { not: null } }],
+      },
+      select: { id: true },
+    });
+    await this.closeIntervals(
+      tx,
+      intervals.map((interval) => interval.id),
+      now,
+    );
+
+    await tx.studySession.updateMany({
+      where: { id: { in: sessionIds }, endedAt: null },
+      data: {
+        endedAt: now,
+        endReason: reason,
+        openUserKey: null,
+      },
+    });
+    await tx.studySession.updateMany({
+      where: {
+        id: { in: sessionIds },
+        openUserKey: { not: null },
+      },
+      data: { openUserKey: null },
+    });
   }
 
   private async initialRoomState(
@@ -343,7 +468,13 @@ export class StudyTimeService {
     },
   ): StudyTimeStatusDto {
     const currentInterval =
-      interval ?? ('intervals' in session ? session.intervals[0] : undefined);
+      interval ??
+      ('intervals' in session
+        ? session.intervals.find(
+            (candidate) =>
+              !candidate.endedAt && candidate.openSessionKey === session.id,
+          )
+        : undefined);
     return {
       active: true,
       sessionId: session.id,
@@ -369,6 +500,22 @@ export class StudyTimeService {
     return new Date();
   }
 
+  private validTime(value: Date): Date {
+    return Number.isFinite(value.getTime()) ? value : this.now();
+  }
+
+  private assertLiveKitIds(
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+  ): void {
+    if (!roomSid.trim() || !participantSid.trim() || !trackSid.trim()) {
+      throw new BadRequestException(
+        'LiveKit 참가자와 카메라 트랙 정보가 필요합니다.',
+      );
+    }
+  }
+
   private async runSerializable<T>(
     operation: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
@@ -380,7 +527,7 @@ export class StudyTimeService {
       } catch (error) {
         const retryable =
           error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034';
+          (error.code === 'P2002' || error.code === 'P2034');
         if (!retryable || attempt === SERIALIZABLE_ATTEMPTS - 1) {
           if (retryable) {
             throw new ConflictException(

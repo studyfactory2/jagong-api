@@ -81,14 +81,18 @@ export class CamSessionController {
     return await this.camSessionService.syncAttendance(userId, input.slot);
   }
 
-  @UseGuards(MembershipGuard)
+  @UseGuards(AuthGuard)
   @Post('leave')
   public async leave(
     @AuthUser('userId') userId: string,
     @Body() input: LeaveCamInput,
   ) {
     console.log('POST: leave');
-    return await this.camSessionService.leave(userId, input.slot);
+    return await this.camSessionService.leave(
+      userId,
+      input.participantSid,
+      input.slot,
+    );
   }
 
   @UseGuards(MembershipGuard)
