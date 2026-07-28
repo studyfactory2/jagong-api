@@ -15,6 +15,7 @@ import { MembershipModule } from './membership/membership.module';
 import { StorageModule } from './storage/storage.module';
 import { StudyPlanModule } from './study-plan/study-plan.module';
 import { PolicyModule } from './policy/policy.module';
+import { StudyTimeModule } from './study-time/study-time.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { PolicyModule } from './policy/policy.module';
     StorageModule,
     StudyPlanModule,
     PolicyModule,
+    StudyTimeModule,
   ],
 })
 export class ComponentsModule {}

@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { StudyIntervalState } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { StudyTimeService } from '../study-time/study-time.service';
 import { EventsGateway } from './events.gateway';
+
+const SEOUL_TIME_ZONE = 'Asia/Seoul';
 
 @Injectable()
 export class BellService {
@@ -10,12 +14,12 @@ export class BellService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsGateway,
+    private readonly studyTime: StudyTimeService,
   ) {}
 
-  // Fires at the top of every minute. Compares the clock to the timetable and
-  // rings the bell at period / break boundaries.
-  // NOTE: uses the SERVER's local time — make sure the server runs in KST
-  // (or set TZ=Asia/Seoul) so the bell matches the timetable.
+  // Fires at the top of every minute. Timetable values are Korea-local wall
+  // clock times, so compare them against an explicit Asia/Seoul clock rather
+  // than relying on the EC2 host time zone.
   @Cron(CronExpression.EVERY_MINUTE)
   public async tick(): Promise<void> {
     const now = new Date();
@@ -40,6 +44,9 @@ export class BellService {
 
       // Exactly at a slot's start → a period or a break begins
       if (t.startTime === hhmm) {
+        await this.studyTime.applyScheduleState(
+          t.isBreak ? StudyIntervalState.BREAK : StudyIntervalState.STUDY,
+        );
         const type = t.isBreak ? 'breakStart' : 'periodStart';
         this.events.broadcast('bell', {
           type,
@@ -53,8 +60,14 @@ export class BellService {
   }
 
   private toHHMM(d: Date): string {
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: SEOUL_TIME_ZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(d);
+    const hour = parts.find((part) => part.type === 'hour')?.value ?? '00';
+    const minute = parts.find((part) => part.type === 'minute')?.value ?? '00';
+    return `${hour}:${minute}`;
   }
 }

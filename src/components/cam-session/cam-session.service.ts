@@ -5,7 +5,13 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { AttendanceStatus, CamAlertStatus, Prisma, Role } from '@prisma/client';
+import {
+  AttendanceStatus,
+  CamAlertStatus,
+  Prisma,
+  Role,
+  StudySessionEndReason,
+} from '@prisma/client';
 import type { IncomingHttpHeaders } from 'http';
 import { PrismaService } from '../../database/prisma.service';
 import {
@@ -29,6 +35,7 @@ import {
   assertManagerCanAccessBranch,
   managerBranchScope,
 } from '../auth/branch-scope';
+import { StudyTimeService } from '../study-time/study-time.service';
 
 const ALLOWED_ALERT_TYPES = [
   'FACE_MISSING',
@@ -56,6 +63,7 @@ export class CamSessionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsGateway,
+    private readonly studyTime: StudyTimeService,
   ) {}
 
   // Local midnight — matches the @db.Date columns used for date.
@@ -120,6 +128,7 @@ export class CamSessionService {
       },
     });
 
+    await this.studyTime.startForRoom(userId);
     await this.markAttendanceIfStudySlot(userId, date, slot);
 
     // Push the live "joined the room" event to every manager's grid.
@@ -178,6 +187,7 @@ export class CamSessionService {
       where: { id: session.id },
       data: { leftAt: new Date() },
     });
+    await this.studyTime.endForRoom(userId, StudySessionEndReason.USER_LEFT);
 
     this.events.markNotWorking(userId);
     const branchId = await this.userBranchId(userId);
@@ -865,6 +875,7 @@ export class CamSessionService {
       },
     });
 
+    await this.studyTime.startForRoom(user.id);
     this.events.markWorking(user.id);
     this.events.emitToManagers('cam:join', session, user.branchId);
     this.events.emitToBranchMembers('cam:join', session, user.branchId);
@@ -900,6 +911,10 @@ export class CamSessionService {
     });
 
     if (!session || session.leftAt) {
+      await this.studyTime.endForRoom(
+        user.id,
+        StudySessionEndReason.DISCONNECTED,
+      );
       return {
         ok: true,
         ignored: true,
@@ -913,6 +928,10 @@ export class CamSessionService {
       where: { id: session.id },
       data: { leftAt: new Date() },
     });
+    await this.studyTime.endForRoom(
+      user.id,
+      StudySessionEndReason.DISCONNECTED,
+    );
 
     this.events.markNotWorking(user.id);
     this.events.emitToManagers(
@@ -980,6 +999,14 @@ export class CamSessionService {
       where: { id: { in: sessions.map((session) => session.id) } },
       data: { leftAt: now },
     });
+    await Promise.all(
+      sessions.map((session) =>
+        this.studyTime.endForRoom(
+          session.userId,
+          StudySessionEndReason.ROOM_FINISHED,
+        ),
+      ),
+    );
 
     for (const session of sessions) {
       this.events.markNotWorking(session.userId);
