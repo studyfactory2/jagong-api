@@ -94,6 +94,26 @@ enum AttendanceStatus {
   EXCUSED
 }
 
+enum StudyIntervalState {
+  STUDY
+  BREAK
+}
+
+enum StudyTransitionSource {
+  ROOM
+  SCHEDULE
+  MEMBER
+  ADMIN
+  SYSTEM
+}
+
+enum StudySessionEndReason {
+  USER_LEFT
+  DISCONNECTED
+  ROOM_FINISHED
+  ADMIN_CLOSED
+}
+
 model Branch {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -102,7 +122,8 @@ model Branch {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users User[]
+  users         User[]
+  studySessions StudySession[]
 }
 
 model User {
@@ -143,6 +164,8 @@ model User {
   policyConsents     PolicyConsent[]
   membershipGrants   MembershipGrant[] @relation("MembershipGrantUser")
   grantedMemberships MembershipGrant[] @relation("MembershipGrantAdmin")
+  studySessions      StudySession[]
+  studyIntervals     StudyInterval[]
 
   @@unique([name, branchId])
 }
@@ -242,6 +265,44 @@ model CamSession {
   alerts CamAlert[]
 
   @@unique([userId, date, slot])
+}
+
+model StudySession {
+  id        String                 @id @default(uuid())
+  userId    String
+  branchId  String?
+  startedAt DateTime
+  endedAt   DateTime?
+  endReason StudySessionEndReason?
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+
+  user      User            @relation(fields: [userId], references: [id])
+  branch    Branch?         @relation(fields: [branchId], references: [id])
+  intervals StudyInterval[]
+
+  @@index([userId, startedAt])
+  @@index([branchId, startedAt])
+  @@index([endedAt])
+}
+
+model StudyInterval {
+  id        String                @id @default(uuid())
+  sessionId String
+  userId    String
+  state     StudyIntervalState
+  source    StudyTransitionSource
+  startedAt DateTime
+  endedAt   DateTime?
+  createdAt DateTime              @default(now())
+  updatedAt DateTime              @updatedAt
+
+  session StudySession @relation(fields: [sessionId], references: [id])
+  user    User         @relation(fields: [userId], references: [id])
+
+  @@index([sessionId, startedAt])
+  @@index([userId, startedAt, endedAt])
+  @@index([state, startedAt])
 }
 
 model CamAlert {
