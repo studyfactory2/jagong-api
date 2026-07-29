@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { MembershipGrantType } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { GrantFreeTrialInput } from '../../libs/dto/membership/membership.input';
 
@@ -37,6 +38,7 @@ export class FreeTrialService {
       this.prisma.membershipGrant.create({
         data: {
           userId: input.userId,
+          type: MembershipGrantType.TRIAL,
           days: input.days,
           periodStart,
           periodEnd,

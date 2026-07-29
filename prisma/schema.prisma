@@ -128,6 +128,11 @@ enum StudyChallengeWeekStatus {
   FAILED
 }
 
+enum MembershipGrantType {
+  TRIAL
+  CHALLENGE_REWARD
+}
+
 model Branch {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -608,6 +613,7 @@ model Payment {
 model MembershipGrant {
   id          String    @id @default(uuid())
   userId      String
+  type        MembershipGrantType @default(TRIAL)
   days        Int
   periodStart DateTime
   periodEnd   DateTime
@@ -621,6 +627,7 @@ model MembershipGrant {
   grantedBy User? @relation("MembershipGrantAdmin", fields: [grantedById], references: [id])
 
   @@index([userId])
+  @@index([userId, type, cancelledAt, periodStart, periodEnd])
   @@index([periodStart, periodEnd])
   @@index([cancelledAt])
 }
