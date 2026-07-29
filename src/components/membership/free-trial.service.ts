@@ -5,54 +5,60 @@ import {
 } from '@nestjs/common';
 import { MembershipGrantType } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { runSerializableTransaction } from '../../database/serializable-transaction';
 import { GrantFreeTrialInput } from '../../libs/dto/membership/membership.input';
+import { setMembershipWindow } from './membership-window';
 
 @Injectable()
 export class FreeTrialService {
   constructor(private readonly prisma: PrismaService) {}
 
   public async grantFreeTrial(grantedById: string, input: GrantFreeTrialInput) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: input.userId },
-      select: { id: true, startDate: true, membershipEnd: true },
-    });
-    if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
-
     const selectedStart = input.startDate
       ? this.parseDateOnly(input.startDate)
       : this.startOfDay(new Date());
 
-    const hasLaterMembershipEnd = Boolean(
-      user.membershipEnd &&
-      user.membershipEnd.getTime() > selectedStart.getTime(),
+    return await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const user = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: { id: true, startDate: true, membershipEnd: true },
+        });
+        if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
+
+        const hasLaterMembershipEnd = Boolean(
+          user.membershipEnd &&
+          user.membershipEnd.getTime() > selectedStart.getTime(),
+        );
+        const periodStart =
+          hasLaterMembershipEnd && user.membershipEnd
+            ? user.membershipEnd
+            : selectedStart;
+        const periodEnd = this.addDays(periodStart, input.days);
+        const userStartDate =
+          hasLaterMembershipEnd && user.startDate
+            ? user.startDate
+            : periodStart;
+
+        const grant = await tx.membershipGrant.create({
+          data: {
+            userId: input.userId,
+            type: MembershipGrantType.TRIAL,
+            days: input.days,
+            periodStart,
+            periodEnd,
+            adminMemo: input.adminMemo ?? null,
+            grantedById,
+          },
+        });
+
+        await setMembershipWindow(tx, input.userId, userStartDate, periodEnd);
+
+        return grant;
+      },
+      '체험권 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
     );
-    const periodStart =
-      hasLaterMembershipEnd && user.membershipEnd
-        ? user.membershipEnd
-        : selectedStart;
-    const periodEnd = this.addDays(periodStart, input.days);
-    const userStartDate =
-      hasLaterMembershipEnd && user.startDate ? user.startDate : periodStart;
-
-    const [grant] = await this.prisma.$transaction([
-      this.prisma.membershipGrant.create({
-        data: {
-          userId: input.userId,
-          type: MembershipGrantType.TRIAL,
-          days: input.days,
-          periodStart,
-          periodEnd,
-          adminMemo: input.adminMemo ?? null,
-          grantedById,
-        },
-      }),
-      this.prisma.user.update({
-        where: { id: input.userId },
-        data: { startDate: { set: userStartDate }, membershipEnd: periodEnd },
-      }),
-    ]);
-
-    return grant;
   }
 
   private parseDateOnly(value: string): Date {

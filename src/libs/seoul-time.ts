@@ -40,6 +40,11 @@ export function seoulDateOnly(date: Date = new Date()): Date {
   return new Date(Date.UTC(year, month - 1, day));
 }
 
+export function startOfSeoulDay(date: Date = new Date()): Date {
+  const { year, month, day } = seoulClockParts(date);
+  return new Date(Date.UTC(year, month - 1, day) - SEOUL_UTC_OFFSET_MS);
+}
+
 export function firstSeoulMondayOnOrAfter(date: Date): Date {
   const { year, month, day } = seoulClockParts(date);
   const calendarDay = new Date(Date.UTC(year, month - 1, day));

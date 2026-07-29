@@ -131,6 +131,7 @@ enum StudyChallengeWeekStatus {
 enum MembershipGrantType {
   TRIAL
   CHALLENGE_REWARD
+  CHALLENGE_EXTENSION
 }
 
 model Branch {
@@ -338,22 +339,29 @@ model StudyInterval {
 }
 
 model StudyChallenge {
-  id                  String               @id @default(uuid())
-  userId              String
-  startsAt            DateTime
-  endsAtExclusive     DateTime
-  requiredWeeks       Int                  @default(4)
-  weeklyTargetSeconds Int                  @default(216000)
-  status              StudyChallengeStatus @default(SCHEDULED)
-  finalizedAt         DateTime?
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
+  id                   String               @id @default(uuid())
+  userId               String
+  eligibilityPaymentId String?
+  eligibilityGrantId   String?              @unique
+  startsAt             DateTime
+  endsAtExclusive      DateTime
+  requiredWeeks        Int                  @default(4)
+  weeklyTargetSeconds  Int                  @default(216000)
+  status               StudyChallengeStatus @default(SCHEDULED)
+  finalizedAt          DateTime?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
-  user  User                 @relation(fields: [userId], references: [id])
-  weeks StudyChallengeWeek[]
+  user               User                 @relation(fields: [userId], references: [id])
+  eligibilityPayment Payment?             @relation("StudyChallengeEligibilityPayment", fields: [eligibilityPaymentId], references: [id], onDelete: Restrict)
+  eligibilityGrant   MembershipGrant?     @relation("StudyChallengeEligibilityGrant", fields: [eligibilityGrantId], references: [id], onDelete: Restrict)
+  weeks              StudyChallengeWeek[]
+  membershipGrants   MembershipGrant[]    @relation("StudyChallengeGeneratedGrants")
 
   @@unique([userId, startsAt])
   @@index([userId, status])
+  @@index([eligibilityPaymentId])
+  @@index([eligibilityGrantId])
   @@index([status, startsAt])
   @@index([status, endsAtExclusive])
 }
@@ -603,29 +611,34 @@ model Payment {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  user         User?         @relation(fields: [userId], references: [id])
-  consultation Consultation? @relation(fields: [consultationId], references: [id])
+  user            User?            @relation(fields: [userId], references: [id])
+  consultation    Consultation?    @relation(fields: [consultationId], references: [id])
+  studyChallenges StudyChallenge[] @relation("StudyChallengeEligibilityPayment")
 
   @@index([userId])
   @@index([consultationId])
 }
 
 model MembershipGrant {
-  id          String    @id @default(uuid())
-  userId      String
-  type        MembershipGrantType @default(TRIAL)
-  days        Int
-  periodStart DateTime
-  periodEnd   DateTime
-  adminMemo   String?
-  grantedById String?
-  cancelledAt DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id                String              @id @default(uuid())
+  userId            String
+  type              MembershipGrantType @default(TRIAL)
+  days              Int
+  periodStart       DateTime
+  periodEnd         DateTime
+  adminMemo         String?
+  grantedById       String?
+  sourceChallengeId String?
+  cancelledAt       DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
 
-  user      User  @relation("MembershipGrantUser", fields: [userId], references: [id])
-  grantedBy User? @relation("MembershipGrantAdmin", fields: [grantedById], references: [id])
+  user                   User            @relation("MembershipGrantUser", fields: [userId], references: [id])
+  grantedBy              User?           @relation("MembershipGrantAdmin", fields: [grantedById], references: [id])
+  sourceChallenge        StudyChallenge? @relation("StudyChallengeGeneratedGrants", fields: [sourceChallengeId], references: [id], onDelete: Restrict)
+  eligibleStudyChallenge StudyChallenge? @relation("StudyChallengeEligibilityGrant")
 
+  @@unique([sourceChallengeId, type])
   @@index([userId])
   @@index([userId, type, cancelledAt, periodStart, periodEnd])
   @@index([periodStart, periodEnd])
