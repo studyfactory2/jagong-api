@@ -114,6 +114,20 @@ enum StudySessionEndReason {
   ADMIN_CLOSED
 }
 
+enum StudyChallengeStatus {
+  SCHEDULED
+  ACTIVE
+  PASSED
+  FAILED
+  CANCELLED
+}
+
+enum StudyChallengeWeekStatus {
+  PENDING
+  PASSED
+  FAILED
+}
+
 model Branch {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -166,6 +180,7 @@ model User {
   grantedMemberships MembershipGrant[] @relation("MembershipGrantAdmin")
   studySessions      StudySession[]
   studyIntervals     StudyInterval[]
+  studyChallenges    StudyChallenge[]
 
   @@unique([name, branchId])
 }
@@ -315,6 +330,46 @@ model StudyInterval {
   @@index([sessionId, startedAt])
   @@index([userId, startedAt, endedAt])
   @@index([state, startedAt])
+}
+
+model StudyChallenge {
+  id                  String               @id @default(uuid())
+  userId              String
+  startsAt            DateTime
+  endsAtExclusive     DateTime
+  requiredWeeks       Int                  @default(4)
+  weeklyTargetSeconds Int                  @default(216000)
+  status              StudyChallengeStatus @default(SCHEDULED)
+  finalizedAt         DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  user  User                 @relation(fields: [userId], references: [id])
+  weeks StudyChallengeWeek[]
+
+  @@unique([userId, startsAt])
+  @@index([userId, status])
+  @@index([status, startsAt])
+  @@index([status, endsAtExclusive])
+}
+
+model StudyChallengeWeek {
+  id              String                   @id @default(uuid())
+  challengeId     String
+  weekNumber      Int
+  startsAt        DateTime
+  endsAtExclusive DateTime
+  studySeconds    Int                      @default(0)
+  status          StudyChallengeWeekStatus @default(PENDING)
+  finalizedAt     DateTime?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  challenge StudyChallenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, weekNumber])
+  @@unique([challengeId, startsAt])
+  @@index([status, endsAtExclusive])
 }
 
 model CamAlert {
