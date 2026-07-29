@@ -16,6 +16,7 @@ import { StorageModule } from './storage/storage.module';
 import { StudyPlanModule } from './study-plan/study-plan.module';
 import { PolicyModule } from './policy/policy.module';
 import { StudyTimeModule } from './study-time/study-time.module';
+import { StudyChallengeModule } from './study-challenge/study-challenge.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { StudyTimeModule } from './study-time/study-time.module';
     StudyPlanModule,
     PolicyModule,
     StudyTimeModule,
+    StudyChallengeModule,
   ],
 })
 export class ComponentsModule {}

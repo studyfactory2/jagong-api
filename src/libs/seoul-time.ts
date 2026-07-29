@@ -1,5 +1,7 @@
 export const SEOUL_TIME_ZONE = 'Asia/Seoul';
 
+const SEOUL_UTC_OFFSET_MS = 9 * 60 * 60 * 1000;
+
 type SeoulClockParts = {
   year: number;
   month: number;
@@ -36,6 +38,16 @@ export function seoulClockParts(date: Date = new Date()): SeoulClockParts {
 export function seoulDateOnly(date: Date = new Date()): Date {
   const { year, month, day } = seoulClockParts(date);
   return new Date(Date.UTC(year, month - 1, day));
+}
+
+export function firstSeoulMondayOnOrAfter(date: Date): Date {
+  const { year, month, day } = seoulClockParts(date);
+  const calendarDay = new Date(Date.UTC(year, month - 1, day));
+  const daysUntilMonday = (8 - calendarDay.getUTCDay()) % 7;
+
+  return new Date(
+    Date.UTC(year, month - 1, day + daysUntilMonday) - SEOUL_UTC_OFFSET_MS,
+  );
 }
 
 export function minuteInSeoul(date: Date = new Date()): number {
