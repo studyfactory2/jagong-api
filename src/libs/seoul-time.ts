@@ -45,6 +45,52 @@ export function startOfSeoulDay(date: Date = new Date()): Date {
   return new Date(Date.UTC(year, month - 1, day) - SEOUL_UTC_OFFSET_MS);
 }
 
+export function parseSeoulDateOnly(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.slice(0, 10));
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendarDay = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    Number.isNaN(calendarDay.getTime()) ||
+    calendarDay.getUTCFullYear() !== year ||
+    calendarDay.getUTCMonth() !== month - 1 ||
+    calendarDay.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return new Date(calendarDay.getTime() - SEOUL_UTC_OFFSET_MS);
+}
+
+export function addSeoulDays(date: Date, days: number): Date {
+  const { year, month, day } = seoulClockParts(date);
+  return new Date(Date.UTC(year, month - 1, day + days) - SEOUL_UTC_OFFSET_MS);
+}
+
+export function addSeoulMonths(date: Date, months: number): Date {
+  const { year, month, day } = seoulClockParts(date);
+  const targetMonth = new Date(Date.UTC(year, month - 1 + months, 1));
+  const targetYear = targetMonth.getUTCFullYear();
+  const targetMonthIndex = targetMonth.getUTCMonth();
+  const lastDay = new Date(
+    Date.UTC(targetYear, targetMonthIndex + 1, 0),
+  ).getUTCDate();
+
+  if (day > lastDay) {
+    return new Date(
+      Date.UTC(targetYear, targetMonthIndex + 1, 1) - SEOUL_UTC_OFFSET_MS,
+    );
+  }
+
+  return new Date(
+    Date.UTC(targetYear, targetMonthIndex, day) - SEOUL_UTC_OFFSET_MS,
+  );
+}
+
 export function firstSeoulMondayOnOrAfter(date: Date): Date {
   const { year, month, day } = seoulClockParts(date);
   const calendarDay = new Date(Date.UTC(year, month - 1, day));

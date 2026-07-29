@@ -28,6 +28,7 @@ import {
   pagination,
 } from '../../libs/dto/common/pagination';
 import { managerBranchScope } from '../auth/branch-scope';
+import { startOfSeoulDay } from '../../libs/seoul-time';
 
 type LoginThrottleEntry = {
   attempts: number;
@@ -51,11 +52,21 @@ export class UsersService {
   ) {}
 
   // One place to strip the password hash before returning a user.
-  private excludePassword<T extends { password: string }>(
-    user: T,
-  ): Omit<T, 'password'> {
+  private excludePassword<
+    T extends {
+      password: string;
+      startDate?: Date | null;
+      membershipEnd?: Date | null;
+    },
+  >(user: T): Omit<T, 'password'> {
     const { password: _password, ...rest } = user;
-    return rest;
+    return {
+      ...rest,
+      ...(user.startDate ? { startDate: startOfSeoulDay(user.startDate) } : {}),
+      ...(user.membershipEnd
+        ? { membershipEnd: startOfSeoulDay(user.membershipEnd) }
+        : {}),
+    };
   }
 
   private normalizePhone(phone?: string | null): string {

@@ -29,7 +29,7 @@ import {
   CamTokenDto,
   CamRoomMemberDto,
 } from '../../libs/dto/cam-session/cam-session';
-import { seoulDateOnly } from '../../libs/seoul-time';
+import { seoulDateOnly, startOfSeoulDay } from '../../libs/seoul-time';
 import { EventsGateway } from '../realtime/events.gateway';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import {
@@ -530,11 +530,12 @@ export class CamSessionService {
 
     if (!isManager) {
       const now = new Date();
+      const startDate = user.startDate ? startOfSeoulDay(user.startDate) : null;
+      const membershipEnd = user.membershipEnd
+        ? startOfSeoulDay(user.membershipEnd)
+        : null;
       const active =
-        user.startDate &&
-        user.membershipEnd &&
-        user.startDate <= now &&
-        user.membershipEnd > now;
+        startDate && membershipEnd && startDate <= now && membershipEnd > now;
       if (!active) {
         throw new ForbiddenException('이용 시작일부터 입장할 수 있습니다.');
       }
@@ -1837,12 +1838,16 @@ export class CamSessionService {
 
     if (requireEligibleMembership) {
       const now = new Date();
+      const startDate = user.startDate ? startOfSeoulDay(user.startDate) : null;
+      const membershipEnd = user.membershipEnd
+        ? startOfSeoulDay(user.membershipEnd)
+        : null;
       if (
         !user.isActive ||
-        !user.startDate ||
-        user.startDate > now ||
-        !user.membershipEnd ||
-        user.membershipEnd <= now
+        !startDate ||
+        startDate > now ||
+        !membershipEnd ||
+        membershipEnd <= now
       ) {
         return null;
       }

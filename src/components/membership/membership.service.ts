@@ -31,6 +31,13 @@ import {
   PortOneWebhookInput,
 } from '../../libs/dto/membership/membership.input';
 import { paginated, pagination } from '../../libs/dto/common/pagination';
+import {
+  addSeoulDays,
+  addSeoulMonths,
+  parseSeoulDateOnly,
+  SEOUL_TIME_ZONE,
+  startOfSeoulDay,
+} from '../../libs/seoul-time';
 import { setMembershipWindow } from './membership-window';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
@@ -77,8 +84,8 @@ export class MembershipService {
     if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
 
     const now = new Date();
-    const start = user.startDate;
-    const end = user.membershipEnd;
+    const start = user.startDate ? startOfSeoulDay(user.startDate) : null;
+    const end = user.membershipEnd ? startOfSeoulDay(user.membershipEnd) : null;
     const daysLeft = end
       ? Math.max(0, Math.ceil((end.getTime() - now.getTime()) / DAY_MS))
       : null;
@@ -707,15 +714,18 @@ export class MembershipService {
 
   // ════════════ 만료 알림 CRON (매일 09:00 · D-5 / D-3 / D-1 / 당일) ════════════
 
-  @Cron('0 9 * * *')
+  @Cron('0 9 * * *', { timeZone: SEOUL_TIME_ZONE })
   public async notifyExpiring() {
     console.log('cron: notify expiring memberships');
     for (const d of [5, 3, 1, 0]) {
-      const start = this.startOfDay(this.addDays(new Date(), d));
-      const end = this.endOfDay(start);
+      const membershipEndStart = addSeoulDays(startOfSeoulDay(), d + 1);
+      const membershipEndEnd = addSeoulDays(membershipEndStart, 1);
 
       const users = await this.prisma.user.findMany({
-        where: { membershipEnd: { gte: start, lte: end }, isActive: true },
+        where: {
+          membershipEnd: { gte: membershipEndStart, lt: membershipEndEnd },
+          isActive: true,
+        },
         select: { id: true },
       });
 
@@ -1050,17 +1060,17 @@ export class MembershipService {
     });
     if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
 
-    const preferredStart = this.startOfDay(selectedStart ?? new Date());
+    const preferredStart = startOfSeoulDay(selectedStart ?? new Date());
+    const membershipEnd = user.membershipEnd
+      ? startOfSeoulDay(user.membershipEnd)
+      : null;
+    const startDate = user.startDate ? startOfSeoulDay(user.startDate) : null;
     const hasLaterMembershipEnd = Boolean(
-      user.membershipEnd &&
-      user.membershipEnd.getTime() > preferredStart.getTime(),
+      membershipEnd && membershipEnd.getTime() > preferredStart.getTime(),
     );
     const base =
-      hasLaterMembershipEnd && user.membershipEnd
-        ? user.membershipEnd
-        : preferredStart;
-    const userStartDate =
-      hasLaterMembershipEnd && user.startDate ? user.startDate : base;
+      hasLaterMembershipEnd && membershipEnd ? membershipEnd : preferredStart;
+    const userStartDate = hasLaterMembershipEnd && startDate ? startDate : base;
 
     return {
       periodStart: base,
@@ -1072,8 +1082,8 @@ export class MembershipService {
   private parseStartDate(value: string): Date {
     const start = this.parseDateOnly(value);
 
-    const today = this.startOfDay(new Date());
-    const max = this.addDays(today, 30);
+    const today = startOfSeoulDay();
+    const max = addSeoulDays(today, 30);
     if (start < today) {
       throw new BadRequestException('시작일은 오늘 이후로 선택해주세요.');
     }
@@ -1091,26 +1101,12 @@ export class MembershipService {
   }
 
   private parseDateOnly(value: string): Date {
-    const datePart = value.slice(0, 10);
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart);
-    if (!match) {
+    const start = parseSeoulDateOnly(value);
+    if (!start) {
       throw new BadRequestException('시작일 형식이 올바르지 않습니다.');
     }
 
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    const start = new Date(year, month - 1, day);
-    if (
-      Number.isNaN(start.getTime()) ||
-      start.getFullYear() !== year ||
-      start.getMonth() !== month - 1 ||
-      start.getDate() !== day
-    ) {
-      throw new BadRequestException('시작일 형식이 올바르지 않습니다.');
-    }
-
-    return this.startOfDay(start);
+    return start;
   }
 
   private async rebuildMembershipWindow(
@@ -1137,12 +1133,22 @@ export class MembershipService {
       }),
     ]);
 
-    const segments = [...paid, ...grants].sort((a, b) => {
-      const startDiff =
-        (a.periodStart?.getTime() ?? 0) - (b.periodStart?.getTime() ?? 0);
-      if (startDiff !== 0) return startDiff;
-      return a.createdAt.getTime() - b.createdAt.getTime();
-    });
+    const segments = [...paid, ...grants]
+      .map((segment) => ({
+        ...segment,
+        periodStart: segment.periodStart
+          ? startOfSeoulDay(segment.periodStart)
+          : null,
+        periodEnd: segment.periodEnd
+          ? startOfSeoulDay(segment.periodEnd)
+          : null,
+      }))
+      .sort((a, b) => {
+        const startDiff =
+          (a.periodStart?.getTime() ?? 0) - (b.periodStart?.getTime() ?? 0);
+        if (startDiff !== 0) return startDiff;
+        return a.createdAt.getTime() - b.createdAt.getTime();
+      });
 
     const current = segments.find(
       (p) =>
@@ -1172,7 +1178,9 @@ export class MembershipService {
     periodEnd: Date | null,
   ): RefundCalculation {
     const now = new Date();
-    if (!periodStart || !periodEnd || now <= periodStart) {
+    const normalizedStart = periodStart ? startOfSeoulDay(periodStart) : null;
+    const normalizedEnd = periodEnd ? startOfSeoulDay(periodEnd) : null;
+    if (!normalizedStart || !normalizedEnd || now <= normalizedStart) {
       return {
         amount,
         refundUsedDays: 0,
@@ -1181,13 +1189,10 @@ export class MembershipService {
       };
     }
 
-    const effectiveEnd = periodEnd < now ? periodEnd : now;
+    const effectiveEnd = normalizedEnd < now ? normalizedEnd : now;
     const usedDays = Math.max(
       0,
-      Math.ceil(
-        (effectiveEnd.getTime() - this.startOfDay(periodStart).getTime()) /
-          DAY_MS,
-      ),
+      Math.ceil((effectiveEnd.getTime() - normalizedStart.getTime()) / DAY_MS),
     );
     const charge = Math.min(
       amount,
@@ -1240,34 +1245,7 @@ export class MembershipService {
     return false;
   }
 
-  private addDays(date: Date, days: number): Date {
-    const d = new Date(date);
-    d.setDate(d.getDate() + days);
-    return d;
-  }
   private addMembershipMonths(date: Date, months: number): Date {
-    const start = this.startOfDay(date);
-    const targetMonth = start.getMonth() + months;
-    const day = start.getDate();
-    const lastDay = this.daysInMonth(start.getFullYear(), targetMonth);
-
-    if (day > lastDay) {
-      return this.startOfDay(new Date(start.getFullYear(), targetMonth + 1, 1));
-    }
-
-    return this.startOfDay(new Date(start.getFullYear(), targetMonth, day));
-  }
-  private daysInMonth(year: number, monthIndex: number): number {
-    return new Date(year, monthIndex + 1, 0).getDate();
-  }
-  private startOfDay(date: Date): Date {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }
-  private endOfDay(date: Date): Date {
-    const d = new Date(date);
-    d.setHours(23, 59, 59, 999);
-    return d;
+    return addSeoulMonths(date, months);
   }
 }

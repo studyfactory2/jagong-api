@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { AuthService } from '../auth.service';
 
 @Injectable()
@@ -55,11 +56,17 @@ export class MembershipGuard implements CanActivate {
     }
 
     const now = Date.now();
-    if (!user.startDate || user.startDate.getTime() > now) {
+    const startDate = user.startDate
+      ? startOfSeoulDay(user.startDate).getTime()
+      : null;
+    const membershipEnd = user.membershipEnd
+      ? startOfSeoulDay(user.membershipEnd).getTime()
+      : null;
+    if (startDate === null || startDate > now) {
       throw new ForbiddenException('이용 시작일부터 이용할 수 있습니다.');
     }
 
-    if (!user.membershipEnd || user.membershipEnd.getTime() <= now) {
+    if (membershipEnd === null || membershipEnd <= now) {
       throw new ForbiddenException('이용권 결제 후 이용할 수 있습니다.');
     }
 

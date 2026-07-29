@@ -14,7 +14,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { StudyTimeStatusDto } from '../../libs/dto/study-time/study-time';
-import { minuteInSeoul } from '../../libs/seoul-time';
+import { minuteInSeoul, startOfSeoulDay } from '../../libs/seoul-time';
 
 const SERIALIZABLE_ATTEMPTS = 3;
 
@@ -290,12 +290,18 @@ export class StudyTimeService {
         '활성 회원만 공부시간을 기록할 수 있습니다.',
       );
     }
-    if (!member.startDate || member.startDate > now) {
+    const startDate = member.startDate
+      ? startOfSeoulDay(member.startDate)
+      : null;
+    const membershipEnd = member.membershipEnd
+      ? startOfSeoulDay(member.membershipEnd)
+      : null;
+    if (!startDate || startDate > now) {
       throw new BadRequestException(
         '이용 시작일부터 공부시간을 기록할 수 있습니다.',
       );
     }
-    if (!member.membershipEnd || member.membershipEnd <= now) {
+    if (!membershipEnd || membershipEnd <= now) {
       throw new BadRequestException(
         '이용권 기간에만 공부시간을 기록할 수 있습니다.',
       );

@@ -21,6 +21,7 @@ export class UserDto {
   notes?: string | null;
   isActive: boolean;
   startDate?: Date | null;
+  membershipEnd?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
