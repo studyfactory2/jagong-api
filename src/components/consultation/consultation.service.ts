@@ -184,7 +184,7 @@ export class ConsultationService {
           feedback: true,
           payments: {
             orderBy: { createdAt: 'desc' },
-            take: 1,
+            take: 10,
           },
         },
         orderBy: { createdAt: 'desc' },

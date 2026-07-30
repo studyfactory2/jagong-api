@@ -24,6 +24,7 @@ import { Role } from '@prisma/client';
 import {
   CheckoutInput,
   ConsultationCheckoutInput,
+  ReplaceConsultationCheckoutInput,
   ConfirmPaymentInput,
   ManualPaymentInput,
   GrantFreeTrialInput,
@@ -135,6 +136,17 @@ export class MembershipController {
   ) {
     console.log('POST: createConsultationCheckout');
     return await this.membershipService.createConsultationCheckout(id, input);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('consultations/:id/checkout/replace')
+  public async replaceConsultationCheckout(
+    @Param('id') id: string,
+    @Body() input: ReplaceConsultationCheckoutInput,
+  ) {
+    console.log('POST: replaceConsultationCheckout');
+    return await this.membershipService.replaceConsultationCheckout(id, input);
   }
 
   @Roles(Role.ADMIN)

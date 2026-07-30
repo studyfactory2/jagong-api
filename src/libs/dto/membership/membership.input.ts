@@ -27,6 +27,12 @@ export class ConsultationCheckoutInput {
   startDate: string;
 }
 
+export class ReplaceConsultationCheckoutInput extends ConsultationCheckoutInput {
+  @IsString()
+  @IsUUID()
+  paymentId: string;
+}
+
 export class ConfirmPaymentInput {
   @IsString()
   @IsUUID()

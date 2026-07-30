@@ -78,6 +78,7 @@ enum PaymentStatus {
   PAID
   FAILED
   CANCELLED
+  SUPERSEDED
   REFUNDED
 }
 
@@ -604,6 +605,9 @@ model Payment {
   paidAt            DateTime?
   checkoutIssuedAt  DateTime?
   checkoutExpiresAt DateTime?
+  supersededAt      DateTime?
+  supersededById    String?       @unique
+  reviewRequiredAt  DateTime?
   adminMemo         String?
   confirmedById     String?
   refundAmount      Int?
@@ -616,6 +620,8 @@ model Payment {
   user            User?            @relation(fields: [userId], references: [id])
   consultation    Consultation?    @relation(fields: [consultationId], references: [id])
   studyChallenges StudyChallenge[] @relation("StudyChallengeEligibilityPayment")
+  supersededBy    Payment?         @relation("PaymentSupersession", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes      Payment?         @relation("PaymentSupersession")
 
   @@index([userId])
   @@index([consultationId])
