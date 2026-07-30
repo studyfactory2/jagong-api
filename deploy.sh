@@ -4,6 +4,82 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/home/ec2-user/jagong-api}"
 BRANCH="${DEPLOY_BRANCH:-master}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
+API_STOPPED=false
+API_REPLACED=false
+MIGRATIONS_STARTED=false
+MIGRATIONS_COMPLETE=false
+PREVIOUS_API_IMAGE_ID=""
+PREVIOUS_API_IMAGE_REF=""
+
+wait_for_api_health() {
+  local attempt
+  local container_id
+  local health_status
+
+  container_id="$(docker compose -f "$COMPOSE_FILE" ps -q api)"
+  if [ -z "$container_id" ]; then
+    echo "The new API container was not created." >&2
+    return 1
+  fi
+
+  for ((attempt = 1; attempt <= 30; attempt += 1)); do
+    if ! health_status="$(
+      docker inspect \
+        --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
+        "$container_id"
+    )"; then
+      echo "The new API container could not be inspected." >&2
+      return 1
+    fi
+
+    case "$health_status" in
+      healthy)
+        echo "The new API container is healthy."
+        return 0
+        ;;
+      unhealthy | exited | dead)
+        echo "The new API container entered state: $health_status" >&2
+        return 1
+        ;;
+    esac
+
+    sleep 5
+  done
+
+  echo "The new API container did not become healthy within 150 seconds." >&2
+  return 1
+}
+
+restart_previous_api_on_failure() {
+  local exit_code=$?
+  trap - EXIT
+
+  if [ "$API_STOPPED" = "true" ]; then
+    if [ "$MIGRATIONS_STARTED" = "true" ] && [ "$MIGRATIONS_COMPLETE" != "true" ]; then
+      echo "CRITICAL: migration execution did not complete. The API remains stopped to prevent writes against a partially migrated schema." >&2
+      echo "Inspect 'npx prisma migrate status' and recover the database before restarting the API." >&2
+    elif [ "$API_REPLACED" = "true" ]; then
+      echo "Deploy failed after replacing the API; restoring the previous image."
+      if [ -z "$PREVIOUS_API_IMAGE_ID" ] || [ -z "$PREVIOUS_API_IMAGE_REF" ]; then
+        echo "CRITICAL: no previous API image was captured. Manual recovery is required." >&2
+      elif ! docker image tag "$PREVIOUS_API_IMAGE_ID" "$PREVIOUS_API_IMAGE_REF" || \
+        ! docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate api; then
+        echo "CRITICAL: the previous API image could not be restored. Manual recovery is required." >&2
+      else
+        echo "The previous API image was restored."
+      fi
+    else
+      echo "Deploy failed while the API was stopped; restarting the previous API container."
+      if ! docker compose -f "$COMPOSE_FILE" start api; then
+        echo "CRITICAL: the previous API container could not be restarted. Manual recovery is required." >&2
+      fi
+    fi
+  fi
+
+  exit "$exit_code"
+}
+
+trap restart_previous_api_on_failure EXIT
 
 cd "$APP_DIR"
 
@@ -11,12 +87,33 @@ git fetch origin "$BRANCH"
 git checkout "$BRANCH"
 git pull --ff-only origin "$BRANCH"
 
+previous_api_container_id="$(docker compose -f "$COMPOSE_FILE" ps -q api)"
+if [ -n "$previous_api_container_id" ]; then
+  PREVIOUS_API_IMAGE_ID="$(docker inspect --format '{{.Image}}' "$previous_api_container_id")"
+  PREVIOUS_API_IMAGE_REF="$(docker inspect --format '{{.Config.Image}}' "$previous_api_container_id")"
+fi
+
 docker compose -f "$COMPOSE_FILE" build api
+
+echo "Stopping the API for the database migration."
+API_STOPPED=true
+docker compose -f "$COMPOSE_FILE" stop -t 30 api
+
+MIGRATIONS_STARTED=true
 docker compose -f "$COMPOSE_FILE" run --rm api npx prisma migrate deploy
+MIGRATIONS_COMPLETE=true
 
 if [ "${RUN_SEED:-false}" = "true" ]; then
   docker compose -f "$COMPOSE_FILE" run --rm api npm run seed:prod
 fi
+
+API_REPLACED=true
+docker compose -f "$COMPOSE_FILE" up -d --no-deps api
+wait_for_api_health
+
+API_STOPPED=false
+API_REPLACED=false
+trap - EXIT
 
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 docker compose -f "$COMPOSE_FILE" ps
