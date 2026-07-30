@@ -131,22 +131,32 @@ export class MembershipController {
   @UseGuards(RolesGuard)
   @Post('consultations/:id/checkout')
   public async createConsultationCheckout(
+    @AuthUser('userId') adminId: string,
     @Param('id') id: string,
     @Body() input: ConsultationCheckoutInput,
   ) {
     console.log('POST: createConsultationCheckout');
-    return await this.membershipService.createConsultationCheckout(id, input);
+    return await this.membershipService.createConsultationCheckout(
+      adminId,
+      id,
+      input,
+    );
   }
 
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('consultations/:id/checkout/replace')
   public async replaceConsultationCheckout(
+    @AuthUser('userId') adminId: string,
     @Param('id') id: string,
     @Body() input: ReplaceConsultationCheckoutInput,
   ) {
     console.log('POST: replaceConsultationCheckout');
-    return await this.membershipService.replaceConsultationCheckout(id, input);
+    return await this.membershipService.replaceConsultationCheckout(
+      adminId,
+      id,
+      input,
+    );
   }
 
   @Roles(Role.ADMIN)

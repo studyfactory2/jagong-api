@@ -22,7 +22,7 @@ import { StorageService } from '../storage/storage.service';
 import { PaymentGatewayService } from './payments-gateway.service';
 import {
   PLANS,
-  NORMAL_MONTHLY_PRICE,
+  CURRENT_REFUND_MONTHLY_BASE,
   DAY_MS,
 } from '../../libs/dto/membership/plans';
 import {
@@ -52,6 +52,17 @@ type RefundCalculation = {
   refundAmount: number;
   refundCharge: number;
   refundUsedDays: number;
+};
+type PaymentPricing = {
+  amount: number;
+  discountAmount: number;
+  discountReason: string | null;
+  discountedById: string | null;
+  refundMonthlyBase: number;
+};
+type DiscountRequest = {
+  discountAmount?: number;
+  discountReason?: string;
 };
 type MembershipWindowSegment = {
   periodStart: Date | null;
@@ -135,12 +146,13 @@ export class MembershipService {
     console.log('checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
+    const pricing = this.paymentPricing(plan);
 
     const payment = await this.prisma.payment.create({
       data: {
         userId,
         planMonths: plan.months,
-        amount: plan.total,
+        ...pricing,
         method: 'CARD',
         status: 'PENDING',
       },
@@ -367,12 +379,14 @@ export class MembershipService {
   // ════════════ ADMIN ════════════
 
   public async createConsultationCheckout(
+    adminId: string,
     consultationId: string,
     input: ConsultationCheckoutInput,
   ) {
     console.log('create consultation checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
+    const pricing = this.paymentPricing(plan, input, adminId);
 
     const consultation = await this.prisma.consultation.findUnique({
       where: { id: consultationId },
@@ -413,7 +427,7 @@ export class MembershipService {
         if (pending) {
           this.assertSameConsultationCheckoutTerms(pending, {
             planMonths: plan.months,
-            amount: plan.total,
+            ...pricing,
             periodStart,
             periodEnd,
           });
@@ -456,7 +470,7 @@ export class MembershipService {
             data: {
               consultationId,
               planMonths: plan.months,
-              amount: plan.total,
+              ...pricing,
               method: 'CARD',
               status: 'PENDING',
               periodStart,
@@ -469,6 +483,8 @@ export class MembershipService {
 
         return {
           paymentId: payment.id,
+          standardAmount: payment.amount + payment.discountAmount,
+          discountAmount: payment.discountAmount,
           amount: payment.amount,
           planMonths: payment.planMonths,
           periodStart: payment.periodStart,
@@ -483,12 +499,14 @@ export class MembershipService {
   }
 
   public async replaceConsultationCheckout(
+    adminId: string,
     consultationId: string,
     input: ReplaceConsultationCheckoutInput,
   ) {
     console.log('replace consultation checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
+    const pricing = this.paymentPricing(plan, input, adminId);
 
     const consultation = await this.prisma.consultation.findUnique({
       where: { id: consultationId },
@@ -531,13 +549,16 @@ export class MembershipService {
           }
           this.assertSameConsultationCheckoutTerms(existingReplacement, {
             planMonths: plan.months,
-            amount: plan.total,
+            ...pricing,
             periodStart,
             periodEnd,
           });
 
           return {
             paymentId: existingReplacement.id,
+            standardAmount:
+              existingReplacement.amount + existingReplacement.discountAmount,
+            discountAmount: existingReplacement.discountAmount,
             amount: existingReplacement.amount,
             planMonths: existingReplacement.planMonths,
             periodStart: existingReplacement.periodStart,
@@ -578,7 +599,7 @@ export class MembershipService {
           data: {
             consultationId,
             planMonths: plan.months,
-            amount: plan.total,
+            ...pricing,
             method: 'CARD',
             status: 'PENDING',
             periodStart,
@@ -622,6 +643,8 @@ export class MembershipService {
 
         return {
           paymentId: replacement.id,
+          standardAmount: replacement.amount + replacement.discountAmount,
+          discountAmount: replacement.discountAmount,
           amount: replacement.amount,
           planMonths: replacement.planMonths,
           periodStart: replacement.periodStart,
@@ -685,6 +708,7 @@ export class MembershipService {
     console.log('record manual payment');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
+    const pricing = this.paymentPricing(plan, input, confirmedById);
 
     const selectedStart = this.parseAdminStartDate(input.startDate);
     const paidAt = this.parseDateOnly(input.paidAt);
@@ -703,7 +727,7 @@ export class MembershipService {
           data: {
             userId: input.userId,
             planMonths: plan.months,
-            amount: plan.total,
+            ...pricing,
             method: 'TRANSFER',
             status: 'PAID',
             depositorName: input.depositorName,
@@ -765,6 +789,7 @@ export class MembershipService {
 
     return this.calcRefund(
       payment.amount,
+      payment.refundMonthlyBase,
       payment.periodStart,
       payment.periodEnd,
     );
@@ -787,6 +812,7 @@ export class MembershipService {
 
         const calc = this.calcRefund(
           payment.amount,
+          payment.refundMonthlyBase,
           payment.periodStart,
           payment.periodEnd,
         );
@@ -991,6 +1017,10 @@ export class MembershipService {
       userId: string | null;
       planMonths: number;
       amount: number;
+      discountAmount: number;
+      discountReason: string | null;
+      discountedById: string | null;
+      refundMonthlyBase: number;
     },
     verified: GatewayVerification,
     fallbackPaymentKey?: string,
@@ -1009,17 +1039,21 @@ export class MembershipService {
           if (!current || current.userId !== payment.userId) {
             throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
           }
-          if (current.status === 'PAID') return current;
-          if (current.status !== 'PENDING') {
-            throw new BadRequestException('승인 가능한 결제가 아닙니다.');
-          }
           if (
             current.planMonths !== payment.planMonths ||
-            current.amount !== payment.amount
+            current.amount !== payment.amount ||
+            current.discountAmount !== payment.discountAmount ||
+            current.discountReason !== payment.discountReason ||
+            current.discountedById !== payment.discountedById ||
+            current.refundMonthlyBase !== payment.refundMonthlyBase
           ) {
             throw new ConflictException(
               '결제 조건이 변경되었습니다. 다시 결제를 진행해주세요.',
             );
+          }
+          if (current.status === 'PAID') return current;
+          if (current.status !== 'PENDING') {
+            throw new BadRequestException('승인 가능한 결제가 아닙니다.');
           }
 
           const plan = PLANS[current.planMonths];
@@ -1047,6 +1081,10 @@ export class MembershipService {
               userId: current.userId,
               planMonths: current.planMonths,
               amount: current.amount,
+              discountAmount: current.discountAmount,
+              discountReason: current.discountReason,
+              discountedById: current.discountedById,
+              refundMonthlyBase: current.refundMonthlyBase,
             },
             data: {
               status: 'PAID',
@@ -1103,6 +1141,14 @@ export class MembershipService {
     payment: {
       id: string;
       consultationId: string | null;
+      planMonths: number;
+      amount: number;
+      discountAmount: number;
+      discountReason: string | null;
+      discountedById: string | null;
+      refundMonthlyBase: number;
+      periodStart: Date | null;
+      periodEnd: Date | null;
     },
     verified: GatewayVerification,
     fallbackPaymentKey?: string,
@@ -1120,6 +1166,20 @@ export class MembershipService {
           });
           if (!current || current.consultationId !== payment.consultationId) {
             throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
+          }
+          if (
+            current.planMonths !== payment.planMonths ||
+            current.amount !== payment.amount ||
+            current.discountAmount !== payment.discountAmount ||
+            current.discountReason !== payment.discountReason ||
+            current.discountedById !== payment.discountedById ||
+            current.refundMonthlyBase !== payment.refundMonthlyBase ||
+            current.periodStart?.getTime() !== payment.periodStart?.getTime() ||
+            current.periodEnd?.getTime() !== payment.periodEnd?.getTime()
+          ) {
+            throw new ConflictException(
+              '결제 조건이 변경되었습니다. 결제 내역을 다시 확인해주세요.',
+            );
           }
           if (current.status === 'PAID') return current;
 
@@ -1155,6 +1215,14 @@ export class MembershipService {
               id: current.id,
               consultationId: current.consultationId,
               status: current.status,
+              planMonths: current.planMonths,
+              amount: current.amount,
+              discountAmount: current.discountAmount,
+              discountReason: current.discountReason,
+              discountedById: current.discountedById,
+              refundMonthlyBase: current.refundMonthlyBase,
+              periodStart: current.periodStart,
+              periodEnd: current.periodEnd,
             },
             data: {
               status: 'PAID',
@@ -1302,12 +1370,18 @@ export class MembershipService {
     payment: {
       planMonths: number;
       amount: number;
+      discountAmount: number;
+      discountReason: string | null;
+      refundMonthlyBase: number;
       periodStart: Date | null;
       periodEnd: Date | null;
     },
     requested: {
       planMonths: number;
       amount: number;
+      discountAmount: number;
+      discountReason: string | null;
+      refundMonthlyBase: number;
       periodStart: Date;
       periodEnd: Date;
     },
@@ -1321,12 +1395,15 @@ export class MembershipService {
     const sameTerms =
       payment.planMonths === requested.planMonths &&
       payment.amount === requested.amount &&
+      payment.discountAmount === requested.discountAmount &&
+      payment.discountReason === requested.discountReason &&
+      payment.refundMonthlyBase === requested.refundMonthlyBase &&
       periodStart?.getTime() === requested.periodStart.getTime() &&
       periodEnd?.getTime() === requested.periodEnd.getTime();
 
     if (!sameTerms) {
       throw new BadRequestException(
-        '기존 결제링크와 다른 조건으로 재발급할 수 없습니다. 기존 링크의 이용권과 시작일을 확인해주세요.',
+        '기존 결제링크와 다른 조건으로 재발급할 수 없습니다. 기존 링크의 이용권, 할인, 시작일을 확인해주세요.',
       );
     }
   }
@@ -1563,6 +1640,7 @@ export class MembershipService {
 
   private calcRefund(
     amount: number,
+    refundMonthlyBase: number,
     periodStart: Date | null,
     periodEnd: Date | null,
   ): RefundCalculation {
@@ -1585,7 +1663,7 @@ export class MembershipService {
     );
     const charge = Math.min(
       amount,
-      Math.round((NORMAL_MONTHLY_PRICE * usedDays) / 30),
+      Math.round((refundMonthlyBase * usedDays) / 30),
     );
     const refund = Math.max(0, amount - charge);
     return {
@@ -1593,6 +1671,38 @@ export class MembershipService {
       refundUsedDays: usedDays,
       refundCharge: charge,
       refundAmount: refund,
+    };
+  }
+
+  private paymentPricing(
+    plan: { total: number },
+    input: DiscountRequest = {},
+    adminId?: string,
+  ): PaymentPricing {
+    const discountAmount = input.discountAmount ?? 0;
+    if (!Number.isInteger(discountAmount) || discountAmount < 0) {
+      throw new BadRequestException('할인 금액은 0원 이상의 정수여야 합니다.');
+    }
+    if (discountAmount >= plan.total) {
+      throw new BadRequestException(
+        '할인 금액은 이용권 정상가보다 작아야 합니다. 무료 이용은 체험권으로 등록해주세요.',
+      );
+    }
+
+    const discountReason = input.discountReason?.trim() || null;
+    if (discountAmount > 0 && !discountReason) {
+      throw new BadRequestException('할인 적용 시 할인 사유를 입력해주세요.');
+    }
+    if (discountAmount > 0 && !adminId) {
+      throw new BadRequestException('할인 처리 관리자 정보가 필요합니다.');
+    }
+
+    return {
+      amount: plan.total - discountAmount,
+      discountAmount,
+      discountReason: discountAmount > 0 ? discountReason : null,
+      discountedById: discountAmount > 0 ? (adminId ?? null) : null,
+      refundMonthlyBase: CURRENT_REFUND_MONTHLY_BASE,
     };
   }
 

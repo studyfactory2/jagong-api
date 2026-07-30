@@ -595,6 +595,10 @@ model Payment {
   consultationId    String?
   planMonths        Int
   amount            Int
+  discountAmount    Int           @default(0)
+  discountReason    String?
+  discountedById    String?
+  refundMonthlyBase Int           @default(370000)
   method            String?
   status            PaymentStatus @default(PENDING)
   receiptUrl        String?

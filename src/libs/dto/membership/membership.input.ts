@@ -8,6 +8,7 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  Min,
 } from 'class-validator';
 import { PaymentStatus } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
@@ -25,6 +26,16 @@ export class ConsultationCheckoutInput {
 
   @IsDateString()
   startDate: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  discountAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  discountReason?: string;
 }
 
 export class ReplaceConsultationCheckoutInput extends ConsultationCheckoutInput {
@@ -77,6 +88,16 @@ export class ManualPaymentInput {
 
   @IsDateString()
   startDate: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  discountAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  discountReason?: string;
 
   @IsOptional()
   @IsString()
