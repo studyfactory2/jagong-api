@@ -256,7 +256,7 @@ export class MembershipService {
       throw this.publicCheckoutUnavailable();
     }
     if (payment.status === 'PAID') {
-      this.assertPublicCheckoutVisible(payment);
+      this.assertPublicPaymentResultVisible(payment);
       return this.publicPaymentResult(payment);
     }
     const canReconcile =
@@ -285,7 +285,6 @@ export class MembershipService {
       verified,
       input.pgKey,
     );
-    this.assertPublicCheckoutVisible(updated);
     return this.publicPaymentResult(updated);
   }
 
@@ -1146,6 +1145,11 @@ export class MembershipService {
           }
 
           const reconciledAt = new Date();
+          // After PAID, this deadline bounds retries of the minimal confirmation
+          // result. Consultation-detail visibility remains anchored to paidAt.
+          const paymentResultExpiresAt = new Date(
+            reconciledAt.getTime() + this.paidSuccessVisibilityMs,
+          );
           const result = await tx.payment.updateMany({
             where: {
               id: current.id,
@@ -1159,6 +1163,7 @@ export class MembershipService {
               paidAt: verified.approvedAt
                 ? new Date(verified.approvedAt)
                 : reconciledAt,
+              checkoutExpiresAt: paymentResultExpiresAt,
               receiptUrl: verified.receiptUrl ?? current.receiptUrl ?? null,
               reviewRequiredAt:
                 current.status === 'PENDING'
@@ -1342,6 +1347,27 @@ export class MembershipService {
       payment.status === 'PAID' &&
       payment.paidAt &&
       now < payment.paidAt.getTime() + this.paidSuccessVisibilityMs
+    ) {
+      return;
+    }
+
+    throw this.publicCheckoutUnavailable();
+  }
+
+  private assertPublicPaymentResultVisible(payment: {
+    status: string;
+    checkoutExpiresAt: Date | null;
+    paidAt: Date | null;
+  }): void {
+    const now = Date.now();
+    const approvedResultExpiresAt = payment.paidAt
+      ? payment.paidAt.getTime() + this.paidSuccessVisibilityMs
+      : 0;
+    const reconciledResultExpiresAt = payment.checkoutExpiresAt?.getTime() ?? 0;
+
+    if (
+      payment.status === 'PAID' &&
+      now < Math.max(approvedResultExpiresAt, reconciledResultExpiresAt)
     ) {
       return;
     }
