@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { StudyIntervalState } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { toSeoulHHMM } from '../../libs/seoul-time';
 import { StudyTimeService } from '../study-time/study-time.service';
@@ -29,6 +28,11 @@ export class BellService {
       orderBy: { slot: 'asc' },
     });
 
+    // Reconcile the ledger every minute rather than only at slot boundaries.
+    // This makes uncovered gaps, slot 0, missed ticks, and the final end time
+    // non-counting while preserving a member's break inside a study period.
+    await this.studyTime.syncScheduleState(timetable, now);
+
     for (const t of timetable) {
       // 1 minute before a study period starts → countdown popup (screen 4)
       if (!t.isBreak && t.startTime === inOneMin) {
@@ -43,9 +47,6 @@ export class BellService {
 
       // Exactly at a slot's start → a period or a break begins
       if (t.startTime === hhmm) {
-        await this.studyTime.applyScheduleState(
-          t.isBreak ? StudyIntervalState.BREAK : StudyIntervalState.STUDY,
-        );
         const type = t.isBreak ? 'breakStart' : 'periodStart';
         this.events.broadcast('bell', {
           type,
