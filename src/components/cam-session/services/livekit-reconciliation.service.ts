@@ -6,15 +6,15 @@ import {
   Role,
   StudyTransitionSource,
 } from '@prisma/client';
-import { PrismaService } from '../../database/prisma.service';
-import { startOfSeoulDay } from '../../libs/seoul-time';
-import { EventsGateway } from '../realtime/events.gateway';
-import { CamSessionService } from './cam-session.service';
+import { PrismaService } from '../../../database/prisma.service';
+import { startOfSeoulDay } from '../../../libs/seoul-time';
+import { EventsGateway } from '../../realtime/events.gateway';
+import { LiveKitCameraBindingService } from './livekit-camera-binding.service';
 import {
   LIVEKIT_RECONCILIATION_ALERT_PREFIX,
   LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
   liveKitReconciliationAlertType,
-} from './livekit-reconciliation.constants';
+} from '../domain/livekit-reconciliation.constants';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 const LIVEKIT_TRACK_TYPE_VIDEO = 1;
@@ -103,7 +103,7 @@ export class LiveKitReconciliationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsGateway,
-    private readonly camSessions: CamSessionService,
+    private readonly cameraBindings: LiveKitCameraBindingService,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -203,17 +203,19 @@ export class LiveKitReconciliationService {
 
       try {
         const deactivated =
-          await this.camSessions.deactivateIneligibleReconciledCameraBinding({
-            sessionId: session.id,
-            expectedLeftAt: session.leftAt,
-            expectedBindingAt: session.liveKitBindingAt,
-            expectedTrackSid: session.liveKitCameraTrackSid,
-            userId: session.userId,
-            branchId: session.user.branchId,
-            roomSid: session.liveKitRoomSid,
-            participantSid: session.liveKitParticipantSid,
-            occurredAt: eligibilityAt,
-          });
+          await this.cameraBindings.deactivateIneligibleReconciledCameraBinding(
+            {
+              sessionId: session.id,
+              expectedLeftAt: session.leftAt,
+              expectedBindingAt: session.liveKitBindingAt,
+              expectedTrackSid: session.liveKitCameraTrackSid,
+              userId: session.userId,
+              branchId: session.user.branchId,
+              roomSid: session.liveKitRoomSid,
+              participantSid: session.liveKitParticipantSid,
+              occurredAt: eligibilityAt,
+            },
+          );
         if (deactivated) {
           ineligibleSessions.push({
             session,
@@ -304,7 +306,7 @@ export class LiveKitReconciliationService {
       if (replacementParticipant && replacementParticipantTrack) {
         try {
           const activatedAt =
-            await this.camSessions.switchReconciledParticipantBinding({
+            await this.cameraBindings.switchReconciledParticipantBinding({
               sessionId: session.id,
               expectedLeftAt: session.leftAt,
               expectedBindingAt: session.liveKitBindingAt,
@@ -348,7 +350,7 @@ export class LiveKitReconciliationService {
         if (activeTrack) {
           try {
             const activatedAt =
-              await this.camSessions.adoptReconciledCameraTrack({
+              await this.cameraBindings.adoptReconciledCameraTrack({
                 sessionId: session.id,
                 expectedLeftAt: session.leftAt,
                 expectedBindingAt: session.liveKitBindingAt,
@@ -393,7 +395,7 @@ export class LiveKitReconciliationService {
             !this.isExactStudyBinding(session, studyBinding)
           ) {
             const restoredAt =
-              await this.camSessions.restoreReconciledCameraBinding({
+              await this.cameraBindings.restoreReconciledCameraBinding({
                 sessionId: session.id,
                 expectedLeftAt: session.leftAt,
                 expectedBindingAt: session.liveKitBindingAt,
@@ -430,7 +432,7 @@ export class LiveKitReconciliationService {
         const replacementTrack = replacementTracks[0];
         if (replacementTrack) {
           const activatedAt =
-            await this.camSessions.switchReconciledCameraTrack({
+            await this.cameraBindings.switchReconciledCameraTrack({
               sessionId: session.id,
               expectedLeftAt: session.leftAt,
               expectedBindingAt: session.liveKitBindingAt,
@@ -520,7 +522,7 @@ export class LiveKitReconciliationService {
 
     try {
       const cleared =
-        await this.camSessions.clearIneligibleReconciledParticipantBinding({
+        await this.cameraBindings.clearIneligibleReconciledParticipantBinding({
           sessionId: session.id,
           expectedLeftAt: input.leftAt,
           expectedBindingAt: input.bindingAt,
@@ -642,7 +644,7 @@ export class LiveKitReconciliationService {
     }
 
     if (incident.slot !== null) {
-      await this.camSessions.pauseReconciledCameraBinding({
+      await this.cameraBindings.pauseReconciledCameraBinding({
         sessionId: session.id,
         expectedLeftAt: session.leftAt,
         expectedBindingAt: session.liveKitBindingAt,
@@ -675,7 +677,7 @@ export class LiveKitReconciliationService {
       return;
     }
 
-    const paused = await this.camSessions.pauseReconciledCameraBinding({
+    const paused = await this.cameraBindings.pauseReconciledCameraBinding({
       sessionId: session.id,
       expectedLeftAt: session.leftAt,
       expectedBindingAt: session.liveKitBindingAt,
@@ -898,7 +900,7 @@ export class LiveKitReconciliationService {
     trackSid: string,
     expectedBindingAt: Date | null,
   ): Promise<void> {
-    await this.camSessions.resolveReconciledCameraAlerts({
+    await this.cameraBindings.resolveReconciledCameraAlerts({
       sessionId: session.id,
       userId: session.userId,
       userName: session.user.name,

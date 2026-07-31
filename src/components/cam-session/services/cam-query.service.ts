@@ -1,0 +1,165 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { CamAlertStatus, Prisma, Role } from '@prisma/client';
+import { PrismaService } from '../../../database/prisma.service';
+import { GetSessionsInput } from '../../../libs/dto/cam-session/cam-session.input';
+import {
+  CamRoomMemberDto,
+  CamSessionDto,
+} from '../../../libs/dto/cam-session/cam-session';
+import type { JwtPayload } from '../../../libs/dto/user/user';
+import { seoulDateOnly } from '../../../libs/seoul-time';
+import { managerBranchScope } from '../../auth/branch-scope';
+import {
+  LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
+  isLiveKitReconciliationAlert,
+} from '../domain/livekit-reconciliation.constants';
+
+const DAILY_WORK_ROOM_SLOT = 0;
+
+@Injectable()
+export class CamQueryService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // Store the current Seoul calendar date as UTC midnight for @db.Date fields.
+  private today(): Date {
+    return seoulDateOnly();
+  }
+
+  // Compatibility endpoint for deployed clients. LiveKit camera webhooks are
+  // the only authority allowed to open presence or study-time state.
+  public async join(userId: string, _slot?: number) {
+    const session = await this.prisma.camSession.findFirst({
+      where: {
+        userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        OR: [
+          { liveKitParticipantSid: { not: null } },
+          { liveKitCameraTrackSid: { not: null } },
+        ],
+      },
+      select: {
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
+        leftAt: true,
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    return {
+      ok: true,
+      authoritative: 'livekit_webhook',
+      participantBound: Boolean(session?.liveKitParticipantSid),
+      cameraActive: Boolean(
+        session?.liveKitCameraTrackSid && session.leftAt === null,
+      ),
+    };
+  }
+
+  // Same-branch member roster for the student group room.
+  // Returns minimal public room data only; admin-level profile/payment details
+  // stay behind the manager endpoints.
+  public async getRoomMembers(userId: string): Promise<CamRoomMemberDto[]> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { branchId: true },
+    });
+
+    if (!user?.branchId) {
+      throw new BadRequestException(
+        '소속 지점이 없어 작업장 목록을 볼 수 없습니다.',
+      );
+    }
+
+    const [members, liveSessions] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where: {
+          role: Role.MEMBER,
+          isActive: true,
+          branchId: user.branchId,
+        },
+        select: {
+          id: true,
+          name: true,
+        },
+        orderBy: [{ name: 'asc' }],
+      }),
+      this.prisma.camSession.findMany({
+        where: {
+          slot: DAILY_WORK_ROOM_SLOT,
+          leftAt: null,
+          liveKitCameraTrackSid: { not: null },
+          user: {
+            role: Role.MEMBER,
+            isActive: true,
+            branchId: user.branchId,
+          },
+        },
+        select: {
+          userId: true,
+          joinedAt: true,
+        },
+      }),
+    ]);
+
+    const liveByUser = new Map(
+      liveSessions.map((session) => [session.userId, session]),
+    );
+
+    return members.map((member) => {
+      const live = liveByUser.get(member.id);
+      return {
+        id: member.id,
+        name: member.name,
+        isWorking: Boolean(live),
+        joinedAt: live?.joinedAt ?? null,
+      };
+    });
+  }
+
+  // The monitoring grid: who is currently present in the all-day work room.
+  public async getSessions(
+    input: GetSessionsInput,
+    authUser: JwtPayload,
+  ): Promise<CamSessionDto[]> {
+    const { date } = input;
+    const branchId = managerBranchScope(authUser, input.branchId);
+
+    const where: Prisma.CamSessionWhereInput = {
+      date: date ? new Date(date) : this.today(),
+      slot: DAILY_WORK_ROOM_SLOT,
+    };
+    if (branchId) where.user = { branchId };
+
+    const sessions = await this.prisma.camSession.findMany({
+      where,
+      include: {
+        user: { select: { id: true, name: true, branchId: true } },
+        alerts: {
+          where: {
+            status: { not: CamAlertStatus.ACKNOWLEDGED },
+          },
+        },
+      },
+      orderBy: [{ joinedAt: 'asc' }],
+    });
+
+    return sessions.map((session) => ({
+      ...session,
+      alerts: session.alerts
+        .filter(
+          (alert) =>
+            !isLiveKitReconciliationAlert(alert.alertType) ||
+            alert.slot !== null,
+        )
+        .map((alert) => this.toPublicAlert(alert)),
+    }));
+  }
+
+  private toPublicAlert<T extends { alertType: string }>(alert: T): T {
+    if (!isLiveKitReconciliationAlert(alert.alertType)) return alert;
+    return {
+      ...alert,
+      alertType: LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
+    };
+  }
+}
