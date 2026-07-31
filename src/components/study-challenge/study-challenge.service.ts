@@ -10,19 +10,23 @@ import {
   Prisma,
   Role,
   StudyChallengeStatus,
+  StudyChallengeWeekStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { runSerializableTransaction } from '../../database/serializable-transaction';
 import {
+  addSeoulDays,
   firstSeoulMondayOnOrAfter,
   startOfSeoulDay,
 } from '../../libs/seoul-time';
+import { JoinStudyChallengeInput } from '../../libs/dto/study-challenge/study-challenge.input';
+import {
+  STUDY_CHALLENGE_RULES_VERSION,
+  STUDY_CHALLENGE_WEEK_COUNT,
+  STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
+} from '../../libs/study-challenge-rules';
 import { extendMembershipEnd } from '../membership/membership-window';
 
-const CHALLENGE_WEEK_COUNT = 4;
-const WEEKLY_TARGET_HOURS = 60;
-const SECONDS_PER_HOUR = 60 * 60;
-const WEEKLY_TARGET_SECONDS = WEEKLY_TARGET_HOURS * SECONDS_PER_HOUR;
 const DAYS_PER_WEEK = 7;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_CHALLENGE_EXTENSION_DAYS = 6;
@@ -42,9 +46,175 @@ type EligibleAccess = {
 export class StudyChallengeService {
   constructor(private readonly prisma: PrismaService) {}
 
-  public async ensureFourWeekChallenge(
+  public async getMyChallengeStatus(userId: string) {
+    const referenceAt = new Date();
+    const { startsAt, endsAtExclusive } = this.nextChallengeWindow(referenceAt);
+
+    return await this.prisma.$transaction(async (tx) => {
+      const [member, existing, currentChallenge, latestResult, overlapping] =
+        await Promise.all([
+          tx.user.findUnique({
+            where: { id: userId },
+            select: {
+              role: true,
+              isActive: true,
+              startDate: true,
+            },
+          }),
+          tx.studyChallenge.findUnique({
+            where: { userId_startsAt: { userId, startsAt } },
+            include: { weeks: { orderBy: { weekNumber: 'asc' } } },
+          }),
+          tx.studyChallenge.findFirst({
+            where: {
+              userId,
+              status: {
+                in: [
+                  StudyChallengeStatus.SCHEDULED,
+                  StudyChallengeStatus.ACTIVE,
+                ],
+              },
+            },
+            orderBy: { startsAt: 'asc' },
+            include: { weeks: { orderBy: { weekNumber: 'asc' } } },
+          }),
+          tx.studyChallenge.findFirst({
+            where: {
+              userId,
+              status: {
+                in: [StudyChallengeStatus.PASSED, StudyChallengeStatus.FAILED],
+              },
+            },
+            orderBy: { startsAt: 'desc' },
+            include: { weeks: { orderBy: { weekNumber: 'asc' } } },
+          }),
+          tx.studyChallenge.findFirst({
+            where: {
+              userId,
+              status: { not: StudyChallengeStatus.CANCELLED },
+              startsAt: { lt: endsAtExclusive },
+              endsAtExclusive: { gt: startsAt },
+            },
+            select: { id: true },
+          }),
+        ]);
+
+      if (!member) {
+        throw new NotFoundException('회원을 찾을 수 없습니다.');
+      }
+
+      let unavailableReason: string | null = null;
+      if (member.role !== Role.MEMBER) {
+        unavailableReason = '회원만 공부 도전에 참여할 수 있습니다.';
+      } else if (!member.isActive) {
+        unavailableReason = '활성화된 회원만 도전에 참여할 수 있습니다.';
+      } else if (
+        !member.startDate ||
+        startOfSeoulDay(member.startDate) > startsAt
+      ) {
+        unavailableReason = '이용 시작일부터 도전에 참여할 수 있습니다.';
+      } else if (existing?.status === StudyChallengeStatus.CANCELLED) {
+        unavailableReason = '취소된 도전 기간에는 다시 참여할 수 없습니다.';
+      } else if (overlapping) {
+        unavailableReason = '이미 진행 예정이거나 진행 중인 도전이 있습니다.';
+      }
+
+      if (!unavailableReason) {
+        const eligibleAccess = await this.findEligibleAccess(
+          tx,
+          userId,
+          startsAt,
+          existing,
+        );
+        if (!eligibleAccess) {
+          unavailableReason =
+            '유료 이용권 또는 도전 보상 이용권이 있어야 참여할 수 있습니다.';
+        }
+      }
+
+      return {
+        joinRules: this.rulesResponse(),
+        acceptedRules:
+          currentChallenge?.confirmedAt && currentChallenge.rulesVersion
+            ? this.rulesResponse(currentChallenge)
+            : null,
+        nextChallenge: {
+          startsAt,
+          endsAtExclusive,
+        },
+        isParticipating: Boolean(currentChallenge?.confirmedAt),
+        canJoin: unavailableReason === null,
+        unavailableReason,
+        currentChallenge: currentChallenge
+          ? this.challengeResponse(currentChallenge)
+          : null,
+        latestResult: latestResult
+          ? this.challengeResponse(latestResult)
+          : null,
+      };
+    });
+  }
+
+  public async joinChallenge(userId: string, input: JoinStudyChallengeInput) {
+    if (input.acceptedRules !== true) {
+      throw new BadRequestException(
+        '현재 공부 도전 규칙을 확인하고 동의해 주세요.',
+      );
+    }
+
+    const referenceAt = new Date();
+    const { startsAt, endsAtExclusive } = this.nextChallengeWindow(referenceAt);
+    const [existing, overlapping] = await Promise.all([
+      this.prisma.studyChallenge.findUnique({
+        where: { userId_startsAt: { userId, startsAt } },
+        include: { weeks: { orderBy: { weekNumber: 'asc' } } },
+      }),
+      this.prisma.studyChallenge.findFirst({
+        where: {
+          userId,
+          status: { not: StudyChallengeStatus.CANCELLED },
+          startsAt: { lt: endsAtExclusive },
+          endsAtExclusive: { gt: startsAt },
+        },
+        orderBy: { startsAt: 'asc' },
+        include: { weeks: { orderBy: { weekNumber: 'asc' } } },
+      }),
+    ]);
+    const participation = existing ?? overlapping;
+    if (participation?.confirmedAt) {
+      return {
+        acceptedRules: this.rulesResponse(participation),
+        challenge: this.challengeResponse(participation),
+      };
+    }
+    if (participation) {
+      throw new ConflictException(
+        '확인 기록이 없는 기존 공부 도전입니다. 관리자에게 문의해 주세요.',
+      );
+    }
+
+    if (input.rulesVersion !== STUDY_CHALLENGE_RULES_VERSION) {
+      throw new BadRequestException(
+        '공부 도전 규칙이 변경되었습니다. 다시 확인해 주세요.',
+      );
+    }
+
+    const challenge = await this.ensureFourWeekChallenge(
+      userId,
+      referenceAt,
+      STUDY_CHALLENGE_RULES_VERSION,
+    );
+
+    return {
+      acceptedRules: this.rulesResponse(challenge),
+      challenge: this.challengeResponse(challenge),
+    };
+  }
+
+  private async ensureFourWeekChallenge(
     userId: string,
     referenceAt: Date,
+    rulesVersion: string,
   ): Promise<StudyChallengeWithWeeks> {
     if (!userId.trim()) {
       throw new BadRequestException('회원 정보가 필요합니다.');
@@ -55,20 +225,24 @@ export class StudyChallengeService {
     ) {
       throw new BadRequestException('도전 시작 기준일이 올바르지 않습니다.');
     }
+    if (rulesVersion !== STUDY_CHALLENGE_RULES_VERSION) {
+      throw new BadRequestException(
+        '현재 공부 도전 규칙을 확인하고 다시 참여해 주세요.',
+      );
+    }
 
-    const startsAt = firstSeoulMondayOnOrAfter(referenceAt);
-    const endsAtExclusive = this.addDays(
-      startsAt,
-      CHALLENGE_WEEK_COUNT * DAYS_PER_WEEK,
+    const { startsAt, endsAtExclusive } = this.nextChallengeWindow(referenceAt);
+    const weeks = Array.from(
+      { length: STUDY_CHALLENGE_WEEK_COUNT },
+      (_, index) => {
+        const weekStartsAt = this.addDays(startsAt, index * DAYS_PER_WEEK);
+        return {
+          weekNumber: index + 1,
+          startsAt: weekStartsAt,
+          endsAtExclusive: this.addDays(weekStartsAt, DAYS_PER_WEEK),
+        };
+      },
     );
-    const weeks = Array.from({ length: CHALLENGE_WEEK_COUNT }, (_, index) => {
-      const weekStartsAt = this.addDays(startsAt, index * DAYS_PER_WEEK);
-      return {
-        weekNumber: index + 1,
-        startsAt: weekStartsAt,
-        endsAtExclusive: this.addDays(weekStartsAt, DAYS_PER_WEEK),
-      };
-    });
 
     return await runSerializableTransaction(
       this.prisma,
@@ -125,29 +299,16 @@ export class StudyChallengeService {
         }
 
         if (existing) {
-          const eligibility = this.eligibilityData(eligibleAccess);
-          const hasCurrentEligibility =
-            existing.eligibilityPaymentId ===
-              eligibility.eligibilityPaymentId &&
-            existing.eligibilityGrantId === eligibility.eligibilityGrantId;
-          const challenge = hasCurrentEligibility
-            ? existing
-            : await tx.studyChallenge.update({
-                where: { id: existing.id },
-                data: eligibility,
-                include: { weeks: { orderBy: { weekNumber: 'asc' } } },
-              });
-
           await this.ensureChallengeCoverage(
             tx,
             userId,
-            challenge.id,
+            existing.id,
             member.membershipEnd ? startOfSeoulDay(member.membershipEnd) : null,
             eligibleAccess.periodEnd,
             endsAtExclusive,
           );
 
-          return challenge;
+          return existing;
         }
 
         const overlapping = await tx.studyChallenge.findFirst({
@@ -169,10 +330,12 @@ export class StudyChallengeService {
           data: {
             userId,
             ...this.eligibilityData(eligibleAccess),
+            rulesVersion,
+            confirmedAt: referenceAt,
             startsAt,
             endsAtExclusive,
-            requiredWeeks: CHALLENGE_WEEK_COUNT,
-            weeklyTargetSeconds: WEEKLY_TARGET_SECONDS,
+            requiredWeeks: STUDY_CHALLENGE_WEEK_COUNT,
+            weeklyTargetSeconds: STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
             weeks: { create: weeks },
           },
           include: { weeks: { orderBy: { weekNumber: 'asc' } } },
@@ -218,15 +381,15 @@ export class StudyChallengeService {
         select: { id: true, periodStart: true, periodEnd: true },
       });
       if (payment?.periodStart && payment.periodEnd) {
-        const storedPayment = this.toEligibleAccess(
+        return this.toEligibleAccess(
           'PAYMENT',
           payment.id,
           payment.periodStart,
           payment.periodEnd,
           startsAt,
         );
-        if (storedPayment) return storedPayment;
       }
+      return null;
     }
 
     if (existing?.eligibilityGrantId) {
@@ -240,15 +403,19 @@ export class StudyChallengeService {
         select: { id: true, periodStart: true, periodEnd: true },
       });
       if (grant) {
-        const storedReward = this.toEligibleAccess(
+        return this.toEligibleAccess(
           'REWARD',
           grant.id,
           grant.periodStart,
           grant.periodEnd,
           startsAt,
         );
-        if (storedReward) return storedReward;
       }
+      return null;
+    }
+
+    if (existing) {
+      throw new ConflictException('공부 도전의 이용권 출처 정보가 없습니다.');
     }
 
     const [payments, rewards] = await Promise.all([
@@ -418,10 +585,10 @@ export class StudyChallengeService {
       expectedWeeks[expectedWeeks.length - 1]?.endsAtExclusive;
     const complete =
       expectedEnd !== undefined &&
-      challenge.requiredWeeks === CHALLENGE_WEEK_COUNT &&
-      challenge.weeklyTargetSeconds === WEEKLY_TARGET_SECONDS &&
+      challenge.requiredWeeks === STUDY_CHALLENGE_WEEK_COUNT &&
+      challenge.weeklyTargetSeconds === STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS &&
       challenge.endsAtExclusive.getTime() === expectedEnd.getTime() &&
-      challenge.weeks.length === CHALLENGE_WEEK_COUNT &&
+      challenge.weeks.length === STUDY_CHALLENGE_WEEK_COUNT &&
       challenge.weeks.every((week, index) => {
         const expected = expectedWeeks[index];
         return (
@@ -440,5 +607,57 @@ export class StudyChallengeService {
 
   private addDays(date: Date, days: number): Date {
     return new Date(date.getTime() + days * MILLISECONDS_PER_DAY);
+  }
+
+  private nextChallengeWindow(referenceAt: Date): {
+    startsAt: Date;
+    endsAtExclusive: Date;
+  } {
+    const startsAt = firstSeoulMondayOnOrAfter(addSeoulDays(referenceAt, 1));
+    return {
+      startsAt,
+      endsAtExclusive: this.addDays(
+        startsAt,
+        STUDY_CHALLENGE_WEEK_COUNT * DAYS_PER_WEEK,
+      ),
+    };
+  }
+
+  private rulesResponse(challenge?: StudyChallengeWithWeeks) {
+    return {
+      version:
+        challenge?.confirmedAt && challenge.rulesVersion
+          ? challenge.rulesVersion
+          : STUDY_CHALLENGE_RULES_VERSION,
+      requiredWeeks: challenge?.requiredWeeks ?? STUDY_CHALLENGE_WEEK_COUNT,
+      weeklyTargetSeconds:
+        challenge?.weeklyTargetSeconds ?? STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
+      startsOn: 'NEXT_MONDAY',
+    };
+  }
+
+  private challengeResponse(challenge: StudyChallengeWithWeeks) {
+    return {
+      id: challenge.id,
+      rulesVersion: challenge.confirmedAt ? challenge.rulesVersion : null,
+      status: challenge.status,
+      confirmedAt: challenge.confirmedAt,
+      startsAt: challenge.startsAt,
+      endsAtExclusive: challenge.endsAtExclusive,
+      requiredWeeks: challenge.requiredWeeks,
+      weeklyTargetSeconds: challenge.weeklyTargetSeconds,
+      finalizedAt: challenge.finalizedAt,
+      weeks: challenge.weeks.map((week) => ({
+        weekNumber: week.weekNumber,
+        startsAt: week.startsAt,
+        endsAtExclusive: week.endsAtExclusive,
+        status: week.status,
+        studySeconds:
+          week.status === StudyChallengeWeekStatus.PENDING
+            ? null
+            : week.studySeconds,
+        finalizedAt: week.finalizedAt,
+      })),
+    };
   }
 }

@@ -344,6 +344,8 @@ model StudyChallenge {
   userId               String
   eligibilityPaymentId String?
   eligibilityGrantId   String?              @unique
+  rulesVersion         String?
+  confirmedAt          DateTime?
   startsAt             DateTime
   endsAtExclusive      DateTime
   requiredWeeks        Int                  @default(4)
