@@ -1,0 +1,2 @@
+export const PENDING_CHECKOUT_TTL_MS = 48 * 60 * 60 * 1000;
+export const PAID_SUCCESS_VISIBILITY_MS = 48 * 60 * 60 * 1000;
