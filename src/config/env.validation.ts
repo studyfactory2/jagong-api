@@ -51,6 +51,19 @@ export function validateEnv(config: EnvConfig) {
     throw new Error('PAYMENT_STUB_ENABLED must not be true in production');
   }
 
+  const liveKitUrl = valueOf(config, 'LIVEKIT_URL');
+  if (liveKitUrl) {
+    let protocol = '';
+    try {
+      protocol = new URL(liveKitUrl).protocol;
+    } catch {
+      throw new Error('LIVEKIT_URL must be an absolute URL');
+    }
+    if (!['ws:', 'wss:', 'http:', 'https:'].includes(protocol)) {
+      throw new Error('LIVEKIT_URL must use ws, wss, http, or https protocol');
+    }
+  }
+
   const corsOrigins = valueOf(config, 'CORS_ORIGINS');
   if (
     isProduction &&

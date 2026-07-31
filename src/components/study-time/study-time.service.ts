@@ -192,30 +192,392 @@ export class StudyTimeService {
     reason: StudySessionEndReason,
     occurredAt: Date = this.now(),
   ): Promise<StudyTimeStatusDto> {
+    return await this.runSerializable(
+      async (tx) =>
+        await this.endForCameraInTransaction(
+          tx,
+          userId,
+          roomSid,
+          participantSid,
+          trackSid,
+          reason,
+          occurredAt,
+        ),
+    );
+  }
+
+  public async endForCameraInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    reason: StudySessionEndReason,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
     this.assertLiveKitIds(roomSid, participantSid, trackSid);
     const now = this.validTime(occurredAt);
 
-    return await this.runSerializable(async (tx) => {
-      const session = await tx.studySession.findUnique({
-        where: { liveKitCameraTrackSid: trackSid },
-      });
+    const session = await tx.studySession.findUnique({
+      where: { liveKitCameraTrackSid: trackSid },
+    });
 
-      // An old track-unpublished/participant-left event must not close the
-      // newer keyed session for the same user.
+    // An old track-unpublished/participant-left event must not close the
+    // newer keyed session for the same user.
+    if (
+      !session ||
+      session.userId !== userId ||
+      session.liveKitRoomSid !== roomSid ||
+      session.liveKitParticipantSid !== participantSid ||
+      session.endedAt ||
+      session.openUserKey !== userId
+    ) {
+      return await this.statusForCurrent(tx, userId);
+    }
+
+    await this.closeSessionAtCameraEnd(tx, session, now, reason);
+    return await this.statusForCurrent(tx, userId);
+  }
+
+  public async endCurrentForCameraInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    reason: StudySessionEndReason,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
+    const now = this.validTime(occurredAt);
+    const activeSessions = await tx.studySession.findMany({
+      where: {
+        userId,
+        OR: [{ endedAt: null }, { openUserKey: { not: null } }],
+      },
+      select: { id: true },
+    });
+    await this.closeSessions(
+      tx,
+      activeSessions.map((session) => session.id),
+      now,
+      reason,
+    );
+    return await this.statusForCurrent(tx, userId);
+  }
+
+  public async pauseForVerifiedCamera(
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
+    return await this.runSerializable(
+      async (tx) =>
+        await this.pauseForVerifiedCameraInTransaction(
+          tx,
+          userId,
+          roomSid,
+          participantSid,
+          trackSid,
+          occurredAt,
+        ),
+    );
+  }
+
+  public async pauseForVerifiedCameraInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
+    this.assertLiveKitIds(roomSid, participantSid, trackSid);
+    const now = this.validTime(occurredAt);
+
+    const session = await tx.studySession.findUnique({
+      where: { liveKitCameraTrackSid: trackSid },
+      include: {
+        intervals: {
+          orderBy: { startedAt: 'desc' },
+        },
+      },
+    });
+    if (
+      !session ||
+      session.userId !== userId ||
+      session.liveKitRoomSid !== roomSid ||
+      session.liveKitParticipantSid !== participantSid ||
+      session.endedAt ||
+      session.openUserKey !== userId
+    ) {
+      return await this.statusForCurrent(tx, userId);
+    }
+
+    const pausedAt = now < session.startedAt ? session.startedAt : now;
+    const currentInterval = this.currentInterval(session);
+    if (
+      currentInterval?.state === StudyIntervalState.BREAK &&
+      currentInterval.source === StudyTransitionSource.SYSTEM &&
+      currentInterval.startedAt <= pausedAt
+    ) {
+      return this.toStatus(session, currentInterval);
+    }
+
+    const affectedIntervals = await tx.studyInterval.findMany({
+      where: {
+        sessionId: session.id,
+        OR: [
+          { endedAt: null },
+          { endedAt: { gt: pausedAt } },
+          { startedAt: { gt: pausedAt } },
+          { openSessionKey: { not: null } },
+        ],
+      },
+      select: {
+        id: true,
+        startedAt: true,
+        endedAt: true,
+      },
+    });
+    for (const interval of affectedIntervals) {
+      const startsAfterPause = interval.startedAt > pausedAt;
+      const extendsAfterPause =
+        !interval.endedAt || interval.endedAt > pausedAt;
+      await tx.studyInterval.update({
+        where: { id: interval.id },
+        data: {
+          ...(startsAfterPause
+            ? { endedAt: interval.startedAt }
+            : extendsAfterPause
+              ? { endedAt: pausedAt }
+              : {}),
+          openSessionKey: null,
+        },
+      });
+    }
+
+    const pausedInterval = await tx.studyInterval.create({
+      data: {
+        sessionId: session.id,
+        userId,
+        state: StudyIntervalState.BREAK,
+        source: StudyTransitionSource.SYSTEM,
+        startedAt: pausedAt,
+        openSessionKey: session.id,
+      },
+    });
+
+    return this.toStatus(session, pausedInterval);
+  }
+
+  public async resumeForVerifiedCamera(
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
+    return await this.runSerializable(
+      async (tx) =>
+        await this.resumeForVerifiedCameraInTransaction(
+          tx,
+          userId,
+          roomSid,
+          participantSid,
+          trackSid,
+          occurredAt,
+        ),
+    );
+  }
+
+  public async resumeForVerifiedCameraInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
+    this.assertLiveKitIds(roomSid, participantSid, trackSid);
+    const now = this.validTime(occurredAt);
+
+    const member = await this.getMember(tx, userId, now);
+    const existing = await tx.studySession.findUnique({
+      where: { liveKitCameraTrackSid: trackSid },
+      include: {
+        intervals: {
+          orderBy: { startedAt: 'desc' },
+        },
+      },
+    });
+
+    if (
+      existing &&
+      (existing.userId !== userId ||
+        existing.liveKitRoomSid !== roomSid ||
+        existing.liveKitParticipantSid !== participantSid)
+    ) {
+      throw new ConflictException(
+        '카메라 연결 정보가 기존 공부 세션과 일치하지 않습니다.',
+      );
+    }
+
+    if (existing && !existing.endedAt && existing.openUserKey === userId) {
+      const currentInterval = this.currentInterval(existing);
+      const recoveryAt = existing.intervals.reduce(
+        (latest, interval) =>
+          interval.startedAt > latest ? interval.startedAt : latest,
+        now,
+      );
       if (
-        !session ||
-        session.userId !== userId ||
-        session.liveKitRoomSid !== roomSid ||
-        session.liveKitParticipantSid !== participantSid ||
-        session.endedAt ||
-        session.openUserKey !== userId
+        currentInterval &&
+        !(
+          currentInterval.state === StudyIntervalState.BREAK &&
+          currentInterval.source === StudyTransitionSource.SYSTEM
+        )
       ) {
-        return await this.statusForCurrent(tx, userId);
+        return this.toStatus(existing, currentInterval);
+      }
+      if (recoveryAt > now) {
+        await this.getMember(tx, userId, recoveryAt);
       }
 
-      await this.closeSessionAtCameraEnd(tx, session, now, reason);
-      return await this.statusForCurrent(tx, userId);
+      const restoreMemberBreak = currentInterval
+        ? await this.shouldRestoreMemberBreak(
+            tx,
+            existing.id,
+            currentInterval,
+            recoveryAt,
+          )
+        : false;
+      await this.closeOpenIntervalsForSession(tx, existing.id, recoveryAt);
+      const resumedState = restoreMemberBreak
+        ? {
+            state: StudyIntervalState.BREAK,
+            source: StudyTransitionSource.MEMBER,
+          }
+        : await this.initialRoomState(tx, recoveryAt);
+      const resumedInterval = await tx.studyInterval.create({
+        data: {
+          sessionId: existing.id,
+          userId,
+          state: resumedState.state,
+          source: resumedState.source,
+          startedAt: recoveryAt,
+          openSessionKey: existing.id,
+        },
+      });
+
+      return this.toStatus(existing, resumedInterval);
+    }
+
+    // An authoritative LiveKit snapshot can prove that a previously ended
+    // publication is active again (mute/unmute keeps the same SID). Rotate
+    // the historical SID off the ended row before opening a fresh epoch.
+    if (existing) {
+      if (!existing.endedAt || existing.openUserKey) {
+        await this.closeSessions(
+          tx,
+          [existing.id],
+          now,
+          StudySessionEndReason.DISCONNECTED,
+        );
+      }
+      await tx.studySession.updateMany({
+        where: {
+          id: existing.id,
+          liveKitCameraTrackSid: trackSid,
+        },
+        data: {
+          liveKitCameraTrackSid: null,
+        },
+      });
+    }
+
+    const activeSessions = await tx.studySession.findMany({
+      where: {
+        userId,
+        OR: [{ endedAt: null }, { openUserKey: { not: null } }],
+      },
+      include: {
+        intervals: {
+          orderBy: { startedAt: 'desc' },
+        },
+      },
     });
+    let activationAt = now;
+    if (existing) {
+      for (const candidate of [
+        existing.startedAt,
+        existing.endedAt,
+        ...existing.intervals.map((interval) => interval.startedAt),
+      ]) {
+        if (candidate && candidate > activationAt) activationAt = candidate;
+      }
+    }
+    let preserveMemberBreak = false;
+    for (const session of activeSessions) {
+      if (session.startedAt > activationAt) activationAt = session.startedAt;
+      for (const interval of session.intervals) {
+        if (interval.startedAt > activationAt) {
+          activationAt = interval.startedAt;
+        }
+      }
+    }
+    for (const session of activeSessions) {
+      const interval = this.currentInterval(session);
+      if (
+        interval &&
+        (await this.shouldRestoreMemberBreak(
+          tx,
+          session.id,
+          interval,
+          activationAt,
+        ))
+      ) {
+        preserveMemberBreak = true;
+        break;
+      }
+    }
+    const activeMember =
+      activationAt > now
+        ? await this.getMember(tx, userId, activationAt)
+        : member;
+    await this.closeSessions(
+      tx,
+      activeSessions.map((session) => session.id),
+      activationAt,
+      StudySessionEndReason.DISCONNECTED,
+    );
+
+    const initial = preserveMemberBreak
+      ? {
+          state: StudyIntervalState.BREAK,
+          source: StudyTransitionSource.MEMBER,
+        }
+      : await this.initialRoomState(tx, activationAt);
+    const createdSession = await tx.studySession.create({
+      data: {
+        userId,
+        branchId: activeMember.branchId,
+        startedAt: activationAt,
+        liveKitRoomSid: roomSid,
+        liveKitParticipantSid: participantSid,
+        liveKitCameraTrackSid: trackSid,
+        openUserKey: userId,
+      },
+    });
+    const createdInterval = await tx.studyInterval.create({
+      data: {
+        sessionId: createdSession.id,
+        userId,
+        state: initial.state,
+        source: initial.source,
+        startedAt: activationAt,
+        openSessionKey: createdSession.id,
+      },
+    });
+
+    return this.toStatus(createdSession, createdInterval);
   }
 
   public async syncScheduleState(
@@ -300,6 +662,9 @@ export class StudyTimeService {
       const memberBreak =
         currentInterval.state === StudyIntervalState.BREAK &&
         currentInterval.source === StudyTransitionSource.MEMBER;
+      const cameraUnavailable =
+        currentInterval.state === StudyIntervalState.BREAK &&
+        currentInterval.source === StudyTransitionSource.SYSTEM;
       const scheduledAtIntervalStart = this.scheduleStateAt(
         slots,
         currentInterval.startedAt,
@@ -307,7 +672,11 @@ export class StudyTimeService {
 
       // Old code could open STUDY in slot 0 or off-hours. Correct that row at
       // its own start so invalid time contributes zero qualified minutes.
-      if (!memberBreak && currentInterval.state !== scheduledAtIntervalStart) {
+      if (
+        !memberBreak &&
+        !cameraUnavailable &&
+        currentInterval.state !== scheduledAtIntervalStart
+      ) {
         currentInterval = await this.replaceCurrentInterval(
           tx,
           session,
@@ -358,6 +727,9 @@ export class StudyTimeService {
       }
 
       if (currentInterval.state === StudyIntervalState.BREAK) {
+        if (currentInterval.source === StudyTransitionSource.SYSTEM) {
+          return this.toStatus(session, currentInterval);
+        }
         const isCurrentWindowMemberBreak =
           currentInterval.source === StudyTransitionSource.MEMBER &&
           currentInterval.startedAt >= currentStudyWindowStartedAt;
@@ -410,6 +782,11 @@ export class StudyTimeService {
         nextState === StudyIntervalState.STUDY &&
         source === StudyTransitionSource.MEMBER
       ) {
+        if (currentInterval?.source === StudyTransitionSource.SYSTEM) {
+          throw new BadRequestException(
+            '카메라 연결을 복구한 뒤 공부 상태로 돌아갈 수 있습니다.',
+          );
+        }
         const slots = await tx.timetable.findMany({
           select: {
             slot: true,
@@ -423,6 +800,25 @@ export class StudyTimeService {
             '공부 교시 시간에만 공부 상태로 돌아갈 수 있습니다.',
           );
         }
+      }
+
+      if (
+        currentInterval?.state === StudyIntervalState.BREAK &&
+        currentInterval.source === StudyTransitionSource.SYSTEM &&
+        nextState === StudyIntervalState.BREAK &&
+        source === StudyTransitionSource.MEMBER
+      ) {
+        await tx.studyInterval.create({
+          data: {
+            sessionId: session.id,
+            userId,
+            state: StudyIntervalState.BREAK,
+            source: StudyTransitionSource.MEMBER,
+            startedAt: now,
+            endedAt: now,
+          },
+        });
+        return this.toStatus(session, currentInterval);
       }
 
       if (currentInterval?.state === nextState) {
@@ -583,6 +979,86 @@ export class StudyTimeService {
     );
   }
 
+  private async shouldRestoreMemberBreak(
+    tx: Prisma.TransactionClient,
+    sessionId: string,
+    currentInterval: ActiveStudyInterval,
+    now: Date,
+  ): Promise<boolean> {
+    let memberBreakStartedAt: Date | null = null;
+
+    if (currentInterval.source === StudyTransitionSource.MEMBER) {
+      if (currentInterval.state !== StudyIntervalState.BREAK) return false;
+      memberBreakStartedAt = currentInterval.startedAt;
+    } else if (currentInterval.source === StudyTransitionSource.SYSTEM) {
+      const memberTransitionDuringOutage = await tx.studyInterval.findFirst({
+        where: {
+          sessionId,
+          id: { not: currentInterval.id },
+          source: StudyTransitionSource.MEMBER,
+          startedAt: {
+            gte: currentInterval.startedAt,
+            lte: now,
+          },
+        },
+        select: {
+          state: true,
+          startedAt: true,
+        },
+        orderBy: { startedAt: 'desc' },
+      });
+      if (memberTransitionDuringOutage) {
+        if (memberTransitionDuringOutage.state !== StudyIntervalState.BREAK) {
+          return false;
+        }
+        memberBreakStartedAt = memberTransitionDuringOutage.startedAt;
+      } else {
+        const priorInterval = await tx.studyInterval.findFirst({
+          where: {
+            sessionId,
+            id: { not: currentInterval.id },
+            startedAt: { lte: currentInterval.startedAt },
+          },
+          select: {
+            state: true,
+            source: true,
+            startedAt: true,
+            endedAt: true,
+          },
+          orderBy: { startedAt: 'desc' },
+        });
+        if (
+          priorInterval?.state !== StudyIntervalState.BREAK ||
+          priorInterval.source !== StudyTransitionSource.MEMBER ||
+          priorInterval.endedAt?.getTime() !==
+            currentInterval.startedAt.getTime()
+        ) {
+          return false;
+        }
+        memberBreakStartedAt = priorInterval.startedAt;
+      }
+    }
+
+    if (!memberBreakStartedAt) return false;
+
+    const slots = await tx.timetable.findMany({
+      select: {
+        slot: true,
+        startTime: true,
+        endTime: true,
+        isBreak: true,
+      },
+    });
+    const currentStudyWindowStartedAt = this.currentStudyWindowStartedAt(
+      slots,
+      now,
+    );
+    return Boolean(
+      currentStudyWindowStartedAt &&
+      memberBreakStartedAt >= currentStudyWindowStartedAt,
+    );
+  }
+
   private async closeIntervals(
     tx: Prisma.TransactionClient,
     intervalIds: string[],
@@ -590,10 +1066,19 @@ export class StudyTimeService {
   ): Promise<void> {
     if (intervalIds.length === 0) return;
 
-    await tx.studyInterval.updateMany({
-      where: { id: { in: intervalIds }, endedAt: null },
-      data: { endedAt: now, openSessionKey: null },
+    const intervals = await tx.studyInterval.findMany({
+      where: { id: { in: intervalIds } },
+      select: { id: true, startedAt: true },
     });
+    for (const interval of intervals) {
+      await tx.studyInterval.updateMany({
+        where: { id: interval.id, endedAt: null },
+        data: {
+          endedAt: interval.startedAt > now ? interval.startedAt : now,
+          openSessionKey: null,
+        },
+      });
+    }
     await tx.studyInterval.updateMany({
       where: {
         id: { in: intervalIds },
@@ -635,7 +1120,7 @@ export class StudyTimeService {
         sessionId: { in: sessionIds },
         OR: [{ endedAt: null }, { openSessionKey: { not: null } }],
       },
-      select: { id: true },
+      select: { id: true, sessionId: true, startedAt: true },
     });
     await this.closeIntervals(
       tx,
@@ -643,14 +1128,28 @@ export class StudyTimeService {
       now,
     );
 
-    await tx.studySession.updateMany({
-      where: { id: { in: sessionIds }, endedAt: null },
-      data: {
-        endedAt: now,
-        endReason: reason,
-        openUserKey: null,
-      },
+    const sessions = await tx.studySession.findMany({
+      where: { id: { in: sessionIds } },
+      select: { id: true, startedAt: true },
     });
+    for (const session of sessions) {
+      const latestIntervalStart = intervals
+        .filter((interval) => interval.sessionId === session.id)
+        .reduce(
+          (latest, interval) =>
+            interval.startedAt > latest ? interval.startedAt : latest,
+          session.startedAt,
+        );
+      const endedAt = latestIntervalStart > now ? latestIntervalStart : now;
+      await tx.studySession.updateMany({
+        where: { id: session.id, endedAt: null },
+        data: {
+          endedAt,
+          endReason: reason,
+          openUserKey: null,
+        },
+      });
+    }
     await tx.studySession.updateMany({
       where: {
         id: { in: sessionIds },
@@ -903,7 +1402,15 @@ export class StudyTimeService {
   }
 
   private validTime(value: Date): Date {
-    return Number.isFinite(value.getTime()) ? value : this.now();
+    const now = this.now();
+    if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
+      return now;
+    }
+    if (value.getTime() > now.getTime()) {
+      this.logger.warn('Clamped a future study-time transition timestamp.');
+      return now;
+    }
+    return value;
   }
 
   private assertLiveKitIds(
@@ -911,7 +1418,12 @@ export class StudyTimeService {
     participantSid: string,
     trackSid: string,
   ): void {
-    if (!roomSid.trim() || !participantSid.trim() || !trackSid.trim()) {
+    const ids: unknown[] = [roomSid, participantSid, trackSid];
+    if (
+      ids.some(
+        (value) => typeof value !== 'string' || value.trim().length === 0,
+      )
+    ) {
       throw new BadRequestException(
         'LiveKit 참가자와 카메라 트랙 정보가 필요합니다.',
       );
