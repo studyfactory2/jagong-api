@@ -218,6 +218,11 @@ export class MembershipAdminService {
                   StudyChallengeStatus.ACTIVE,
                 ],
               },
+              OR: [
+                { confirmedAt: null },
+                { rulesVersion: null },
+                { endsAtExclusive: { gt: refundedAt } },
+              ],
             },
             select: { id: true },
           });

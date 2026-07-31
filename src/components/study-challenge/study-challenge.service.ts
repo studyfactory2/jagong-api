@@ -26,6 +26,8 @@ import {
   STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
 } from '../../libs/study-challenge-rules';
 import { extendMembershipEnd } from '../membership/domain/membership-window';
+import { StudyDurationAggregationService } from '../study-time/services/study-duration-aggregation.service';
+import { StudyChallengeReconciliationService } from './services/study-challenge-reconciliation.service';
 
 const DAYS_PER_WEEK = 7;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -44,10 +46,15 @@ type EligibleAccess = {
 
 @Injectable()
 export class StudyChallengeService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly reconciliation: StudyChallengeReconciliationService,
+    private readonly studyDuration: StudyDurationAggregationService,
+  ) {}
 
   public async getMyChallengeStatus(userId: string) {
     const referenceAt = new Date();
+    await this.reconciliation.reconcileForUser(userId, referenceAt);
     const { startsAt, endsAtExclusive } = this.nextChallengeWindow(referenceAt);
 
     return await this.prisma.$transaction(async (tx) => {
@@ -103,6 +110,26 @@ export class StudyChallengeService {
         throw new NotFoundException('회원을 찾을 수 없습니다.');
       }
 
+      const currentWeek =
+        currentChallenge?.confirmedAt &&
+        currentChallenge.weeks.find(
+          (week) =>
+            week.status === StudyChallengeWeekStatus.PENDING &&
+            week.startsAt <= referenceAt &&
+            referenceAt < week.endsAtExclusive,
+        );
+      const currentWeekProgress = currentWeek
+        ? await this.studyDuration.aggregateUserInTransaction(
+            tx,
+            userId,
+            {
+              startsAt: currentWeek.startsAt,
+              endsAtExclusive: currentWeek.endsAtExclusive,
+            },
+            referenceAt,
+          )
+        : null;
+
       let unavailableReason: string | null = null;
       if (member.role !== Role.MEMBER) {
         unavailableReason = '회원만 공부 도전에 참여할 수 있습니다.';
@@ -146,7 +173,15 @@ export class StudyChallengeService {
         canJoin: unavailableReason === null,
         unavailableReason,
         currentChallenge: currentChallenge
-          ? this.challengeResponse(currentChallenge)
+          ? this.challengeResponse(
+              currentChallenge,
+              currentWeek && currentWeekProgress
+                ? {
+                    weekId: currentWeek.id,
+                    studySeconds: currentWeekProgress.studySeconds,
+                  }
+                : undefined,
+            )
           : null,
         latestResult: latestResult
           ? this.challengeResponse(latestResult)
@@ -636,7 +671,10 @@ export class StudyChallengeService {
     };
   }
 
-  private challengeResponse(challenge: StudyChallengeWithWeeks) {
+  private challengeResponse(
+    challenge: StudyChallengeWithWeeks,
+    liveProgress?: { weekId: string; studySeconds: number },
+  ) {
     return {
       id: challenge.id,
       rulesVersion: challenge.confirmedAt ? challenge.rulesVersion : null,
@@ -654,7 +692,9 @@ export class StudyChallengeService {
         status: week.status,
         studySeconds:
           week.status === StudyChallengeWeekStatus.PENDING
-            ? null
+            ? liveProgress?.weekId === week.id
+              ? liveProgress.studySeconds
+              : null
             : week.studySeconds,
         finalizedAt: week.finalizedAt,
       })),

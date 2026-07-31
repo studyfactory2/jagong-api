@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { StudyIntervalState } from '@prisma/client';
+import { Prisma, StudyIntervalState } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import {
   addSeoulDays,
@@ -18,6 +18,8 @@ export type UserStudyDuration = Readonly<{
   userId: string;
   studySeconds: number;
 }>;
+
+type StudyIntervalClient = Pick<Prisma.TransactionClient, 'studyInterval'>;
 
 @Injectable()
 export class StudyDurationAggregationService {
@@ -56,8 +58,49 @@ export class StudyDurationAggregationService {
     window: StudyDurationWindow,
     now: Date = new Date(),
   ): Promise<UserStudyDuration> {
+    return await this.aggregateUserWithClient(this.prisma, userId, window, now);
+  }
+
+  public async aggregateUserInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    window: StudyDurationWindow,
+    now: Date = new Date(),
+  ): Promise<UserStudyDuration> {
+    return await this.aggregateUserWithClient(tx, userId, window, now);
+  }
+
+  public async aggregateUsers(
+    userIds: string[],
+    window: StudyDurationWindow,
+    now: Date = new Date(),
+  ): Promise<UserStudyDuration[]> {
+    return await this.aggregateUsersWithClient(
+      this.prisma,
+      userIds,
+      window,
+      now,
+    );
+  }
+
+  public async aggregateUsersInTransaction(
+    tx: Prisma.TransactionClient,
+    userIds: string[],
+    window: StudyDurationWindow,
+    now: Date = new Date(),
+  ): Promise<UserStudyDuration[]> {
+    return await this.aggregateUsersWithClient(tx, userIds, window, now);
+  }
+
+  private async aggregateUserWithClient(
+    client: StudyIntervalClient,
+    userId: string,
+    window: StudyDurationWindow,
+    now: Date,
+  ): Promise<UserStudyDuration> {
     const normalizedUserId = this.validUserId(userId);
-    const [duration] = await this.aggregateUsers(
+    const [duration] = await this.aggregateUsersWithClient(
+      client,
       [normalizedUserId],
       window,
       now,
@@ -65,10 +108,11 @@ export class StudyDurationAggregationService {
     return duration;
   }
 
-  public async aggregateUsers(
+  private async aggregateUsersWithClient(
+    client: StudyIntervalClient,
     userIds: string[],
     window: StudyDurationWindow,
-    now: Date = new Date(),
+    now: Date,
   ): Promise<UserStudyDuration[]> {
     const normalizedUserIds = this.uniqueUserIds(userIds);
     const validatedWindow = this.validWindow(window);
@@ -87,7 +131,7 @@ export class StudyDurationAggregationService {
       return this.toDurations(normalizedUserIds, totalsByUserId);
     }
 
-    const intervals = await this.prisma.studyInterval.findMany({
+    const intervals = await client.studyInterval.findMany({
       where: {
         userId: { in: normalizedUserIds },
         state: StudyIntervalState.STUDY,
