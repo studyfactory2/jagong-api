@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { addSeoulMonths, startOfSeoulDay } from '../../libs/seoul-time';
+import { addSeoulMonths, startOfSeoulDay } from '../../../libs/seoul-time';
 
 type MembershipWindowSegment = {
   periodStart: Date | null;

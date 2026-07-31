@@ -8,16 +8,16 @@ import {
 import { Prisma } from '@prisma/client';
 import { Webhook } from '@portone/server-sdk';
 import type { IncomingHttpHeaders } from 'node:http';
-import { PrismaService } from '../../database/prisma.service';
-import { runSerializableTransaction } from '../../database/serializable-transaction';
-import { PortOneWebhookInput } from '../../libs/dto/membership/membership.input';
-import { PLANS } from '../../libs/dto/membership/plans';
+import { PrismaService } from '../../../database/prisma.service';
+import { runSerializableTransaction } from '../../../database/serializable-transaction';
+import { PortOneWebhookInput } from '../../../libs/dto/membership/membership.input';
+import { PLANS } from '../../../libs/dto/membership/plans';
 import {
   computePaidMembershipPeriod,
   setMembershipWindow,
-} from './membership-window';
-import { PAID_SUCCESS_VISIBILITY_MS } from './membership-checkout.constants';
-import { PaymentGatewayService } from './payments-gateway.service';
+} from '../domain/membership-window';
+import { PAID_SUCCESS_VISIBILITY_MS } from '../domain/membership-checkout.constants';
+import { PaymentGatewayService } from '../payments-gateway.service';
 
 type GatewayVerification = Awaited<ReturnType<PaymentGatewayService['verify']>>;
 

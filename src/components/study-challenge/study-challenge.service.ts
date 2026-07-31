@@ -25,7 +25,7 @@ import {
   STUDY_CHALLENGE_WEEK_COUNT,
   STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
 } from '../../libs/study-challenge-rules';
-import { extendMembershipEnd } from '../membership/membership-window';
+import { extendMembershipEnd } from '../membership/domain/membership-window';
 
 const DAYS_PER_WEEK = 7;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;

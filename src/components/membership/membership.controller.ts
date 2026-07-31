@@ -15,7 +15,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { MembershipService } from './membership.service';
-import { FreeTrialService } from './free-trial.service';
+import { FreeTrialService } from './services/free-trial.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';

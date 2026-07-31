@@ -2,8 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 import {
   CURRENT_REFUND_MONTHLY_BASE,
   DAY_MS,
-} from '../../libs/dto/membership/plans';
-import { startOfSeoulDay } from '../../libs/seoul-time';
+} from '../../../libs/dto/membership/plans';
+import { startOfSeoulDay } from '../../../libs/seoul-time';
 
 export type RefundCalculation = {
   amount: number;

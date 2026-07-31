@@ -4,15 +4,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { MembershipGrantType } from '@prisma/client';
-import { PrismaService } from '../../database/prisma.service';
-import { runSerializableTransaction } from '../../database/serializable-transaction';
-import { GrantFreeTrialInput } from '../../libs/dto/membership/membership.input';
+import { PrismaService } from '../../../database/prisma.service';
+import { runSerializableTransaction } from '../../../database/serializable-transaction';
+import { GrantFreeTrialInput } from '../../../libs/dto/membership/membership.input';
 import {
   addSeoulDays,
   parseSeoulDateOnly,
   startOfSeoulDay,
-} from '../../libs/seoul-time';
-import { setMembershipWindow } from './membership-window';
+} from '../../../libs/seoul-time';
+import { setMembershipWindow } from '../domain/membership-window';
 
 @Injectable()
 export class FreeTrialService {
