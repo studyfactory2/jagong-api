@@ -45,6 +45,21 @@ export function startOfSeoulDay(date: Date = new Date()): Date {
   return new Date(Date.UTC(year, month - 1, day) - SEOUL_UTC_OFFSET_MS);
 }
 
+export function startOfSeoulWeek(date: Date = new Date()): Date {
+  const { year, month, day } = seoulClockParts(date);
+  const calendarDay = new Date(Date.UTC(year, month - 1, day));
+  const daysSinceMonday = (calendarDay.getUTCDay() + 6) % 7;
+
+  return new Date(
+    Date.UTC(year, month - 1, day - daysSinceMonday) - SEOUL_UTC_OFFSET_MS,
+  );
+}
+
+export function startOfSeoulMonth(date: Date = new Date()): Date {
+  const { year, month } = seoulClockParts(date);
+  return new Date(Date.UTC(year, month - 1, 1) - SEOUL_UTC_OFFSET_MS);
+}
+
 export function parseSeoulDateOnly(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.slice(0, 10));
   if (!match) return null;
