@@ -1,0 +1,95 @@
+import { BadRequestException } from '@nestjs/common';
+import {
+  CURRENT_REFUND_MONTHLY_BASE,
+  DAY_MS,
+} from '../../libs/dto/membership/plans';
+import { startOfSeoulDay } from '../../libs/seoul-time';
+
+export type RefundCalculation = {
+  amount: number;
+  refundAmount: number;
+  refundCharge: number;
+  refundUsedDays: number;
+};
+
+export type PaymentPricing = {
+  amount: number;
+  discountAmount: number;
+  discountReason: string | null;
+  discountedById: string | null;
+  refundMonthlyBase: number;
+};
+
+type DiscountRequest = {
+  discountAmount?: number;
+  discountReason?: string;
+};
+
+export function calculateRefund(
+  amount: number,
+  refundMonthlyBase: number,
+  periodStart: Date | null,
+  periodEnd: Date | null,
+  referenceAt: Date = new Date(),
+): RefundCalculation {
+  const normalizedStart = periodStart ? startOfSeoulDay(periodStart) : null;
+  const normalizedEnd = periodEnd ? startOfSeoulDay(periodEnd) : null;
+  if (!normalizedStart || !normalizedEnd || referenceAt <= normalizedStart) {
+    return {
+      amount,
+      refundUsedDays: 0,
+      refundCharge: 0,
+      refundAmount: amount,
+    };
+  }
+
+  const effectiveEnd =
+    normalizedEnd < referenceAt ? normalizedEnd : referenceAt;
+  const usedDays = Math.max(
+    0,
+    Math.ceil((effectiveEnd.getTime() - normalizedStart.getTime()) / DAY_MS),
+  );
+  const charge = Math.min(
+    amount,
+    Math.round((refundMonthlyBase * usedDays) / 30),
+  );
+
+  return {
+    amount,
+    refundUsedDays: usedDays,
+    refundCharge: charge,
+    refundAmount: Math.max(0, amount - charge),
+  };
+}
+
+export function createPaymentPricing(
+  plan: { total: number },
+  input: DiscountRequest = {},
+  adminId?: string,
+): PaymentPricing {
+  const discountAmount = input.discountAmount ?? 0;
+  if (!Number.isInteger(discountAmount) || discountAmount < 0) {
+    throw new BadRequestException('할인 금액은 0원 이상의 정수여야 합니다.');
+  }
+  if (discountAmount >= plan.total) {
+    throw new BadRequestException(
+      '할인 금액은 이용권 정상가보다 작아야 합니다. 무료 이용은 체험권으로 등록해주세요.',
+    );
+  }
+
+  const discountReason = input.discountReason?.trim() || null;
+  if (discountAmount > 0 && !discountReason) {
+    throw new BadRequestException('할인 적용 시 할인 사유를 입력해주세요.');
+  }
+  if (discountAmount > 0 && !adminId) {
+    throw new BadRequestException('할인 처리 관리자 정보가 필요합니다.');
+  }
+
+  return {
+    amount: plan.total - discountAmount,
+    discountAmount,
+    discountReason: discountAmount > 0 ? discountReason : null,
+    discountedById: discountAmount > 0 ? (adminId ?? null) : null,
+    refundMonthlyBase: CURRENT_REFUND_MONTHLY_BASE,
+  };
+}

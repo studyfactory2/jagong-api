@@ -20,11 +20,7 @@ import { runSerializableTransaction } from '../../database/serializable-transact
 import { EventsGateway } from '../realtime/events.gateway';
 import { StorageService } from '../storage/storage.service';
 import { PaymentGatewayService } from './payments-gateway.service';
-import {
-  PLANS,
-  CURRENT_REFUND_MONTHLY_BASE,
-  DAY_MS,
-} from '../../libs/dto/membership/plans';
+import { PLANS, DAY_MS } from '../../libs/dto/membership/plans';
 import {
   CheckoutInput,
   ConsultationCheckoutInput,
@@ -42,33 +38,16 @@ import {
   SEOUL_TIME_ZONE,
   startOfSeoulDay,
 } from '../../libs/seoul-time';
-import { setMembershipWindow } from './membership-window';
+import {
+  computePaidMembershipPeriod,
+  rebuildMembershipWindow,
+  setMembershipWindow,
+} from './membership-window';
+import { calculateRefund, createPaymentPricing } from './membership-pricing';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 type RateLimitEntry = { count: number; resetAt: number };
 type GatewayVerification = Awaited<ReturnType<PaymentGatewayService['verify']>>;
-type RefundCalculation = {
-  amount: number;
-  refundAmount: number;
-  refundCharge: number;
-  refundUsedDays: number;
-};
-type PaymentPricing = {
-  amount: number;
-  discountAmount: number;
-  discountReason: string | null;
-  discountedById: string | null;
-  refundMonthlyBase: number;
-};
-type DiscountRequest = {
-  discountAmount?: number;
-  discountReason?: string;
-};
-type MembershipWindowSegment = {
-  periodStart: Date | null;
-  periodEnd: Date | null;
-  createdAt: Date;
-};
 
 @Injectable()
 export class MembershipService {
@@ -146,7 +125,7 @@ export class MembershipService {
     console.log('checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
-    const pricing = this.paymentPricing(plan);
+    const pricing = createPaymentPricing(plan);
 
     const payment = await this.prisma.payment.create({
       data: {
@@ -386,7 +365,7 @@ export class MembershipService {
     console.log('create consultation checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
-    const pricing = this.paymentPricing(plan, input, adminId);
+    const pricing = createPaymentPricing(plan, input, adminId);
 
     const consultation = await this.prisma.consultation.findUnique({
       where: { id: consultationId },
@@ -397,7 +376,7 @@ export class MembershipService {
     }
 
     const periodStart = this.parseDateOnly(input.startDate);
-    const periodEnd = this.addMembershipMonths(periodStart, plan.months);
+    const periodEnd = addSeoulMonths(periodStart, plan.months);
     const checkoutIssuedAt = new Date();
     const checkoutExpiresAt = new Date(
       checkoutIssuedAt.getTime() + this.pendingCheckoutTtlMs,
@@ -506,7 +485,7 @@ export class MembershipService {
     console.log('replace consultation checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
-    const pricing = this.paymentPricing(plan, input, adminId);
+    const pricing = createPaymentPricing(plan, input, adminId);
 
     const consultation = await this.prisma.consultation.findUnique({
       where: { id: consultationId },
@@ -518,7 +497,7 @@ export class MembershipService {
 
     const periodStart = this.parseDateOnly(input.startDate);
     this.assertCheckoutStartDateAllowed(periodStart);
-    const periodEnd = this.addMembershipMonths(periodStart, plan.months);
+    const periodEnd = addSeoulMonths(periodStart, plan.months);
     const checkoutIssuedAt = new Date();
     const checkoutExpiresAt = new Date(
       checkoutIssuedAt.getTime() + this.pendingCheckoutTtlMs,
@@ -708,7 +687,7 @@ export class MembershipService {
     console.log('record manual payment');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
-    const pricing = this.paymentPricing(plan, input, confirmedById);
+    const pricing = createPaymentPricing(plan, input, confirmedById);
 
     const selectedStart = this.parseAdminStartDate(input.startDate);
     const paidAt = this.parseDateOnly(input.paidAt);
@@ -717,7 +696,7 @@ export class MembershipService {
       this.prisma,
       async (tx) => {
         const { periodStart, periodEnd, userStartDate } =
-          await this.computePeriod(
+          await computePaidMembershipPeriod(
             tx,
             input.userId,
             plan.months,
@@ -787,7 +766,7 @@ export class MembershipService {
       throw new BadRequestException('환불 계산 가능한 결제가 아닙니다.');
     }
 
-    return this.calcRefund(
+    return calculateRefund(
       payment.amount,
       payment.refundMonthlyBase,
       payment.periodStart,
@@ -810,7 +789,7 @@ export class MembershipService {
           throw new BadRequestException('환불 가능한 결제가 아닙니다.');
         }
 
-        const calc = this.calcRefund(
+        const calc = calculateRefund(
           payment.amount,
           payment.refundMonthlyBase,
           payment.periodStart,
@@ -865,9 +844,9 @@ export class MembershipService {
             });
           }
 
-          const membershipWindow = await this.rebuildMembershipWindow(
-            payment.userId,
+          const membershipWindow = await rebuildMembershipWindow(
             tx,
+            payment.userId,
           );
 
           await tx.user.update({
@@ -1073,7 +1052,7 @@ export class MembershipService {
           }
 
           const { periodStart, periodEnd, userStartDate } =
-            await this.computePeriod(tx, current.userId, plan.months);
+            await computePaidMembershipPeriod(tx, current.userId, plan.months);
           const result = await tx.payment.updateMany({
             where: {
               id: current.id,
@@ -1508,37 +1487,6 @@ export class MembershipService {
     return digits ? digits.slice(-4) : null;
   }
 
-  private async computePeriod(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    months: number,
-    selectedStart?: Date,
-  ) {
-    const user = await tx.user.findUnique({
-      where: { id: userId },
-      select: { startDate: true, membershipEnd: true },
-    });
-    if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
-
-    const preferredStart = startOfSeoulDay(selectedStart ?? new Date());
-    const membershipEnd = user.membershipEnd
-      ? startOfSeoulDay(user.membershipEnd)
-      : null;
-    const startDate = user.startDate ? startOfSeoulDay(user.startDate) : null;
-    const hasLaterMembershipEnd = Boolean(
-      membershipEnd && membershipEnd.getTime() > preferredStart.getTime(),
-    );
-    const base =
-      hasLaterMembershipEnd && membershipEnd ? membershipEnd : preferredStart;
-    const userStartDate = hasLaterMembershipEnd && startDate ? startDate : base;
-
-    return {
-      periodStart: base,
-      periodEnd: this.addMembershipMonths(base, months),
-      userStartDate,
-    };
-  }
-
   private assertCheckoutStartDateAllowed(start: Date): void {
     const today = startOfSeoulDay();
     const max = addSeoulDays(today, 30);
@@ -1575,154 +1523,6 @@ export class MembershipService {
     return start;
   }
 
-  private async rebuildMembershipWindow(
-    userId: string,
-    tx: Prisma.TransactionClient,
-  ): Promise<{ startDate: Date | null; membershipEnd: Date | null }> {
-    const now = new Date();
-    const [paid, grants] = await Promise.all([
-      tx.payment.findMany({
-        where: {
-          userId,
-          status: 'PAID',
-          periodStart: { not: null },
-          periodEnd: { not: null },
-        },
-        select: { periodStart: true, periodEnd: true, createdAt: true },
-      }),
-      tx.membershipGrant.findMany({
-        where: {
-          userId,
-          cancelledAt: null,
-        },
-        select: { periodStart: true, periodEnd: true, createdAt: true },
-      }),
-    ]);
-
-    const segments = [...paid, ...grants]
-      .map((segment) => ({
-        ...segment,
-        periodStart: segment.periodStart
-          ? startOfSeoulDay(segment.periodStart)
-          : null,
-        periodEnd: segment.periodEnd
-          ? startOfSeoulDay(segment.periodEnd)
-          : null,
-      }))
-      .sort((a, b) => {
-        const startDiff =
-          (a.periodStart?.getTime() ?? 0) - (b.periodStart?.getTime() ?? 0);
-        if (startDiff !== 0) return startDiff;
-        return a.createdAt.getTime() - b.createdAt.getTime();
-      });
-
-    const current = segments.find(
-      (p) =>
-        p.periodStart &&
-        p.periodEnd &&
-        p.periodStart <= now &&
-        now < p.periodEnd,
-    );
-    const next = segments.find(
-      (p) => p.periodStart && p.periodEnd && p.periodEnd > now,
-    );
-    const seed = current ?? next;
-
-    if (!seed?.periodStart || !seed.periodEnd) {
-      return { startDate: null, membershipEnd: null };
-    }
-
-    return {
-      startDate: seed.periodStart,
-      membershipEnd: this.contiguousMembershipEnd(seed.periodEnd, segments),
-    };
-  }
-
-  private calcRefund(
-    amount: number,
-    refundMonthlyBase: number,
-    periodStart: Date | null,
-    periodEnd: Date | null,
-  ): RefundCalculation {
-    const now = new Date();
-    const normalizedStart = periodStart ? startOfSeoulDay(periodStart) : null;
-    const normalizedEnd = periodEnd ? startOfSeoulDay(periodEnd) : null;
-    if (!normalizedStart || !normalizedEnd || now <= normalizedStart) {
-      return {
-        amount,
-        refundUsedDays: 0,
-        refundCharge: 0,
-        refundAmount: amount,
-      };
-    }
-
-    const effectiveEnd = normalizedEnd < now ? normalizedEnd : now;
-    const usedDays = Math.max(
-      0,
-      Math.ceil((effectiveEnd.getTime() - normalizedStart.getTime()) / DAY_MS),
-    );
-    const charge = Math.min(
-      amount,
-      Math.round((refundMonthlyBase * usedDays) / 30),
-    );
-    const refund = Math.max(0, amount - charge);
-    return {
-      amount,
-      refundUsedDays: usedDays,
-      refundCharge: charge,
-      refundAmount: refund,
-    };
-  }
-
-  private paymentPricing(
-    plan: { total: number },
-    input: DiscountRequest = {},
-    adminId?: string,
-  ): PaymentPricing {
-    const discountAmount = input.discountAmount ?? 0;
-    if (!Number.isInteger(discountAmount) || discountAmount < 0) {
-      throw new BadRequestException('할인 금액은 0원 이상의 정수여야 합니다.');
-    }
-    if (discountAmount >= plan.total) {
-      throw new BadRequestException(
-        '할인 금액은 이용권 정상가보다 작아야 합니다. 무료 이용은 체험권으로 등록해주세요.',
-      );
-    }
-
-    const discountReason = input.discountReason?.trim() || null;
-    if (discountAmount > 0 && !discountReason) {
-      throw new BadRequestException('할인 적용 시 할인 사유를 입력해주세요.');
-    }
-    if (discountAmount > 0 && !adminId) {
-      throw new BadRequestException('할인 처리 관리자 정보가 필요합니다.');
-    }
-
-    return {
-      amount: plan.total - discountAmount,
-      discountAmount,
-      discountReason: discountAmount > 0 ? discountReason : null,
-      discountedById: discountAmount > 0 ? (adminId ?? null) : null,
-      refundMonthlyBase: CURRENT_REFUND_MONTHLY_BASE,
-    };
-  }
-
-  private contiguousMembershipEnd(
-    seedEnd: Date,
-    segments: MembershipWindowSegment[],
-  ): Date {
-    let end = seedEnd;
-
-    for (const segment of segments) {
-      if (!segment.periodStart || !segment.periodEnd) continue;
-      if (segment.periodStart.getTime() > end.getTime()) break;
-      if (segment.periodEnd.getTime() > end.getTime()) {
-        end = segment.periodEnd;
-      }
-    }
-
-    return end;
-  }
-
   private hasValidImageSignature(buffer: Buffer, mimetype: string): boolean {
     if (mimetype === 'image/png') {
       return buffer
@@ -1742,9 +1542,5 @@ export class MembershipService {
     }
 
     return false;
-  }
-
-  private addMembershipMonths(date: Date, months: number): Date {
-    return addSeoulMonths(date, months);
   }
 }
