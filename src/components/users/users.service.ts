@@ -29,6 +29,7 @@ import {
 } from '../../libs/dto/common/pagination';
 import { managerBranchScope } from '../auth/branch-scope';
 import { startOfSeoulDay } from '../../libs/seoul-time';
+import { EventsGateway } from '../realtime/events.gateway';
 
 type LoginThrottleEntry = {
   attempts: number;
@@ -49,6 +50,7 @@ export class UsersService {
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
     private readonly policyService: PolicyService,
+    private readonly eventsGateway: EventsGateway,
   ) {}
 
   // One place to strip the password hash before returning a user.
@@ -630,6 +632,10 @@ export class UsersService {
       include: { branch: true },
     });
 
+    if (input.isActive !== undefined || input.branchId !== undefined) {
+      await this.eventsGateway.refreshUserSockets(userId);
+    }
+
     return this.excludePassword(response);
   }
 
@@ -638,6 +644,8 @@ export class UsersService {
       where: { id: userId },
       data: { isActive: false },
     });
+
+    await this.eventsGateway.refreshUserSockets(userId);
 
     return this.excludePassword(response);
   }

@@ -21,6 +21,7 @@ import {
 import { PLANS } from '../../../libs/dto/membership/plans';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
+import { EventsGateway } from '../../realtime/events.gateway';
 import { parseMembershipDateOnly } from '../domain/membership-date';
 import {
   calculateRefund,
@@ -39,6 +40,7 @@ export class MembershipAdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly eventsGateway: EventsGateway,
   ) {}
 
   public async getPayments(input: GetPaymentsInput) {
@@ -106,7 +108,7 @@ export class MembershipAdminService {
     }
     const adminMemo = this.optionalText(input.adminMemo);
 
-    return await runSerializableTransaction(
+    const payment = await runSerializableTransaction(
       this.prisma,
       async (tx) => {
         const existing = await tx.payment.findUnique({
@@ -158,6 +160,9 @@ export class MembershipAdminService {
       '수동 결제 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
       ['P2002', 'P2034'],
     );
+
+    await this.eventsGateway.refreshUserSockets(payment.userId);
+    return payment;
   }
 
   public async attachReceiptFile(paymentId: string, file?: UploadFile) {
@@ -221,7 +226,7 @@ export class MembershipAdminService {
       );
     }
 
-    return await runSerializableTransaction(
+    const payment = await runSerializableTransaction(
       this.prisma,
       async (tx) => {
         const payment = await tx.payment.findUnique({
@@ -319,6 +324,11 @@ export class MembershipAdminService {
       },
       '환불 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
     );
+
+    if (payment.userId) {
+      await this.eventsGateway.refreshUserSockets(payment.userId);
+    }
+    return payment;
   }
 
   private async withReceiptUrls<T extends { receiptUrl: string | null }>(

@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   WebSocketGateway,
   WebSocketServer,
@@ -7,6 +9,7 @@ import {
   MessageBody,
   ConnectedSocket,
 } from '@nestjs/websockets';
+import { Role } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthService } from '../auth/auth.service';
@@ -17,6 +20,9 @@ import { websocketCorsOptions } from '../../config/cors';
 export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
+
+  private readonly logger = new Logger(EventsGateway.name);
+  private readonly socketMaintenanceTails = new Map<string, Promise<void>>();
 
   // userId -> number of open sockets (one user may have several tabs open).
   private online = new Map<string, number>();
@@ -37,7 +43,6 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         client.handshake.headers?.authorization?.split(' ')[1];
 
       const user = await this.authService.verifyToken(token);
-      const connectedAt = new Date();
 
       // Stash identity on the socket so later events know who's talking.
       client.data.userId = user.userId;
@@ -45,31 +50,16 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.data.role = user.role;
       client.data.branchId = user.branchId;
 
-      // Rooms let us target pushes: a private room per user, a global admin
-      // room, and branch-scoped staff rooms.
+      // Join the stable private room first. Database revalidation below assigns
+      // exactly one current admin, staff, or eligible-member authority room.
       await client.join(`user:${user.userId}`);
-      if (user.role === 'ADMIN') {
-        await client.join('admins');
-      } else if (user.role === 'STAFF' && user.branchId) {
-        await client.join(this.staffRoom(user.branchId));
-      } else if (user.role === 'MEMBER' && user.branchId) {
-        const member = await this.prisma.user.findUnique({
-          where: { id: user.userId },
-          select: {
-            role: true,
-            isActive: true,
-            startDate: true,
-            membershipEnd: true,
-          },
-        });
-        if (member && isMemberEligibleAt(member, connectedAt)) {
-          await client.join(this.memberRoom(user.branchId));
-        }
-      }
 
       if (!client.connected) return;
       this.addOnline(user.userId);
       client.data.onlineRegistered = true;
+      await this.refreshUserSockets(user.userId);
+      if (!client.connected) return;
+
       console.log(
         `[socket] + ${user.name} connected (online: ${this.online.size})`,
       );
@@ -94,6 +84,38 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     );
     this.broadcastOnlineCount();
     this.broadcastWorkStatus();
+  }
+
+  public async refreshUserSockets(userId: string): Promise<void> {
+    await this.runUserSocketMaintenance(userId, 'refresh user sockets', () =>
+      this.revalidateSockets(userId),
+    );
+  }
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  public async revalidateConnectedSockets(): Promise<void> {
+    try {
+      if (!this.server) return;
+
+      const sockets = await this.server.fetchSockets();
+      const userIds = [
+        ...new Set(
+          sockets
+            .filter(
+              (socket) =>
+                typeof socket.data?.userId === 'string' &&
+                socket.data.onlineRegistered === true,
+            )
+            .map((socket) => socket.data.userId as string),
+        ),
+      ];
+
+      await Promise.all(
+        userIds.map((userId) => this.refreshUserSockets(userId)),
+      );
+    } catch (error) {
+      this.logSocketMaintenanceError('revalidate connected sockets', error);
+    }
   }
 
   // Test event: client emits "ping", we reply with "pong". Proves the pipe works.
@@ -173,6 +195,100 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.working.delete(userId);
     this.broadcastWorkStatus();
     return true;
+  }
+
+  private async revalidateSockets(userId: string): Promise<void> {
+    if (!this.server) return;
+
+    const sockets = await this.server.in(`user:${userId}`).fetchSockets();
+    const authenticatedSockets = sockets.filter(
+      (socket) =>
+        socket.data?.userId === userId && socket.data.onlineRegistered === true,
+    );
+    if (authenticatedSockets.length === 0) return;
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        role: true,
+        branchId: true,
+        isActive: true,
+        startDate: true,
+        membershipEnd: true,
+      },
+    });
+    const referenceAt = new Date();
+
+    for (const socket of authenticatedSockets) {
+      if (!user || !user.isActive) {
+        socket.disconnect(true);
+        continue;
+      }
+
+      let authorizedRoom: string | null = null;
+      if (user.role === Role.ADMIN) {
+        authorizedRoom = 'admins';
+      } else if (user.role === Role.STAFF && user.branchId) {
+        authorizedRoom = this.staffRoom(user.branchId);
+      } else if (
+        user.role === Role.MEMBER &&
+        user.branchId &&
+        isMemberEligibleAt(user, referenceAt)
+      ) {
+        authorizedRoom = this.memberRoom(user.branchId);
+      }
+
+      for (const room of [...socket.rooms]) {
+        if (this.isAuthorityRoom(room) && room !== authorizedRoom) {
+          socket.leave(room);
+        }
+      }
+
+      if (authorizedRoom) socket.join(authorizedRoom);
+      socket.data.role = user.role;
+      socket.data.branchId = user.branchId;
+    }
+  }
+
+  private async runUserSocketMaintenance(
+    userId: string,
+    action: string,
+    operation: () => Promise<void>,
+  ): Promise<void> {
+    const previous =
+      this.socketMaintenanceTails.get(userId) ?? Promise.resolve();
+    const maintenance = previous.then(operation);
+    const settled = maintenance.catch(() => undefined);
+    this.socketMaintenanceTails.set(userId, settled);
+
+    try {
+      await maintenance;
+    } catch (error) {
+      this.logSocketMaintenanceError(action, error);
+    } finally {
+      if (this.socketMaintenanceTails.get(userId) === settled) {
+        this.socketMaintenanceTails.delete(userId);
+      }
+    }
+  }
+
+  private logSocketMaintenanceError(action: string, error: unknown): void {
+    this.logger.error(
+      `Failed to ${action}`,
+      error instanceof Error
+        ? error.stack
+        : typeof error === 'string'
+          ? error
+          : undefined,
+    );
+  }
+
+  private isAuthorityRoom(room: string): boolean {
+    return (
+      room === 'admins' ||
+      room.startsWith('staff:') ||
+      room.startsWith('members:')
+    );
   }
 
   private addOnline(userId: string): void {
