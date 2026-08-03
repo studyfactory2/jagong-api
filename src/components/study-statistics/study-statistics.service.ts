@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
+import { MemberStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
   StudyDurationTotalDto,
@@ -99,6 +99,7 @@ export class StudyStatisticsService {
         where: {
           role: Role.MEMBER,
           isActive: true,
+          memberStatus: MemberStatus.ACTIVE,
           branchId: viewer.branchId,
           startDate: { lte: generatedAt },
           membershipEnd: { gt: generatedAt },

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { MemberStatus } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import {
   addSeoulDays,
@@ -26,6 +27,7 @@ export class MembershipExpirationService {
         where: {
           membershipEnd: { gte: membershipEndStart, lt: membershipEndEnd },
           isActive: true,
+          memberStatus: MemberStatus.ACTIVE,
         },
         select: { id: true },
       });

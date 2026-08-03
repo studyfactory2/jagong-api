@@ -6,7 +6,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { MemberStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { AuthService } from '../auth.service';
@@ -48,10 +48,15 @@ export class MembershipGuard implements CanActivate {
 
     const user = await this.prisma.user.findUnique({
       where: { id: authUser.userId },
-      select: { isActive: true, startDate: true, membershipEnd: true },
+      select: {
+        isActive: true,
+        memberStatus: true,
+        startDate: true,
+        membershipEnd: true,
+      },
     });
 
-    if (!user?.isActive) {
+    if (!user?.isActive || user.memberStatus !== MemberStatus.ACTIVE) {
       throw new ForbiddenException('활성화된 회원만 이용할 수 있습니다.');
     }
 

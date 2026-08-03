@@ -4,7 +4,7 @@ import {
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
-import { Role, StudySessionEndReason } from '@prisma/client';
+import { MemberStatus, Role, StudySessionEndReason } from '@prisma/client';
 import type { IncomingHttpHeaders } from 'http';
 import { PrismaService } from '../../../database/prisma.service';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
@@ -970,6 +970,7 @@ export class LiveKitWebhookService {
         role: true,
         branchId: true,
         isActive: true,
+        memberStatus: true,
         startDate: true,
         membershipEnd: true,
       },
@@ -985,6 +986,7 @@ export class LiveKitWebhookService {
       : null;
     const eligibleForRoom = Boolean(
       member.isActive &&
+      member.memberStatus === MemberStatus.ACTIVE &&
       member.branchId === roomName &&
       startDate &&
       startDate <= now &&
@@ -1148,6 +1150,7 @@ export class LiveKitWebhookService {
         role: true,
         branchId: true,
         isActive: true,
+        memberStatus: true,
         startDate: true,
         membershipEnd: true,
       },
@@ -1165,6 +1168,7 @@ export class LiveKitWebhookService {
         : null;
       if (
         !user.isActive ||
+        user.memberStatus !== MemberStatus.ACTIVE ||
         !startDate ||
         startDate > now ||
         !membershipEnd ||

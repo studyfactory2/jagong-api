@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
+import { MemberStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { GetSessionsInput } from '../../../libs/dto/cam-session/cam-session.input';
 import {
@@ -78,6 +78,7 @@ export class CamQueryService {
           where: {
             role: Role.MEMBER,
             isActive: true,
+            memberStatus: MemberStatus.ACTIVE,
             branchId: user.branchId,
           },
           select: {
@@ -85,6 +86,7 @@ export class CamQueryService {
             name: true,
             role: true,
             isActive: true,
+            memberStatus: true,
             startDate: true,
             membershipEnd: true,
           },
@@ -98,6 +100,7 @@ export class CamQueryService {
             user: {
               role: Role.MEMBER,
               isActive: true,
+              memberStatus: MemberStatus.ACTIVE,
               branchId: user.branchId,
             },
           },

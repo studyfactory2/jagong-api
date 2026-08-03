@@ -11,7 +11,7 @@ import {
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { Role } from '@prisma/client';
+import { MemberStatus, Role } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
 import { RegistrationPolicyConsentInput } from '../policy/policy.input';
 
@@ -134,6 +134,10 @@ export class GetUsersInput extends PaginationQuery {
   @IsOptional()
   @IsEnum(Role)
   role?: Role;
+
+  @IsOptional()
+  @IsEnum(MemberStatus)
+  memberStatus?: MemberStatus;
 
   @IsOptional()
   @IsString()

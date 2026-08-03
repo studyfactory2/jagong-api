@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  MemberStatus,
   Prisma,
   Role,
   StudyIntervalState,
@@ -848,6 +849,7 @@ export class StudyTimeService {
         id: true,
         branchId: true,
         isActive: true,
+        memberStatus: true,
         role: true,
         startDate: true,
         membershipEnd: true,
@@ -857,6 +859,11 @@ export class StudyTimeService {
     if (!member.isActive || member.role !== Role.MEMBER) {
       throw new BadRequestException(
         '활성 회원만 공부시간을 기록할 수 있습니다.',
+      );
+    }
+    if (member.memberStatus !== MemberStatus.ACTIVE) {
+      throw new BadRequestException(
+        '차단된 회원은 공부시간을 기록할 수 없습니다.',
       );
     }
     const startDate = member.startDate

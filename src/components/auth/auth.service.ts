@@ -1,7 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { User } from '@prisma/client';
+import { MemberStatus, Role, User } from '@prisma/client';
 import { JwtPayload } from '../../libs/dto/user/user';
 import { PrismaService } from '../../database/prisma.service';
 
@@ -49,10 +49,14 @@ export class AuthService {
         role: true,
         branchId: true,
         isActive: true,
+        memberStatus: true,
       },
     });
 
-    if (!user?.isActive) {
+    if (
+      !user?.isActive ||
+      (user.role === Role.MEMBER && user.memberStatus !== MemberStatus.ACTIVE)
+    ) {
       throw new UnauthorizedException('Not Authenticated');
     }
 

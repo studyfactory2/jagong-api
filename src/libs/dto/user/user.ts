@@ -1,4 +1,4 @@
-import { Role } from '@prisma/client';
+import { MemberStatus, Role } from '@prisma/client';
 
 export class JwtPayload {
   userId: string;
@@ -20,6 +20,7 @@ export class UserDto {
   email?: string | null;
   notes?: string | null;
   isActive: boolean;
+  memberStatus: MemberStatus;
   startDate?: Date | null;
   membershipEnd?: Date | null;
   createdAt: Date;

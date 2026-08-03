@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  MemberStatus,
   MembershipGrantType,
   PaymentStatus,
   Prisma,
@@ -65,6 +66,7 @@ export class StudyChallengeService {
             select: {
               role: true,
               isActive: true,
+              memberStatus: true,
               startDate: true,
             },
           }),
@@ -135,6 +137,8 @@ export class StudyChallengeService {
         unavailableReason = '회원만 공부 도전에 참여할 수 있습니다.';
       } else if (!member.isActive) {
         unavailableReason = '활성화된 회원만 도전에 참여할 수 있습니다.';
+      } else if (member.memberStatus !== MemberStatus.ACTIVE) {
+        unavailableReason = '차단된 회원은 도전에 참여할 수 없습니다.';
       } else if (
         !member.startDate ||
         startOfSeoulDay(member.startDate) > startsAt
@@ -287,6 +291,7 @@ export class StudyChallengeService {
           select: {
             role: true,
             isActive: true,
+            memberStatus: true,
             startDate: true,
             membershipEnd: true,
           },
@@ -302,6 +307,11 @@ export class StudyChallengeService {
         if (!member.isActive) {
           throw new BadRequestException(
             '활성화된 회원만 도전에 참여할 수 있습니다.',
+          );
+        }
+        if (member.memberStatus !== MemberStatus.ACTIVE) {
+          throw new BadRequestException(
+            '차단된 회원은 도전에 참여할 수 없습니다.',
           );
         }
         if (!member.startDate || startOfSeoulDay(member.startDate) > startsAt) {

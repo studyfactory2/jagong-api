@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   AttendanceStatus,
   CamAlertStatus,
+  MemberStatus,
   Prisma,
   Role,
   StudySessionEndReason,
@@ -1176,6 +1177,7 @@ export class LiveKitCameraBindingService {
       select: {
         role: true,
         isActive: true,
+        memberStatus: true,
         startDate: true,
         membershipEnd: true,
       },
@@ -1190,6 +1192,7 @@ export class LiveKitCameraBindingService {
     return Boolean(
       member?.role === Role.MEMBER &&
       member.isActive &&
+      member.memberStatus === MemberStatus.ACTIVE &&
       startDate &&
       startDate <= occurredAt &&
       membershipEnd &&

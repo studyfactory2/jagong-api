@@ -5,7 +5,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { MemberStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { CamTokenInput } from '../../../libs/dto/cam-session/cam-session.input';
 import { CamTokenDto } from '../../../libs/dto/cam-session/cam-session';
@@ -29,6 +29,7 @@ export class LiveKitTokenService {
         role: true,
         branchId: true,
         isActive: true,
+        memberStatus: true,
         startDate: true,
         membershipEnd: true,
       },
@@ -42,6 +43,15 @@ export class LiveKitTokenService {
     const isStaff = user.role === Role.STAFF;
     const isManager = isAdmin || isStaff;
     let memberAccessTtlSeconds: number | null = null;
+
+    if (
+      user.role === Role.MEMBER &&
+      user.memberStatus !== MemberStatus.ACTIVE
+    ) {
+      throw new ForbiddenException(
+        '차단된 회원은 작업장에 입장할 수 없습니다.',
+      );
+    }
 
     const room = isAdmin ? (input.branchId ?? user.branchId) : user.branchId;
     if (!room) {

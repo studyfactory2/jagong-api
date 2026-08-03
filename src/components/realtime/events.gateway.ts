@@ -9,7 +9,7 @@ import {
   MessageBody,
   ConnectedSocket,
 } from '@nestjs/websockets';
-import { Role } from '@prisma/client';
+import { MemberStatus, Role } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthService } from '../auth/auth.service';
@@ -213,6 +213,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         role: true,
         branchId: true,
         isActive: true,
+        memberStatus: true,
         startDate: true,
         membershipEnd: true,
       },
@@ -220,7 +221,11 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const referenceAt = new Date();
 
     for (const socket of authenticatedSockets) {
-      if (!user || !user.isActive) {
+      if (
+        !user ||
+        !user.isActive ||
+        (user.role === Role.MEMBER && user.memberStatus !== MemberStatus.ACTIVE)
+      ) {
         socket.disconnect(true);
         continue;
       }

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   CamAlertStatus,
+  MemberStatus,
   Prisma,
   Role,
   StudyTransitionSource,
@@ -85,6 +86,7 @@ type ReconciliationSession = {
     branchId: string;
     role: Role;
     isActive: boolean;
+    memberStatus: MemberStatus;
     startDate: Date | null;
     membershipEnd: Date | null;
   };
@@ -146,6 +148,7 @@ export class LiveKitReconciliationService {
             branchId: true,
             role: true,
             isActive: true,
+            memberStatus: true,
             startDate: true,
             membershipEnd: true,
           },
@@ -1015,6 +1018,7 @@ export class LiveKitReconciliationService {
     return Boolean(
       member.role === Role.MEMBER &&
       member.isActive &&
+      member.memberStatus === MemberStatus.ACTIVE &&
       startDate &&
       startDate <= occurredAt &&
       membershipEnd &&

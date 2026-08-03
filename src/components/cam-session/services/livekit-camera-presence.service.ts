@@ -1,5 +1,11 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
-import { type CamSession, Prisma, StudyTransitionSource } from '@prisma/client';
+import {
+  type CamSession,
+  MemberStatus,
+  Prisma,
+  Role,
+  StudyTransitionSource,
+} from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { isMemberEligibleAt } from '../../membership/domain/member-eligibility';
@@ -49,6 +55,11 @@ export class LiveKitCameraPresenceService implements OnApplicationBootstrap {
           liveKitParticipantSid: session.liveKitParticipantSid,
           liveKitCameraTrackSid: session.liveKitCameraTrackSid,
           liveKitBindingAt: session.liveKitBindingAt,
+          user: {
+            role: Role.MEMBER,
+            isActive: true,
+            memberStatus: MemberStatus.ACTIVE,
+          },
         },
       });
       if (!activeSession) return;
@@ -113,6 +124,7 @@ export class LiveKitCameraPresenceService implements OnApplicationBootstrap {
               select: {
                 role: true,
                 isActive: true,
+                memberStatus: true,
                 startDate: true,
                 membershipEnd: true,
               },

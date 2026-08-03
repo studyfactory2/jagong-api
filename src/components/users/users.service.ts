@@ -20,7 +20,7 @@ import {
 } from '../../libs/dto/user/user.update';
 import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
 import { JwtPayload, UserDto } from '../../libs/dto/user/user';
-import { Prisma, Role } from '@prisma/client';
+import { MemberStatus, Prisma, Role } from '@prisma/client';
 import { ConsentContext } from '../../libs/dto/policy/policy';
 import {
   paginated,
@@ -110,12 +110,14 @@ export class UsersService {
   private buildUserSearchWhere(input: {
     branchId?: string;
     role?: Role;
+    memberStatus?: MemberStatus;
     text?: string;
   }): Prisma.UserWhereInput {
     const where: Prisma.UserWhereInput = {};
 
     if (input.branchId) where.branchId = input.branchId;
     if (input.role) where.role = input.role;
+    if (input.memberStatus) where.memberStatus = input.memberStatus;
     if (input.text) {
       where.OR = [
         { name: { contains: input.text, mode: 'insensitive' } },
@@ -146,6 +148,13 @@ export class UsersService {
 
     if (!response) return this.rejectLogin(accountKey, ipKey);
 
+    if (
+      response.role === Role.MEMBER &&
+      response.memberStatus !== MemberStatus.ACTIVE
+    ) {
+      return this.rejectLogin(accountKey, ipKey);
+    }
+
     if (!response.password) return this.rejectLogin(accountKey, ipKey);
 
     const isMatch = await this.authService.comparePasswords(
@@ -168,7 +177,13 @@ export class UsersService {
     this.policyService.assertRegistrationConsent(input);
 
     const response = await this.prisma.user.findFirst({
-      where: { name, branchId, isActive: false, password: '' },
+      where: {
+        name,
+        branchId,
+        isActive: false,
+        memberStatus: MemberStatus.ACTIVE,
+        password: '',
+      },
     });
 
     if (!response) {
@@ -205,7 +220,17 @@ export class UsersService {
     today.setHours(0, 0, 0, 0);
 
     const sessions = await this.prisma.camSession.findMany({
-      where: { date: { gte: today }, leftAt: null },
+      where: {
+        date: { gte: today },
+        leftAt: null,
+        user: {
+          isActive: true,
+          OR: [
+            { role: { not: Role.MEMBER } },
+            { memberStatus: MemberStatus.ACTIVE },
+          ],
+        },
+      },
       select: { userId: true },
       distinct: ['userId'],
     });
@@ -578,7 +603,11 @@ export class UsersService {
       workingRows,
     ] = await this.prisma.$transaction([
       this.prisma.user.count({
-        where: { ...memberWhere, isActive: true },
+        where: {
+          ...memberWhere,
+          isActive: true,
+          memberStatus: MemberStatus.ACTIVE,
+        },
       }),
       this.prisma.user.count({
         where: memberWhere,
@@ -596,7 +625,15 @@ export class UsersService {
         where: unreadWhere,
       }),
       this.prisma.camSession.findMany({
-        where: workingWhere,
+        where: {
+          ...workingWhere,
+          user: {
+            role: Role.MEMBER,
+            isActive: true,
+            memberStatus: MemberStatus.ACTIVE,
+            ...memberRelationWhere,
+          },
+        },
         select: { userId: true },
         distinct: ['userId'],
       }),
