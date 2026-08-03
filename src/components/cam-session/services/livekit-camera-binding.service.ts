@@ -747,6 +747,36 @@ export class LiveKitCameraBindingService {
     });
   }
 
+  public async switchReconciledRoomBinding(input: {
+    sessionId: string;
+    expectedLeftAt: Date | null;
+    expectedBindingAt: Date | null;
+    userId: string;
+    branchId: string | null;
+    previousRoomSid: string;
+    nextRoomSid: string;
+    previousParticipantSid: string;
+    nextParticipantSid: string;
+    previousTrackSid: string | null;
+    nextTrackSid: string;
+    occurredAt: Date;
+  }): Promise<Date | null> {
+    return await this.activateReconciledCameraBinding({
+      sessionId: input.sessionId,
+      expectedLeftAt: input.expectedLeftAt,
+      expectedBindingAt: input.expectedBindingAt,
+      expectedTrackSid: input.previousTrackSid,
+      nextTrackSid: input.nextTrackSid,
+      userId: input.userId,
+      branchId: input.branchId,
+      roomSid: input.previousRoomSid,
+      nextRoomSid: input.nextRoomSid,
+      participantSid: input.previousParticipantSid,
+      nextParticipantSid: input.nextParticipantSid,
+      occurredAt: input.occurredAt,
+    });
+  }
+
   public async activateReconciledCameraBinding(input: {
     sessionId: string;
     expectedLeftAt: Date | null;
@@ -756,10 +786,12 @@ export class LiveKitCameraBindingService {
     userId: string;
     branchId: string | null;
     roomSid: string;
+    nextRoomSid?: string;
     participantSid: string;
     nextParticipantSid?: string;
     occurredAt: Date;
   }): Promise<Date | null> {
+    const nextRoomSid = input.nextRoomSid ?? input.roomSid;
     const nextParticipantSid = input.nextParticipantSid ?? input.participantSid;
     try {
       const result = await runSerializableTransaction(
@@ -843,7 +875,7 @@ export class LiveKitCameraBindingService {
             await this.studyTime.resumeForVerifiedCameraInTransaction(
               tx,
               input.userId,
-              input.roomSid,
+              nextRoomSid,
               nextParticipantSid,
               input.nextTrackSid,
               input.occurredAt,
@@ -888,6 +920,7 @@ export class LiveKitCameraBindingService {
                 : {}),
               leftAt: null,
               attendanceStatus: AttendanceStatus.PRESENT,
+              liveKitRoomSid: nextRoomSid,
               liveKitParticipantSid: nextParticipantSid,
               liveKitCameraTrackSid: input.nextTrackSid,
               // LiveKit event times have second precision. Keep generation
@@ -925,7 +958,7 @@ export class LiveKitCameraBindingService {
             studyBinding.userId !== input.userId ||
             studyBinding.endedAt !== null ||
             studyBinding.openUserKey !== input.userId ||
-            studyBinding.liveKitRoomSid !== input.roomSid ||
+            studyBinding.liveKitRoomSid !== nextRoomSid ||
             studyBinding.liveKitParticipantSid !== nextParticipantSid ||
             studyBinding.intervals.length === 0
           ) {
@@ -938,7 +971,7 @@ export class LiveKitCameraBindingService {
               userId: input.userId,
               slot: DAILY_WORK_ROOM_SLOT,
               leftAt: null,
-              liveKitRoomSid: input.roomSid,
+              liveKitRoomSid: nextRoomSid,
               liveKitParticipantSid: nextParticipantSid,
               liveKitCameraTrackSid: input.nextTrackSid,
               liveKitBindingAt: input.occurredAt,

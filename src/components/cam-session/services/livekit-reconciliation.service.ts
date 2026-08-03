@@ -273,17 +273,76 @@ export class LiveKitReconciliationService {
 
       const room = roomByName.get(roomName);
       const roomMatches = room?.sid === session.liveKitRoomSid;
-      const identityParticipants = roomMatches
-        ? participants.filter(
-            (candidate) => candidate.identity === session.userId,
-          )
+      const identityParticipants = participants.filter(
+        (candidate) => candidate.identity === session.userId,
+      );
+
+      if (room && !roomMatches) {
+        if (identityParticipants.length > 1) {
+          this.logger.warn(
+            `Skipped ambiguous LiveKit participants while switching room generation for camera session ${session.id}.`,
+          );
+          continue;
+        }
+
+        const nextParticipant = identityParticipants[0];
+        const nextCameraTracks =
+          nextParticipant?.tracks.filter((track) =>
+            this.isActiveCameraTrack(track),
+          ) ?? [];
+        if (nextCameraTracks.length > 1) {
+          this.logger.warn(
+            `Skipped ambiguous LiveKit tracks while switching room generation for camera session ${session.id}.`,
+          );
+          continue;
+        }
+
+        const nextCameraTrack = nextCameraTracks[0];
+        if (nextParticipant && nextCameraTrack) {
+          try {
+            const activatedAt =
+              await this.cameraBindings.switchReconciledRoomBinding({
+                sessionId: session.id,
+                expectedLeftAt: session.leftAt,
+                expectedBindingAt: session.liveKitBindingAt,
+                userId: session.userId,
+                branchId: session.user.branchId,
+                previousRoomSid: session.liveKitRoomSid,
+                nextRoomSid: room.sid,
+                previousParticipantSid: session.liveKitParticipantSid,
+                nextParticipantSid: nextParticipant.sid,
+                previousTrackSid: session.liveKitCameraTrackSid,
+                nextTrackSid: nextCameraTrack.sid,
+                occurredAt: now,
+              });
+            if (activatedAt) {
+              await this.resolveRecoveredIncidents(
+                session,
+                activatedAt,
+                nextParticipant.sid,
+                nextCameraTrack.sid,
+                activatedAt,
+                room.sid,
+              );
+            }
+          } catch (error) {
+            this.logger.error(
+              `Could not switch LiveKit room generation for camera session ${session.id}: ${this.errorMessage(error)}`,
+            );
+          }
+          continue;
+        }
+      }
+
+      const sameRoomIdentityParticipants = roomMatches
+        ? identityParticipants
         : [];
       const participant = roomMatches
-        ? identityParticipants.find(
+        ? sameRoomIdentityParticipants.find(
             (candidate) => candidate.sid === session.liveKitParticipantSid,
           )
         : undefined;
-      if (!participant && identityParticipants.length > 1) {
+      if (!participant && sameRoomIdentityParticipants.length > 1) {
         this.logger.warn(
           `Skipped ambiguous LiveKit participants for camera session ${session.id}.`,
         );
@@ -291,7 +350,7 @@ export class LiveKitReconciliationService {
       }
       const replacementParticipant = participant
         ? undefined
-        : identityParticipants[0];
+        : sameRoomIdentityParticipants[0];
       const replacementParticipantTracks =
         replacementParticipant?.tracks.filter((track) =>
           this.isActiveCameraTrack(track),
@@ -899,13 +958,14 @@ export class LiveKitReconciliationService {
     participantSid: string,
     trackSid: string,
     expectedBindingAt: Date | null,
+    roomSid: string = session.liveKitRoomSid,
   ): Promise<void> {
     await this.cameraBindings.resolveReconciledCameraAlerts({
       sessionId: session.id,
       userId: session.userId,
       userName: session.user.name,
       branchId: session.user.branchId,
-      roomSid: session.liveKitRoomSid,
+      roomSid,
       participantSid,
       trackSid,
       expectedBindingAt,

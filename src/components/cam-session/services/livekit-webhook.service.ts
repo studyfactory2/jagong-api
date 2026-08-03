@@ -218,13 +218,20 @@ export class LiveKitWebhookService {
       };
     }
 
-    if (existing?.liveKitParticipantSid === participantSid) {
+    // A recreated room has a new SID. Keep the complete old generation intact
+    // until track_published provides the new room/participant/track tuple that
+    // can be switched atomically.
+    if (
+      existing?.liveKitRoomSid &&
+      existing.liveKitRoomSid !== roomSid &&
+      existing.liveKitCameraTrackSid
+    ) {
       return {
         ok: true,
         ignored: true,
         event: event.event,
         userId: user.id,
-        reason: 'participant_room_mismatch',
+        reason: 'room_generation_waiting_for_camera',
       };
     }
 
@@ -352,17 +359,20 @@ export class LiveKitWebhookService {
     const participantBinding = await this.prisma.camSession.findUnique({
       where: { liveKitParticipantSid: participantSid },
       select: {
+        id: true,
         userId: true,
         slot: true,
+        leftAt: true,
         liveKitRoomSid: true,
+        liveKitParticipantSid: true,
+        liveKitCameraTrackSid: true,
         liveKitBindingAt: true,
       },
     });
     if (
       participantBinding &&
       (participantBinding.userId !== user.id ||
-        participantBinding.slot !== DAILY_WORK_ROOM_SLOT ||
-        participantBinding.liveKitRoomSid !== roomSid)
+        participantBinding.slot !== DAILY_WORK_ROOM_SLOT)
     ) {
       return {
         ok: true,
@@ -385,6 +395,11 @@ export class LiveKitWebhookService {
       };
     }
 
+    let roomGenerationBinding =
+      participantBinding && participantBinding.liveKitRoomSid !== roomSid
+        ? participantBinding
+        : null;
+
     if (!participantBinding) {
       const competingBinding = await this.prisma.camSession.findFirst({
         where: {
@@ -395,10 +410,36 @@ export class LiveKitWebhookService {
             { liveKitCameraTrackSid: { not: null } },
           ],
         },
-        select: { id: true },
+        select: {
+          id: true,
+          userId: true,
+          slot: true,
+          leftAt: true,
+          liveKitRoomSid: true,
+          liveKitParticipantSid: true,
+          liveKitCameraTrackSid: true,
+          liveKitBindingAt: true,
+        },
+        orderBy: { updatedAt: 'desc' },
       });
-      if (
-        competingBinding ||
+      if (competingBinding) {
+        if (
+          competingBinding.userId !== user.id ||
+          competingBinding.slot !== DAILY_WORK_ROOM_SLOT ||
+          !competingBinding.liveKitRoomSid ||
+          !competingBinding.liveKitParticipantSid ||
+          competingBinding.liveKitRoomSid === roomSid
+        ) {
+          return {
+            ok: true,
+            ignored: true,
+            event: event.event,
+            userId: user.id,
+            reason: 'stale_camera_publish',
+          };
+        }
+        roomGenerationBinding = competingBinding;
+      } else if (
         !(await this.bindings.bindParticipantForToday(
           user.id,
           roomSid,
@@ -414,6 +455,22 @@ export class LiveKitWebhookService {
           reason: 'stale_camera_publish',
         };
       }
+    }
+
+    // Competing generations require strict ordering. Equal timestamps are
+    // ambiguous because LiveKit webhook times have second precision; the
+    // authoritative reconciliation snapshot will recover them safely.
+    if (
+      roomGenerationBinding?.liveKitBindingAt &&
+      occurredAt.getTime() <= roomGenerationBinding.liveKitBindingAt.getTime()
+    ) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'older_camera_publish',
+      };
     }
 
     const historicalTrack = await this.prisma.studySession.findUnique({
@@ -438,6 +495,53 @@ export class LiveKitWebhookService {
         event: event.event,
         userId: user.id,
         reason: 'ended_or_mismatched_camera_track',
+      };
+    }
+
+    if (roomGenerationBinding) {
+      const previousRoomSid = roomGenerationBinding.liveKitRoomSid;
+      const previousParticipantSid =
+        roomGenerationBinding.liveKitParticipantSid;
+      if (!previousRoomSid || !previousParticipantSid) {
+        return {
+          ok: true,
+          ignored: true,
+          event: event.event,
+          userId: user.id,
+          reason: 'stale_camera_publish',
+        };
+      }
+
+      const activated = await this.bindings.switchReconciledRoomBinding({
+        sessionId: roomGenerationBinding.id,
+        expectedLeftAt: roomGenerationBinding.leftAt,
+        expectedBindingAt: roomGenerationBinding.liveKitBindingAt,
+        userId: user.id,
+        branchId: user.branchId,
+        previousRoomSid,
+        nextRoomSid: roomSid,
+        previousParticipantSid,
+        nextParticipantSid: participantSid,
+        previousTrackSid: roomGenerationBinding.liveKitCameraTrackSid,
+        nextTrackSid: trackSid,
+        occurredAt,
+      });
+      if (!activated) {
+        return {
+          ok: true,
+          ignored: true,
+          event: event.event,
+          userId: user.id,
+          reason: 'stale_camera_publish',
+        };
+      }
+
+      return {
+        ok: true,
+        event: event.event,
+        userId: user.id,
+        room: event.room?.name ?? null,
+        status: 'camera_published',
       };
     }
 
