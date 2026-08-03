@@ -17,6 +17,7 @@ import { CamQueryService } from './services/cam-query.service';
 import { LiveKitCameraBindingService } from './services/livekit-camera-binding.service';
 import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
+import { MemberAccessRevocationService } from './services/member-access-revocation.service';
 
 @Injectable()
 export class CamSessionService {
@@ -26,6 +27,7 @@ export class CamSessionService {
     private readonly queries: CamQueryService,
     private readonly alerts: CamAlertService,
     private readonly tokens: LiveKitTokenService,
+    private readonly memberAccessRevocation: MemberAccessRevocationService,
   ) {}
 
   public async handleLiveKitWebhook(
@@ -73,6 +75,10 @@ export class CamSessionService {
     input: WarnStudentInput,
   ): Promise<CamWarningDto> {
     return await this.alerts.warnStudent(authUser, input);
+  }
+
+  public async revokeMemberAccess(userId: string): Promise<void> {
+    await this.memberAccessRevocation.revokeMemberAccess(userId);
   }
 
   public async pauseReconciledCameraBinding(input: {

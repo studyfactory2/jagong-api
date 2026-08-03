@@ -16,6 +16,12 @@ import { AuthService } from '../auth/auth.service';
 import { isMemberEligibleAt } from '../membership/domain/member-eligibility';
 import { websocketCorsOptions } from '../../config/cors';
 
+const SESSION_REVOKED_ACK_TIMEOUT_MS = 750;
+const MEMBER_BLOCKED_SESSION_PAYLOAD = {
+  code: 'MEMBER_BLOCKED',
+  message: '관리자에 의해 이용이 제한되었습니다.',
+} as const;
+
 @WebSocketGateway({ cors: websocketCorsOptions() })
 export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
@@ -89,6 +95,24 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   public async refreshUserSockets(userId: string): Promise<void> {
     await this.runUserSocketMaintenance(userId, 'refresh user sockets', () =>
       this.revalidateSockets(userId),
+    );
+  }
+
+  public async revokeBlockedMemberSockets(userId: string): Promise<void> {
+    await this.runUserSocketMaintenance(
+      userId,
+      'revoke blocked member sockets',
+      () => this.disconnectBlockedMemberSockets(userId),
+    );
+  }
+
+  public async revokeBlockedMemberWorkingPresence(
+    userId: string,
+  ): Promise<void> {
+    await this.runUserSocketMaintenance(
+      userId,
+      'revoke blocked member working presence',
+      () => this.clearBlockedMemberWorkingPresence(userId),
     );
   }
 
@@ -253,6 +277,77 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       socket.data.role = user.role;
       socket.data.branchId = user.branchId;
     }
+  }
+
+  private async disconnectBlockedMemberSockets(userId: string): Promise<void> {
+    if (!this.server) return;
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true, memberStatus: true },
+    });
+    if (
+      !user ||
+      user.role !== Role.MEMBER ||
+      user.memberStatus !== MemberStatus.BLOCKED
+    ) {
+      return;
+    }
+
+    const sockets = await this.server.in(`user:${userId}`).fetchSockets();
+    const authenticatedSockets = sockets.filter(
+      (socket) =>
+        socket.data?.userId === userId && socket.data.onlineRegistered === true,
+    );
+
+    await Promise.all(
+      authenticatedSockets.map(async (socket) => {
+        for (const room of [...socket.rooms]) {
+          if (this.isAuthorityRoom(room)) socket.leave(room);
+        }
+
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const settle = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            resolve();
+          };
+
+          const timeout = setTimeout(settle, SESSION_REVOKED_ACK_TIMEOUT_MS);
+          socket.emit(
+            'session:revoked',
+            MEMBER_BLOCKED_SESSION_PAYLOAD,
+            settle,
+          );
+        });
+        socket.disconnect(true);
+      }),
+    );
+  }
+
+  private async clearBlockedMemberWorkingPresence(
+    userId: string,
+  ): Promise<void> {
+    const member = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true, branchId: true, memberStatus: true },
+    });
+    if (
+      !member ||
+      member.role !== Role.MEMBER ||
+      member.memberStatus !== MemberStatus.BLOCKED
+    ) {
+      return;
+    }
+
+    this.working.delete(userId);
+    this.broadcastWorkStatus();
+
+    const payload = { userId, slot: 0 };
+    this.emitToManagers('cam:leave', payload, member.branchId);
+    this.emitToBranchMembers('cam:leave', payload, member.branchId);
   }
 
   private async runUserSocketMaintenance(

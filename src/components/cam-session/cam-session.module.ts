@@ -12,6 +12,7 @@ import { LiveKitCameraPresenceService } from './services/livekit-camera-presence
 import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
 import { StudyStatisticsModule } from '../study-statistics/study-statistics.module';
+import { MemberAccessRevocationService } from './services/member-access-revocation.service';
 
 @Module({
   imports: [AuthModule, RealtimeModule, StudyTimeModule, StudyStatisticsModule],
@@ -25,6 +26,8 @@ import { StudyStatisticsModule } from '../study-statistics/study-statistics.modu
     LiveKitReconciliationService,
     LiveKitTokenService,
     LiveKitWebhookService,
+    MemberAccessRevocationService,
   ],
+  exports: [CamSessionService],
 })
 export class CamSessionModule {}

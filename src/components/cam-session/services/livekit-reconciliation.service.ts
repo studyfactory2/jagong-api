@@ -15,6 +15,7 @@ import {
   LIVEKIT_RECONCILIATION_ALERT_PREFIX,
   liveKitReconciliationAlertType,
 } from '../domain/livekit-reconciliation.constants';
+import { isMemberEligibleAt } from '../../membership/domain/member-eligibility';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 const LIVEKIT_TRACK_TYPE_VIDEO = 1;
@@ -93,6 +94,12 @@ type ReconciliationSession = {
   alerts: ReconciliationAlert[];
 };
 
+type IneligibleReconciliationSession = {
+  session: ReconciliationSession;
+  leftAt: Date;
+  bindingAt: Date;
+};
+
 class ReconciliationPromotionRaceError extends Error {}
 
 @Injectable()
@@ -125,9 +132,20 @@ export class LiveKitReconciliationService {
     }
   }
 
-  private async reconcile(): Promise<void> {
+  public async revokeMemberAccess(userId: string): Promise<void> {
+    try {
+      await this.reconcile(userId);
+    } catch (error) {
+      this.logger.error(
+        `Could not revoke LiveKit access for member ${userId}; reconciliation will retry: ${this.errorMessage(error)}`,
+      );
+    }
+  }
+
+  private async reconcile(userId?: string): Promise<void> {
     const rawSessions = await this.prisma.camSession.findMany({
       where: {
+        ...(userId ? { userId } : {}),
         slot: DAILY_WORK_ROOM_SLOT,
         liveKitRoomSid: { not: null },
         liveKitParticipantSid: { not: null },
@@ -191,11 +209,7 @@ export class LiveKitReconciliationService {
 
     const eligibilityAt = this.liveKitTimestamp(new Date());
     const eligibleSessions: ReconciliationSession[] = [];
-    const ineligibleSessions: {
-      session: ReconciliationSession;
-      leftAt: Date;
-      bindingAt: Date;
-    }[] = [];
+    const ineligibleSessions: IneligibleReconciliationSession[] = [];
     for (const session of sessions) {
       if (this.isEligibleMember(session.user, eligibilityAt)) {
         eligibleSessions.push(session);
@@ -233,9 +247,7 @@ export class LiveKitReconciliationService {
 
     const client = await this.createLiveKitClient();
     if (client) {
-      for (const ineligible of ineligibleSessions) {
-        await this.evictIneligibleParticipant(client, ineligible);
-      }
+      await this.evictIneligibleParticipants(client, ineligibleSessions);
     }
     if (eligibleSessions.length === 0) return;
     if (!client) return;
@@ -558,17 +570,20 @@ export class LiveKitReconciliationService {
 
   private async evictIneligibleParticipant(
     client: LiveKitRoomService,
-    input: {
-      session: ReconciliationSession;
-      leftAt: Date;
-      bindingAt: Date;
-    },
-  ): Promise<void> {
+    input: IneligibleReconciliationSession,
+    roomName: string,
+  ): Promise<boolean> {
     const { session } = input;
     const removedAt = this.liveKitTimestamp(new Date());
 
+    if (
+      await this.isMemberEligibleForRoom(session.userId, roomName, removedAt)
+    ) {
+      return false;
+    }
+
     try {
-      await client.removeParticipant(session.user.branchId, session.userId, {
+      await client.removeParticipant(roomName, session.userId, {
         // LiveKit revokes tokens whose nbf is strictly before this value.
         // Adding one second also covers tokens minted in the current second.
         revokeTokenTs: BigInt(Math.floor(removedAt.getTime() / 1000) + 1),
@@ -577,7 +592,7 @@ export class LiveKitReconciliationService {
       this.logger.error(
         `Could not evict ineligible LiveKit participant ${session.userId}; retrying next tick: ${this.errorMessage(removeError)}`,
       );
-      return;
+      return false;
     }
 
     try {
@@ -601,6 +616,110 @@ export class LiveKitReconciliationService {
         `Ineligible participant ${session.userId} was evicted, but local cleanup failed: ${this.errorMessage(error)}`,
       );
     }
+    return true;
+  }
+
+  private async evictIneligibleParticipants(
+    client: LiveKitRoomService,
+    inputs: IneligibleReconciliationSession[],
+  ): Promise<void> {
+    if (inputs.length === 0) return;
+
+    let rooms: LiveKitRoomSnapshot[];
+    try {
+      rooms = await client.listRooms();
+    } catch (error) {
+      this.logger.error(
+        `Could not resolve LiveKit rooms for ineligible participants; retrying next tick: ${this.errorMessage(error)}`,
+      );
+      return;
+    }
+
+    const roomBySid = new Map(rooms.map((room) => [room.sid, room]));
+    const roomByName = new Map(rooms.map((room) => [room.name, room]));
+    const roomNames = [
+      ...new Set(
+        inputs
+          .map((input) => roomBySid.get(input.session.liveKitRoomSid)?.name)
+          .filter((roomName): roomName is string => Boolean(roomName)),
+      ),
+    ];
+    const participantsByRoom = await this.loadParticipantsByRoom(
+      client,
+      roomNames,
+      roomByName,
+    );
+    const providerAbsentIdentities = new Set<string>();
+
+    for (const input of inputs) {
+      const room = roomBySid.get(input.session.liveKitRoomSid);
+      if (!room) {
+        await this.clearProviderAbsentBinding(input);
+        continue;
+      }
+
+      const identityKey = `${room.name}:${input.session.userId}`;
+      const participants = participantsByRoom.get(room.name);
+      if (participants === undefined) continue;
+
+      const participantExists = participants.some(
+        (participant) => participant.identity === input.session.userId,
+      );
+      if (providerAbsentIdentities.has(identityKey) || !participantExists) {
+        providerAbsentIdentities.add(identityKey);
+        await this.clearProviderAbsentBinding(input);
+        continue;
+      }
+
+      const removed = await this.evictIneligibleParticipant(
+        client,
+        input,
+        room.name,
+      );
+      if (removed) providerAbsentIdentities.add(identityKey);
+    }
+  }
+
+  private async clearProviderAbsentBinding(
+    input: IneligibleReconciliationSession,
+  ): Promise<void> {
+    try {
+      await this.cameraBindings.clearIneligibleReconciledParticipantBinding({
+        sessionId: input.session.id,
+        expectedLeftAt: input.leftAt,
+        expectedBindingAt: input.bindingAt,
+        userId: input.session.userId,
+        roomSid: input.session.liveKitRoomSid,
+        participantSid: input.session.liveKitParticipantSid,
+        occurredAt: this.liveKitTimestamp(new Date()),
+      });
+    } catch (error) {
+      this.logger.error(
+        `Could not clear provider-absent LiveKit binding for ${input.session.userId}; retrying next tick: ${this.errorMessage(error)}`,
+      );
+    }
+  }
+
+  private async isMemberEligibleForRoom(
+    userId: string,
+    roomName: string,
+    referenceAt: Date,
+  ): Promise<boolean> {
+    const member = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        role: true,
+        branchId: true,
+        isActive: true,
+        memberStatus: true,
+        startDate: true,
+        membershipEnd: true,
+      },
+    });
+
+    return Boolean(
+      member?.branchId === roomName && isMemberEligibleAt(member, referenceAt),
+    );
   }
 
   private async loadParticipantsByRoom(

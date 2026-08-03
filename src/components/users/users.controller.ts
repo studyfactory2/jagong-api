@@ -30,10 +30,15 @@ import { UpdatePrefsInput } from '../../libs/dto/user/prefs.input';
 import { PolicyConsentContext } from '../policy/decorators/consent-context.decorator';
 import type { ConsentContext } from '../../libs/dto/policy/policy';
 import type { JwtPayload } from '../../libs/dto/user/user';
+import { UpdateMemberStatusInput } from '../../libs/dto/user/member-status.input';
+import { MemberStatusService } from './member-status.service';
 
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly memberStatusService: MemberStatusService,
+  ) {}
 
   private clientKey(request: Request): string {
     const forwardedFor = request.headers['x-forwarded-for'];
@@ -144,6 +149,17 @@ export class UsersController {
   ) {
     console.log('GET: getUsers');
     return await this.usersService.getUsers(input, authUser);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:id/status')
+  public async updateMemberStatus(
+    @Param('id') userId: string,
+    @Body() input: UpdateMemberStatusInput,
+  ) {
+    console.log('POST: updateMemberStatus');
+    return await this.memberStatusService.updateMemberStatus(userId, input);
   }
 
   @Roles(Role.ADMIN)
