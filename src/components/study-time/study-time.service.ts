@@ -14,11 +14,13 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { StudyTimeStatusDto } from '../../libs/dto/study-time/study-time';
+import { addSeoulDays, startOfSeoulDay } from '../../libs/seoul-time';
 import {
-  addSeoulDays,
-  minuteInSeoul,
-  startOfSeoulDay,
-} from '../../libs/seoul-time';
+  isStudyTimetableWindow,
+  resolveCurrentTimetableWindow,
+  timetableTimeToMinute,
+  type TimetableWindow,
+} from '../timetable/domain/timetable-window';
 
 const SERIALIZABLE_ATTEMPTS = 3;
 
@@ -29,13 +31,6 @@ type ActiveStudySession = Prisma.StudySessionGetPayload<{
 }>;
 
 type ActiveStudyInterval = ActiveStudySession['intervals'][number];
-
-type TimetableWindow = {
-  slot: number;
-  startTime: string;
-  endTime: string;
-  isBreak: boolean;
-};
 
 @Injectable()
 export class StudyTimeService {
@@ -1244,8 +1239,8 @@ export class StudyTimeService {
     slots: TimetableWindow[],
     now: Date,
   ): StudyIntervalState {
-    const currentSlot = this.currentScheduleWindow(slots, now);
-    return currentSlot && currentSlot.slot > 0 && !currentSlot.isBreak
+    const currentSlot = resolveCurrentTimetableWindow(slots, now);
+    return isStudyTimetableWindow(currentSlot)
       ? StudyIntervalState.STUDY
       : StudyIntervalState.BREAK;
   }
@@ -1254,12 +1249,12 @@ export class StudyTimeService {
     slots: TimetableWindow[],
     now: Date,
   ): Date | null {
-    const currentSlot = this.currentScheduleWindow(slots, now);
-    if (!currentSlot || currentSlot.slot <= 0 || currentSlot.isBreak) {
+    const currentSlot = resolveCurrentTimetableWindow(slots, now);
+    if (!isStudyTimetableWindow(currentSlot)) {
       return null;
     }
 
-    const startMinute = this.timeToMinute(currentSlot.startTime);
+    const startMinute = timetableTimeToMinute(currentSlot.startTime);
     if (!Number.isFinite(startMinute)) return null;
 
     const today = startOfSeoulDay(now);
@@ -1297,8 +1292,8 @@ export class StudyTimeService {
 
     for (let day = firstDay; day <= lastDay; day = addSeoulDays(day, 1)) {
       for (const slot of slots) {
-        const startMinute = this.timeToMinute(slot.startTime);
-        const endMinute = this.timeToMinute(slot.endTime);
+        const startMinute = timetableTimeToMinute(slot.startTime);
+        const endMinute = timetableTimeToMinute(slot.endTime);
         if (!Number.isFinite(startMinute) || !Number.isFinite(endMinute)) {
           continue;
         }
@@ -1318,44 +1313,6 @@ export class StudyTimeService {
     return [...boundaries]
       .sort((left, right) => left - right)
       .map((timestamp) => new Date(timestamp));
-  }
-
-  private currentScheduleWindow(
-    slots: TimetableWindow[],
-    now: Date,
-  ): TimetableWindow | null {
-    const currentMinute = minuteInSeoul(now);
-    const currentSlots = slots.filter((slot) =>
-      this.isMinuteInRange(currentMinute, slot.startTime, slot.endTime),
-    );
-
-    // A malformed overlapping timetable must fail closed instead of granting
-    // study time based on whichever row the database happened to return first.
-    return currentSlots.length === 1 ? currentSlots[0] : null;
-  }
-
-  private isMinuteInRange(
-    currentMinute: number,
-    startTime: string,
-    endTime: string,
-  ): boolean {
-    const start = this.timeToMinute(startTime);
-    const end = this.timeToMinute(endTime);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
-    if (start <= end) return start <= currentMinute && currentMinute < end;
-    return currentMinute >= start || currentMinute < end;
-  }
-
-  private timeToMinute(value: string): number {
-    const match = /^(\d{1,2}):(\d{2})$/.exec(value);
-    if (!match) return Number.NaN;
-
-    const hour = Number(match[1]);
-    const minute = Number(match[2]);
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-      return Number.NaN;
-    }
-    return hour * 60 + minute;
   }
 
   private toStatus(

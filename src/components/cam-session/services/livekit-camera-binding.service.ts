@@ -14,6 +14,10 @@ import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { StudyTimeService } from '../../study-time/study-time.service';
 import {
+  isStudyTimetableWindow,
+  resolveCurrentTimetableWindow,
+} from '../../timetable/domain/timetable-window';
+import {
   LIVEKIT_RECONCILIATION_ALERT_PREFIX,
   LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
 } from '../domain/livekit-reconciliation.constants';
@@ -31,8 +35,8 @@ export class LiveKitCameraBindingService {
   ) {}
 
   // Store the current Seoul calendar date as UTC midnight for @db.Date fields.
-  private today(): Date {
-    return seoulDateOnly();
+  private today(referenceAt: Date = new Date()): Date {
+    return seoulDateOnly(referenceAt);
   }
 
   // The frontend calls this when the active study period changes while the
@@ -42,7 +46,8 @@ export class LiveKitCameraBindingService {
     userId: string,
     slot?: number,
   ): Promise<CamSessionDto> {
-    const date = this.today();
+    const referenceAt = new Date();
+    const date = this.today(referenceAt);
     const session = await this.prisma.camSession.findFirst({
       where: {
         userId,
@@ -59,7 +64,12 @@ export class LiveKitCameraBindingService {
       );
     }
 
-    await this.markAttendanceIfStudySlot(userId, date, slot);
+    await this.markAttendanceIfCurrentStudySlot(
+      userId,
+      date,
+      slot,
+      referenceAt,
+    );
     return session;
   }
 
@@ -154,21 +164,27 @@ export class LiveKitCameraBindingService {
     };
   }
 
-  private async markAttendanceIfStudySlot(
+  private async markAttendanceIfCurrentStudySlot(
     userId: string,
     date: Date,
     slot?: number,
+    referenceAt: Date = new Date(),
   ): Promise<void> {
     if (!slot || slot <= DAILY_WORK_ROOM_SLOT) {
       return;
     }
 
-    const timetable = await this.prisma.timetable.findUnique({
-      where: { slot },
-      select: { isBreak: true },
+    const timetable = await this.prisma.timetable.findMany({
+      select: {
+        slot: true,
+        startTime: true,
+        endTime: true,
+        isBreak: true,
+      },
     });
+    const currentWindow = resolveCurrentTimetableWindow(timetable, referenceAt);
 
-    if (!timetable || timetable.isBreak) {
+    if (!isStudyTimetableWindow(currentWindow) || currentWindow.slot !== slot) {
       return;
     }
 
