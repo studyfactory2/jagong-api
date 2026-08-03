@@ -1,15 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { IncomingHttpHeaders } from 'http';
 import {
-  AlertInput,
   CamTokenInput,
-  GetActiveAlertsInput,
   GetSessionsInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
 import {
-  ActiveCamAlertDto,
-  CamAlertDto,
   CamRoomMemberDto,
   CamSessionDto,
   CamTokenDto,
@@ -54,20 +50,6 @@ export class CamSessionService {
     return await this.cameraBindings.leave(userId, participantSid, _slot);
   }
 
-  public async logAlert(
-    userId: string,
-    input: AlertInput,
-  ): Promise<CamAlertDto> {
-    return await this.alerts.logAlert(userId, input);
-  }
-
-  public async resolveMyAlert(
-    userId: string,
-    alertType?: string,
-  ): Promise<CamAlertDto> {
-    return await this.alerts.resolveMyAlert(userId, alertType);
-  }
-
   public async getRoomMembers(userId: string): Promise<CamRoomMemberDto[]> {
     return await this.queries.getRoomMembers(userId);
   }
@@ -84,20 +66,6 @@ export class CamSessionService {
     authUser: JwtPayload,
   ): Promise<CamSessionDto[]> {
     return await this.queries.getSessions(input, authUser);
-  }
-
-  public async getActiveAlerts(
-    input: GetActiveAlertsInput,
-    authUser: JwtPayload,
-  ): Promise<ActiveCamAlertDto[]> {
-    return await this.alerts.getActiveAlerts(input, authUser);
-  }
-
-  public async acknowledgeAlert(
-    authUser: JwtPayload,
-    id: string,
-  ): Promise<CamAlertDto> {
-    return await this.alerts.acknowledgeAlert(authUser, id);
   }
 
   public async warnStudent(
@@ -154,8 +122,6 @@ export class CamSessionService {
   public async resolveReconciledCameraAlerts(input: {
     sessionId: string;
     userId: string;
-    userName: string;
-    branchId: string | null;
     roomSid: string;
     participantSid: string;
     trackSid: string;

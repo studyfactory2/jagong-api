@@ -17,10 +17,7 @@ import {
   isStudyTimetableWindow,
   resolveCurrentTimetableWindow,
 } from '../../timetable/domain/timetable-window';
-import {
-  LIVEKIT_RECONCILIATION_ALERT_PREFIX,
-  LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
-} from '../domain/livekit-reconciliation.constants';
+import { LIVEKIT_RECONCILIATION_ALERT_PREFIX } from '../domain/livekit-reconciliation.constants';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 
@@ -70,7 +67,7 @@ export class LiveKitCameraBindingService {
       slot,
       referenceAt,
     );
-    return session;
+    return this.withoutInternalAlertCount(session);
   }
 
   // Compatibility endpoint. A caller must prove which LiveKit participant it
@@ -573,8 +570,6 @@ export class LiveKitCameraBindingService {
   public async resolveReconciledCameraAlerts(input: {
     sessionId: string;
     userId: string;
-    userName: string;
-    branchId: string | null;
     roomSid: string;
     participantSid: string;
     trackSid: string;
@@ -582,7 +577,7 @@ export class LiveKitCameraBindingService {
     returnedAt: Date;
   }): Promise<boolean> {
     try {
-      const alerts = await runSerializableTransaction(
+      await runSerializableTransaction(
         this.prisma,
         async (tx) => {
           const current = await tx.camSession.findUnique({
@@ -619,23 +614,6 @@ export class LiveKitCameraBindingService {
         '카메라 알림 복구 상태가 동시에 변경되었습니다. 다시 확인해 주세요.',
       );
 
-      for (const alert of alerts) {
-        if (alert.slot === null) continue;
-        this.events.emitToManagers(
-          'cam:alert-returned',
-          {
-            id: alert.id,
-            userId: input.userId,
-            userName: input.userName,
-            branchId: input.branchId,
-            slot: alert.slot,
-            alertType: LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
-            status: CamAlertStatus.RETURNED,
-            returnedAt: input.returnedAt,
-          },
-          input.branchId,
-        );
-      }
       return true;
     } catch (error) {
       if (error instanceof CameraBindingChangedError) return false;
@@ -996,10 +974,11 @@ export class LiveKitCameraBindingService {
       }
 
       this.events.markWorking(input.userId);
-      this.events.emitToManagers('cam:join', result.session, input.branchId);
+      const publicSession = this.withoutInternalAlertCount(result.session);
+      this.events.emitToManagers('cam:join', publicSession, input.branchId);
       this.events.emitToBranchMembers(
         'cam:join',
-        result.session,
+        publicSession,
         input.branchId,
       );
       return result.session.liveKitBindingAt;
@@ -1146,11 +1125,18 @@ export class LiveKitCameraBindingService {
     return left?.getTime() === right?.getTime();
   }
 
+  private withoutInternalAlertCount<T extends { alertCount: number }>(
+    session: T,
+  ): Omit<T, 'alertCount'> {
+    const { alertCount: _alertCount, ...publicSession } = session;
+    return publicSession;
+  }
+
   private async resolveReconciliationAlertsInTransaction(
     tx: Prisma.TransactionClient,
     camSessionId: string,
     returnedAt: Date,
-  ): Promise<{ id: string; slot: number | null }[]> {
+  ): Promise<void> {
     const alerts = await tx.camAlert.findMany({
       where: {
         camSessionId,
@@ -1171,14 +1157,12 @@ export class LiveKitCameraBindingService {
         duration: true,
       },
     });
-    const resolved: { id: string; slot: number | null }[] = [];
-
     for (const alert of alerts) {
       const elapsed = Math.max(
         0,
         Math.floor((returnedAt.getTime() - alert.detectedAt.getTime()) / 1000),
       );
-      const updated = await tx.camAlert.updateMany({
+      await tx.camAlert.updateMany({
         where: {
           id: alert.id,
           camSessionId,
@@ -1193,12 +1177,7 @@ export class LiveKitCameraBindingService {
           duration: Math.max(alert.duration, elapsed),
         },
       });
-      if (updated.count === 1) {
-        resolved.push({ id: alert.id, slot: alert.slot });
-      }
     }
-
-    return resolved;
   }
 
   private async isEligibleMemberAt(

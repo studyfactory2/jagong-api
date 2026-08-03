@@ -7,12 +7,11 @@ import {
   StudyTransitionSource,
 } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
-import { EventsGateway } from '../../realtime/events.gateway';
 import { LiveKitCameraBindingService } from './livekit-camera-binding.service';
 import {
   LIVEKIT_RECONCILIATION_ALERT_PREFIX,
-  LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
   liveKitReconciliationAlertType,
 } from '../domain/livekit-reconciliation.constants';
 
@@ -102,7 +101,6 @@ export class LiveKitReconciliationService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly events: EventsGateway,
     private readonly cameraBindings: LiveKitCameraBindingService,
   ) {}
 
@@ -691,7 +689,7 @@ export class LiveKitReconciliationService {
     const alertType = liveKitReconciliationAlertType(
       session.liveKitCameraTrackSid,
     );
-    let incident = session.alerts.find(
+    const incident = session.alerts.find(
       (alert) => alert.alertType === alertType,
     );
 
@@ -755,8 +753,6 @@ export class LiveKitReconciliationService {
       duration,
     );
     if (!confirmed) return;
-    incident = confirmed.alert;
-    this.emitAlert(session, incident, confirmed.alertCount);
   }
 
   private async createMissingIncident(
@@ -764,7 +760,8 @@ export class LiveKitReconciliationService {
     alertType: string,
     detectedAt: Date,
   ): Promise<ReconciliationAlert | null> {
-    return await this.prisma.$transaction(
+    return await runSerializableTransaction(
+      this.prisma,
       async (tx) => {
         const current = await tx.camSession.findUnique({
           where: { id: session.id },
@@ -796,7 +793,13 @@ export class LiveKitReconciliationService {
           where: {
             camSessionId: session.id,
             alertType,
-            status: CamAlertStatus.OPEN,
+            OR: [
+              { status: CamAlertStatus.OPEN },
+              {
+                status: CamAlertStatus.ACKNOWLEDGED,
+                returnedAt: null,
+              },
+            ],
           },
           select: {
             id: true,
@@ -830,9 +833,7 @@ export class LiveKitReconciliationService {
 
         return alert;
       },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      },
+      '카메라 누락 알림 상태가 동시에 변경되었습니다. 다시 확인해 주세요.',
     );
   }
 
@@ -963,37 +964,12 @@ export class LiveKitReconciliationService {
     await this.cameraBindings.resolveReconciledCameraAlerts({
       sessionId: session.id,
       userId: session.userId,
-      userName: session.user.name,
-      branchId: session.user.branchId,
       roomSid,
       participantSid,
       trackSid,
       expectedBindingAt,
       returnedAt,
     });
-  }
-
-  private emitAlert(
-    session: ReconciliationSession,
-    alert: ReconciliationAlert,
-    alertCount: number,
-  ): void {
-    this.events.emitToManagers(
-      'cam:alert',
-      {
-        id: alert.id,
-        userId: session.userId,
-        userName: session.user.name,
-        branchId: session.user.branchId,
-        slot: alert.slot ?? DAILY_WORK_ROOM_SLOT,
-        alertType: LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
-        status: alert.status,
-        duration: alert.duration,
-        detectedAt: alert.detectedAt,
-        alertCount,
-      },
-      session.user.branchId,
-    );
   }
 
   private isActiveCameraTrack(track: LiveKitTrackSnapshot): boolean {

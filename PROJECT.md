@@ -38,7 +38,7 @@ breaks. The core loop:
 ```
 상담 신청 → 결제 → 관리자 회원 등록 → 본인 가입(PIN) → 로그인
 → 대기창(시간표·진행률·다음 종까지·공지) → (종) 작업장 입장 → 캠 공부 + 관리자 모니터링
-→ AI 자리비움 감지 시 관리자 알림(출석은 유지) → 휴게 → 다음 교시 반복
+→ 필요 시 관리자가 수동 경고 → 휴게 → 다음 교시 반복
 ```
 
 Supporting features: 휴가 신청 (월차/오전반차/오후반차), 1:1 상담 (전화/화상/문의),
@@ -65,9 +65,9 @@ Supporting features: 휴가 신청 (월차/오전반차/오후반차), 1:1 상�
 | 알림톡 (예약확정)   | Kakao Alimtalk via **Solapi**          | **built, stub** (keys pending)              |
 | 결제 (PG)           | **토스페이먼츠**                       | **built, stub** (keys pending)              |
 | Storage (영수증)    | S3-compatible (Cloudflare R2 / NCP)    | **built, stub** (keys pending)              |
-| Video (study room)  | LiveKit or Agora                       | **planned** — decision deferred             |
+| Video (study room)  | LiveKit                                | **built** — webhook-authoritative lifecycle |
 | Video (1:1 consult) | 3rd-party link (Google Meet/Zoom)      | manager pastes link                         |
-| AI seat-detection   | MediaPipe.js (browser)                 | **planned**                                 |
+| Camera face tracking | MediaPipe.js (browser)               | visual effects only; no attendance alerts   |
 | Deploy              | VPS                                    | later                                       |
 
 Other config facts: `reflect-metadata` at top of `main.ts`; tsconfig `"module": "nodenext"`;
@@ -203,8 +203,8 @@ Full schema in `prisma/schema.prisma`.
 | **Attendance**                | Per-period presence               | `date @db.Date`, `slot`, `status`(PRESENT/ABSENT), `markedBy?`, `@@unique([userId,date,slot])`                                                  |
 | **LeaveRequest**              | 월차/반차 requests                | `date`, `leaveType`, `reason?`, `status`                                                                                                        |
 | **FixedLeave / SpecialLeave** | recurring / one-off leave (admin) | `slots Int[]` — SpecialLeave is the home for admin 외출/모의/스터디 (#5)                                                                        |
-| **CamSession**                | One webcam session per period     | `joinedAt`, `leftAt?`, `alertCount`, `@@unique([userId,date,slot])`                                                                             |
-| **CamAlert**                  | A single 자리비움 alert           | `camSessionId`, `alertType`, `detectedAt`, `duration`                                                                                           |
+| **CamSession**                | All-day work-room camera binding  | `joinedAt`, `leftAt?`, internal `alertCount`, LiveKit binding fields, `@@unique([userId,date,slot])`                                              |
+| **CamAlert**                  | Internal LiveKit recovery state   | durable missing-camera observation; not exposed through public/admin alert APIs                                                                 |
 | **ChatMessage**               | Student↔manager (게시판 1:1 문의) | `content`, `status`, `replyId?`, `replyText?`                                                                                                   |
 | **Consultation**              | 입사상담예약 submissions          | `name`,`phone`,`consultType`,`status`,`agoraRoomId?`(meeting link), **+`age?`,`reason?`,`desiredDate?`,`timeSlot?`** _(new)_                    |
 | **Timetable**                 | The one global schedule           | `slot @unique`, `label`, `startTime`, `endTime`, `duration`, `isBreak`, `messages String[]`                                                     |
@@ -266,7 +266,7 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 
 ### Chat — `/api/chat` ✅ · CamSession — `/api/cam` ✅
 
-(unchanged — Q&A board reused as 게시판 1:1 문의; cam data layer + alert.)
+(Q&A board reused as 게시판 1:1 문의; cam data layer uses LiveKit lifecycle reconciliation and manual warnings only.)
 
 ### Notice (공지/알림) — `/api/notices` ✅ NEW
 
@@ -310,7 +310,8 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 These are 대표님-decided — build to them:
 
 - **Attendance auto-recorded**; manager edits. **No 지각** — entry blocked once a period starts
-  (PRESENT/ABSENT only). **자리비움(AI)** = manager alert only, attendance stays PRESENT.
+  (PRESENT/ABSENT only). Camera loss is handled internally by LiveKit reconciliation; there is
+  no automatic MediaPipe/admin alert feature. Managers can send manual camera warnings.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Calendar shows past leaves; cancel only
   future (#5). Admin can add **외출/모의/스터디** to a member's calendar (#5).
 - **One global timetable**, all branches. Students see each other (intentional).
@@ -424,10 +425,9 @@ Auth · Users (+**종설정/UserPref**) · Attendance · Branch · Leave · Time
 ### Then — the big rocks
 
 5. **Frontend** — React+Vite, 화면 3–11 + Layout class-CSS 전환, 소켓 연동(`notice`/`notification`/`onlineCount`).
-6. **Live study-room video** — LiveKit/Agora (개인/단체 그리드 창분할 8→16→25, self-host 검토 — 종일 비용 + PIPA).
+6. **Live study-room hardening** — LiveKit grid capacity 8→16→25, load/cost review, and PIPA operations.
 7. **1:1 화상상담** — WebRTC/LiveKit + AI 자동 상담요약.
-8. **AI 자리비움** — MediaPipe (rule 먼저, 출시 후 threshold 튜닝) → `CamAlert`.
-9. **Deploy** — VPS.
+8. **Deploy** — VPS.
 
 ### Pending on 대표님 / setup
 

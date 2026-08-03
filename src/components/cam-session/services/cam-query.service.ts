@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { CamAlertStatus, Prisma, Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { GetSessionsInput } from '../../../libs/dto/cam-session/cam-session.input';
 import {
@@ -11,10 +11,6 @@ import { seoulDateOnly } from '../../../libs/seoul-time';
 import { managerBranchScope } from '../../auth/branch-scope';
 import { isMemberEligibleAt } from '../../membership/domain/member-eligibility';
 import { StudyStatisticsService } from '../../study-statistics/study-statistics.service';
-import {
-  LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
-  isLiveKitReconciliationAlert,
-} from '../domain/livekit-reconciliation.constants';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 
@@ -162,32 +158,17 @@ export class CamQueryService {
       where,
       include: {
         user: { select: { id: true, name: true, branchId: true } },
-        alerts: {
-          where: {
-            status: { not: CamAlertStatus.ACKNOWLEDGED },
-          },
-        },
       },
       orderBy: [{ joinedAt: 'asc' }],
     });
 
-    return sessions.map((session) => ({
-      ...session,
-      alerts: session.alerts
-        .filter(
-          (alert) =>
-            !isLiveKitReconciliationAlert(alert.alertType) ||
-            alert.slot !== null,
-        )
-        .map((alert) => this.toPublicAlert(alert)),
-    }));
+    return sessions.map((session) => this.withoutInternalAlertCount(session));
   }
 
-  private toPublicAlert<T extends { alertType: string }>(alert: T): T {
-    if (!isLiveKitReconciliationAlert(alert.alertType)) return alert;
-    return {
-      ...alert,
-      alertType: LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
-    };
+  private withoutInternalAlertCount<T extends { alertCount: number }>(
+    session: T,
+  ): Omit<T, 'alertCount'> {
+    const { alertCount: _alertCount, ...publicSession } = session;
+    return publicSession;
   }
 }

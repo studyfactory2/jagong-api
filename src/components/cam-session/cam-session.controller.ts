@@ -3,7 +3,6 @@ import {
   Post,
   Get,
   Body,
-  Param,
   Query,
   Req,
   UseGuards,
@@ -20,10 +19,7 @@ import { Role } from '@prisma/client';
 import {
   JoinCamInput,
   LeaveCamInput,
-  AlertInput,
-  ResolveAlertInput,
   CamTokenInput,
-  GetActiveAlertsInput,
   GetSessionsInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
@@ -95,26 +91,6 @@ export class CamSessionController {
     );
   }
 
-  @UseGuards(MembershipGuard)
-  @Post('alert')
-  public async alert(
-    @AuthUser('userId') userId: string,
-    @Body() input: AlertInput,
-  ) {
-    console.log('POST: alert');
-    return await this.camSessionService.logAlert(userId, input);
-  }
-
-  @UseGuards(MembershipGuard)
-  @Post('alert/resolve')
-  public async resolveAlert(
-    @AuthUser('userId') userId: string,
-    @Body() input: ResolveAlertInput,
-  ) {
-    console.log('POST: resolveAlert');
-    return await this.camSessionService.resolveMyAlert(userId, input.alertType);
-  }
-
   // ════════════ ADMIN / STAFF (manager) ════════════
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
@@ -125,28 +101,6 @@ export class CamSessionController {
   ) {
     console.log('GET: getSessions');
     return await this.camSessionService.getSessions(input, authUser);
-  }
-
-  @Roles(Role.ADMIN, Role.STAFF)
-  @UseGuards(RolesGuard)
-  @Get('alerts')
-  public async getActiveAlerts(
-    @AuthUser() authUser: JwtPayload,
-    @Query() input: GetActiveAlertsInput,
-  ) {
-    console.log('GET: getActiveAlerts');
-    return await this.camSessionService.getActiveAlerts(input, authUser);
-  }
-
-  @Roles(Role.ADMIN, Role.STAFF)
-  @UseGuards(RolesGuard)
-  @Post('alerts/:id/ack')
-  public async acknowledgeAlert(
-    @AuthUser() authUser: JwtPayload,
-    @Param('id') id: string,
-  ) {
-    console.log('POST: acknowledgeAlert');
-    return await this.camSessionService.acknowledgeAlert(authUser, id);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)

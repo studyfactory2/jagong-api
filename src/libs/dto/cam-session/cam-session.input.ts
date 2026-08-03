@@ -29,42 +29,6 @@ export class LeaveCamInput {
   participantSid?: string;
 }
 
-//MediaPipe
-export class AlertInput {
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  slot?: number;
-
-  @IsNotEmpty()
-  @IsString()
-  @MaxLength(40)
-  alertType: string;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  duration?: number; // seconds away
-}
-
-export class ResolveAlertInput {
-  @IsOptional()
-  @IsString()
-  @MaxLength(40)
-  alertType?: string;
-}
-
-export class GetActiveAlertsInput {
-  @IsOptional()
-  @IsDateString()
-  date?: string;
-
-  @IsOptional()
-  @IsString()
-  @IsUUID()
-  branchId?: string;
-}
-
 export class GetSessionsInput {
   @IsOptional()
   @IsDateString()
