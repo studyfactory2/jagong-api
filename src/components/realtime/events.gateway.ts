@@ -156,6 +156,12 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.broadcastWorkStatus();
   }
 
+  // Rebuild persisted camera state before the application accepts sockets.
+  // No broadcast is needed because clients have not connected yet.
+  restoreWorkingGenerations(generations: ReadonlyMap<string, string>): void {
+    this.working = new Map(generations);
+  }
+
   // Clear only the generation that actually closed. A delayed close for an
   // older track must not overwrite a newer camera join.
   markNotWorking(userId: string, cameraTrackSid: string | null): boolean {

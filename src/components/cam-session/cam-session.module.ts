@@ -8,6 +8,7 @@ import { LiveKitReconciliationService } from './services/livekit-reconciliation.
 import { CamAlertService } from './services/cam-alert.service';
 import { CamQueryService } from './services/cam-query.service';
 import { LiveKitCameraBindingService } from './services/livekit-camera-binding.service';
+import { LiveKitCameraPresenceService } from './services/livekit-camera-presence.service';
 import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
 import { StudyStatisticsModule } from '../study-statistics/study-statistics.module';
@@ -19,6 +20,7 @@ import { StudyStatisticsModule } from '../study-statistics/study-statistics.modu
     CamSessionService,
     CamAlertService,
     CamQueryService,
+    LiveKitCameraPresenceService,
     LiveKitCameraBindingService,
     LiveKitReconciliationService,
     LiveKitTokenService,
