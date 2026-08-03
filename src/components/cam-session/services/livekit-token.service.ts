@@ -103,7 +103,10 @@ export class LiveKitTokenService {
     }
 
     const pkg: string = 'livekit-server-sdk';
-    const { AccessToken } = (await import(pkg)) as {
+    const { AccessToken, TrackSource } = (await import(pkg)) as {
+      TrackSource: {
+        CAMERA: number;
+      };
       AccessToken: new (
         apiKey: string,
         apiSecret: string,
@@ -118,6 +121,7 @@ export class LiveKitTokenService {
           roomJoin: boolean;
           room: string;
           canPublish: boolean;
+          canPublishSources: number[];
           canSubscribe: boolean;
           canPublishData: boolean;
         }) => void;
@@ -140,8 +144,9 @@ export class LiveKitTokenService {
       roomJoin: true,
       room,
       canPublish,
+      canPublishSources: canPublish ? [TrackSource.CAMERA] : [],
       canSubscribe: true,
-      canPublishData: !isPreview,
+      canPublishData: false,
     });
 
     return {
