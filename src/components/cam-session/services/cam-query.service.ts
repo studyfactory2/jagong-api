@@ -9,6 +9,7 @@ import {
 import type { JwtPayload } from '../../../libs/dto/user/user';
 import { seoulDateOnly } from '../../../libs/seoul-time';
 import { managerBranchScope } from '../../auth/branch-scope';
+import { isMemberEligibleAt } from '../../membership/domain/member-eligibility';
 import { StudyStatisticsService } from '../../study-statistics/study-statistics.service';
 import {
   LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
@@ -76,7 +77,7 @@ export class CamQueryService {
     }
 
     return await this.prisma.$transaction(async (tx) => {
-      const [members, liveSessions] = await Promise.all([
+      const [memberCandidates, liveSessions] = await Promise.all([
         tx.user.findMany({
           where: {
             role: Role.MEMBER,
@@ -86,6 +87,10 @@ export class CamQueryService {
           select: {
             id: true,
             name: true,
+            role: true,
+            isActive: true,
+            startDate: true,
+            membershipEnd: true,
           },
           orderBy: [{ name: 'asc' }],
         }),
@@ -106,6 +111,9 @@ export class CamQueryService {
           },
         }),
       ]);
+      const members = memberCandidates.filter((member) =>
+        isMemberEligibleAt(member, generatedAt),
+      );
 
       const todayStudy = await this.studyStatistics.getTodayTotalsInTransaction(
         tx,

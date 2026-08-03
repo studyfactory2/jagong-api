@@ -8,7 +8,9 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { PrismaService } from '../../database/prisma.service';
 import { AuthService } from '../auth/auth.service';
+import { isMemberEligibleAt } from '../membership/domain/member-eligibility';
 import { websocketCorsOptions } from '../../config/cors';
 
 @WebSocketGateway({ cors: websocketCorsOptions() })
@@ -21,7 +23,10 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   // userIds currently in a work session. Source of truth is CamSessionService.
   private working = new Set<string>();
 
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   // Runs when a client connects. We authenticate using the JWT the client
   // puts in the handshake — same token your HTTP guards already verify.
@@ -32,6 +37,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         client.handshake.headers?.authorization?.split(' ')[1];
 
       const user = await this.authService.verifyToken(token);
+      const connectedAt = new Date();
 
       // Stash identity on the socket so later events know who's talking.
       client.data.userId = user.userId;
@@ -47,10 +53,23 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       } else if (user.role === 'STAFF' && user.branchId) {
         await client.join(this.staffRoom(user.branchId));
       } else if (user.role === 'MEMBER' && user.branchId) {
-        await client.join(this.memberRoom(user.branchId));
+        const member = await this.prisma.user.findUnique({
+          where: { id: user.userId },
+          select: {
+            role: true,
+            isActive: true,
+            startDate: true,
+            membershipEnd: true,
+          },
+        });
+        if (member && isMemberEligibleAt(member, connectedAt)) {
+          await client.join(this.memberRoom(user.branchId));
+        }
       }
 
+      if (!client.connected) return;
       this.addOnline(user.userId);
+      client.data.onlineRegistered = true;
       console.log(
         `[socket] + ${user.name} connected (online: ${this.online.size})`,
       );
@@ -67,7 +86,8 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   handleDisconnect(client: Socket): void {
     const userId = client.data?.userId;
-    if (!userId) return;
+    if (!userId || client.data?.onlineRegistered !== true) return;
+    client.data.onlineRegistered = false;
     this.removeOnline(userId);
     if (!this.online.has(userId)) {
       this.working.delete(userId);
