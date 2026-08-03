@@ -9,6 +9,7 @@ import {
 import type { JwtPayload } from '../../../libs/dto/user/user';
 import { seoulDateOnly } from '../../../libs/seoul-time';
 import { managerBranchScope } from '../../auth/branch-scope';
+import { StudyStatisticsService } from '../../study-statistics/study-statistics.service';
 import {
   LIVEKIT_RECONCILIATION_PUBLIC_ALERT_TYPE,
   isLiveKitReconciliationAlert,
@@ -18,7 +19,10 @@ const DAILY_WORK_ROOM_SLOT = 0;
 
 @Injectable()
 export class CamQueryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly studyStatistics: StudyStatisticsService,
+  ) {}
 
   // Store the current Seoul calendar date as UTC midnight for @db.Date fields.
   private today(): Date {
@@ -59,6 +63,7 @@ export class CamQueryService {
   // Returns minimal public room data only; admin-level profile/payment details
   // stay behind the manager endpoints.
   public async getRoomMembers(userId: string): Promise<CamRoomMemberDto[]> {
+    const generatedAt = new Date();
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { branchId: true },
@@ -70,49 +75,64 @@ export class CamQueryService {
       );
     }
 
-    const [members, liveSessions] = await this.prisma.$transaction([
-      this.prisma.user.findMany({
-        where: {
-          role: Role.MEMBER,
-          isActive: true,
-          branchId: user.branchId,
-        },
-        select: {
-          id: true,
-          name: true,
-        },
-        orderBy: [{ name: 'asc' }],
-      }),
-      this.prisma.camSession.findMany({
-        where: {
-          slot: DAILY_WORK_ROOM_SLOT,
-          leftAt: null,
-          liveKitCameraTrackSid: { not: null },
-          user: {
+    return await this.prisma.$transaction(async (tx) => {
+      const [members, liveSessions] = await Promise.all([
+        tx.user.findMany({
+          where: {
             role: Role.MEMBER,
             isActive: true,
             branchId: user.branchId,
           },
-        },
-        select: {
-          userId: true,
-          joinedAt: true,
-        },
-      }),
-    ]);
+          select: {
+            id: true,
+            name: true,
+          },
+          orderBy: [{ name: 'asc' }],
+        }),
+        tx.camSession.findMany({
+          where: {
+            slot: DAILY_WORK_ROOM_SLOT,
+            leftAt: null,
+            liveKitCameraTrackSid: { not: null },
+            user: {
+              role: Role.MEMBER,
+              isActive: true,
+              branchId: user.branchId,
+            },
+          },
+          select: {
+            userId: true,
+            joinedAt: true,
+          },
+        }),
+      ]);
 
-    const liveByUser = new Map(
-      liveSessions.map((session) => [session.userId, session]),
-    );
+      const todayStudy = await this.studyStatistics.getTodayTotalsInTransaction(
+        tx,
+        members.map((member) => member.id),
+        generatedAt,
+      );
+      const liveByUser = new Map(
+        liveSessions.map((session) => [session.userId, session]),
+      );
+      const studySecondsByUser = new Map(
+        todayStudy.totals.map((total) => [total.userId, total.studySeconds]),
+      );
 
-    return members.map((member) => {
-      const live = liveByUser.get(member.id);
-      return {
-        id: member.id,
-        name: member.name,
-        isWorking: Boolean(live),
-        joinedAt: live?.joinedAt ?? null,
-      };
+      return members.map((member) => {
+        const live = liveByUser.get(member.id);
+        return {
+          id: member.id,
+          name: member.name,
+          isWorking: Boolean(live),
+          joinedAt: live?.joinedAt ?? null,
+          todayStudy: {
+            startsAt: todayStudy.window.startsAt,
+            endsAtExclusive: todayStudy.window.endsAtExclusive,
+            studySeconds: studySecondsByUser.get(member.id) ?? 0,
+          },
+        };
+      });
     });
   }
 

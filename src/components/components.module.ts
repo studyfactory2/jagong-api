@@ -17,6 +17,7 @@ import { StudyPlanModule } from './study-plan/study-plan.module';
 import { PolicyModule } from './policy/policy.module';
 import { StudyTimeModule } from './study-time/study-time.module';
 import { StudyChallengeModule } from './study-challenge/study-challenge.module';
+import { StudyStatisticsModule } from './study-statistics/study-statistics.module';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { StudyChallengeModule } from './study-challenge/study-challenge.module';
     StudyPlanModule,
     PolicyModule,
     StudyTimeModule,
+    StudyStatisticsModule,
     StudyChallengeModule,
   ],
 })

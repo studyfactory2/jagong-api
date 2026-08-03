@@ -10,9 +10,10 @@ import { CamQueryService } from './services/cam-query.service';
 import { LiveKitCameraBindingService } from './services/livekit-camera-binding.service';
 import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
+import { StudyStatisticsModule } from '../study-statistics/study-statistics.module';
 
 @Module({
-  imports: [AuthModule, RealtimeModule, StudyTimeModule],
+  imports: [AuthModule, RealtimeModule, StudyTimeModule, StudyStatisticsModule],
   controllers: [CamSessionController],
   providers: [
     CamSessionService,

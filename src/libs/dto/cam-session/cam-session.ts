@@ -1,3 +1,5 @@
+import { StudyDurationTotalDto } from '../study-statistics/study-statistics';
+
 export class CamSessionDto {
   id: string;
   userId: string;
@@ -57,4 +59,5 @@ export class CamRoomMemberDto {
   name: string;
   isWorking: boolean;
   joinedAt?: Date | null;
+  todayStudy: StudyDurationTotalDto;
 }
