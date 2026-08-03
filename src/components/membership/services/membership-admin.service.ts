@@ -1,10 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import {
   MembershipGrantType,
+  Payment,
   Prisma,
   StudyChallengeStatus,
 } from '@prisma/client';
@@ -14,8 +16,10 @@ import { paginated, pagination } from '../../../libs/dto/common/pagination';
 import {
   GetPaymentsInput,
   ManualPaymentInput,
+  ManualRefundInput,
 } from '../../../libs/dto/membership/membership.input';
 import { PLANS } from '../../../libs/dto/membership/plans';
+import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
 import { parseMembershipDateOnly } from '../domain/membership-date';
 import {
@@ -66,6 +70,7 @@ export class MembershipAdminService {
         where,
         include: {
           user: { select: { id: true, name: true, phone: true } },
+          refundedBy: { select: { id: true, name: true } },
           consultation: { select: { id: true, name: true, phone: true } },
         },
         orderBy: { createdAt: 'desc' },
@@ -84,16 +89,43 @@ export class MembershipAdminService {
     input: ManualPaymentInput,
   ) {
     console.log('record manual payment');
+    const manualRequestId = input.requestId.trim().toLowerCase();
     const plan = PLANS[input.planMonths];
-    if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
+    if (!plan) {
+      throw new BadRequestException('유효하지 않은 플랜입니다.');
+    }
+    const depositorName = input.depositorName.trim();
+    if (!depositorName) {
+      throw new BadRequestException('입금자명을 입력해주세요.');
+    }
     const pricing = createPaymentPricing(plan, input, confirmedById);
-
     const selectedStart = parseMembershipDateOnly(input.startDate);
-    const paidAt = parseMembershipDateOnly(input.paidAt);
+    const paidAt = parseMembershipDateOnly(input.paidAt, '결제일');
+    if (paidAt > startOfSeoulDay()) {
+      throw new BadRequestException('결제일은 오늘 이후로 입력할 수 없습니다.');
+    }
+    const adminMemo = this.optionalText(input.adminMemo);
 
     return await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        const existing = await tx.payment.findUnique({
+          where: { manualRequestId },
+        });
+        if (existing) {
+          this.assertManualPaymentReplayMatches(existing, {
+            userId: input.userId,
+            planMonths: plan.months,
+            depositorName,
+            paidAt,
+            selectedStart,
+            discountAmount: pricing.discountAmount,
+            discountReason: pricing.discountReason,
+            adminMemo,
+          });
+          return existing;
+        }
+
         const { periodStart, periodEnd, userStartDate } =
           await computePaidMembershipPeriod(
             tx,
@@ -104,13 +136,14 @@ export class MembershipAdminService {
         const payment = await tx.payment.create({
           data: {
             userId: input.userId,
+            manualRequestId,
             planMonths: plan.months,
             ...pricing,
             method: 'TRANSFER',
             status: 'PAID',
-            depositorName: input.depositorName,
+            depositorName,
             paidAt,
-            adminMemo: input.adminMemo ?? null,
+            adminMemo,
             confirmedById,
             receiptUrl: input.receiptUrl ?? null,
             periodStart,
@@ -123,6 +156,7 @@ export class MembershipAdminService {
         return payment;
       },
       '수동 결제 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
+      ['P2002', 'P2034'],
     );
   }
 
@@ -172,8 +206,21 @@ export class MembershipAdminService {
     );
   }
 
-  public async recordManualRefund(paymentId: string) {
+  public async recordManualRefund(
+    refundedById: string,
+    paymentId: string,
+    input: ManualRefundInput,
+  ) {
     console.log('record manual refund');
+    const refundExternalReference = this.optionalText(input?.externalReference);
+    const refundEvidence = this.optionalText(input?.evidence);
+    const refundMemo = this.optionalText(input?.memo);
+    if (!refundExternalReference && !refundEvidence) {
+      throw new BadRequestException(
+        '외부 환불 참조번호 또는 증빙을 입력해주세요.',
+      );
+    }
+
     return await runSerializableTransaction(
       this.prisma,
       async (tx) => {
@@ -202,6 +249,10 @@ export class MembershipAdminService {
             refundCharge: calc.refundCharge,
             refundUsedDays: calc.refundUsedDays,
             refundedAt,
+            refundedById,
+            refundExternalReference,
+            refundEvidence,
+            refundMemo,
           },
         });
         if (locked.count !== 1) {
@@ -281,6 +332,47 @@ export class MembershipAdminService {
           : await this.storage.signedUrl(payment.receiptUrl),
       })),
     );
+  }
+
+  private assertManualPaymentReplayMatches(
+    payment: Payment,
+    expected: Readonly<{
+      userId: string;
+      planMonths: number;
+      depositorName: string;
+      paidAt: Date;
+      selectedStart: Date;
+      discountAmount: number;
+      discountReason: string | null;
+      adminMemo: string | null;
+    }>,
+  ): void {
+    const paidAtMatches =
+      payment.paidAt?.getTime() === expected.paidAt.getTime();
+    const selectedStartIsCompatible = Boolean(
+      payment.periodStart &&
+      expected.selectedStart.getTime() <= payment.periodStart.getTime(),
+    );
+    const matches =
+      payment.method === 'TRANSFER' &&
+      payment.userId === expected.userId &&
+      payment.planMonths === expected.planMonths &&
+      payment.depositorName === expected.depositorName &&
+      paidAtMatches &&
+      selectedStartIsCompatible &&
+      payment.discountAmount === expected.discountAmount &&
+      payment.discountReason === expected.discountReason &&
+      payment.adminMemo === expected.adminMemo;
+
+    if (!matches) {
+      throw new ConflictException(
+        '동일한 요청 ID가 다른 수동 결제에 사용되었습니다.',
+      );
+    }
+  }
+
+  private optionalText(value?: string): string | null {
+    return value?.trim() || null;
   }
 
   private hasValidImageSignature(buffer: Buffer, mimetype: string): boolean {

@@ -6,6 +6,7 @@ import {
   ConsultationCheckoutInput,
   GetPaymentsInput,
   ManualPaymentInput,
+  ManualRefundInput,
   ReplaceConsultationCheckoutInput,
 } from '../../libs/dto/membership/membership.input';
 import { ConsultationCheckoutService } from './services/consultation-checkout.service';
@@ -116,8 +117,16 @@ export class MembershipService {
     return await this.membershipAdmin.previewRefund(paymentId);
   }
 
-  public async recordManualRefund(paymentId: string) {
-    return await this.membershipAdmin.recordManualRefund(paymentId);
+  public async recordManualRefund(
+    refundedById: string,
+    paymentId: string,
+    input: ManualRefundInput,
+  ) {
+    return await this.membershipAdmin.recordManualRefund(
+      refundedById,
+      paymentId,
+      input,
+    );
   }
 
   public async notifyExpiring() {

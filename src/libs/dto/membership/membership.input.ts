@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -72,6 +73,10 @@ export class PortOneWebhookInput {
 // 관리자: 계좌이체 등 수동 결제 기록
 export class ManualPaymentInput {
   @IsString()
+  @IsUUID('4')
+  requestId: string;
+
+  @IsString()
   @IsUUID()
   userId: string;
 
@@ -80,10 +85,14 @@ export class ManualPaymentInput {
   planMonths: number;
 
   @IsString()
+  @Matches(/\S/, { message: '입금자명을 입력해주세요.' })
   @MaxLength(30)
   depositorName: string;
 
   @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '결제일은 YYYY-MM-DD 형식이어야 합니다.',
+  })
   paidAt: string;
 
   @IsDateString()
@@ -108,6 +117,24 @@ export class ManualPaymentInput {
   @IsString()
   @MaxLength(500)
   receiptUrl?: string; // Optional uploaded image key or external receipt URL.
+}
+
+// 관리자: 외부에서 완료한 환불 기록
+export class ManualRefundInput {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  externalReference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  evidence?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  memo?: string;
 }
 
 // 관리자: 무료 이용권/보상 기간 부여

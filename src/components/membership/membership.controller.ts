@@ -27,6 +27,7 @@ import {
   ReplaceConsultationCheckoutInput,
   ConfirmPaymentInput,
   ManualPaymentInput,
+  ManualRefundInput,
   GrantFreeTrialInput,
   GetPaymentsInput,
 } from '../../libs/dto/membership/membership.input';
@@ -238,8 +239,16 @@ export class MembershipController {
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post(':id/refund')
-  public async recordManualRefund(@Param('id') id: string) {
+  public async recordManualRefund(
+    @AuthUser('userId') refundedById: string,
+    @Param('id') id: string,
+    @Body() input: ManualRefundInput,
+  ) {
     console.log('POST: recordManualRefund');
-    return await this.membershipService.recordManualRefund(id);
+    return await this.membershipService.recordManualRefund(
+      refundedById,
+      id,
+      input,
+    );
   }
 }
