@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   AttendanceStatus,
   CamAlertStatus,
+  type CamSession,
   Prisma,
   Role,
   StudySessionEndReason,
@@ -25,6 +26,8 @@ class CameraBindingChangedError extends Error {}
 
 @Injectable()
 export class LiveKitCameraBindingService {
+  private readonly presenceUpdates = new Map<string, Promise<void>>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsGateway,
@@ -374,7 +377,11 @@ export class LiveKitCameraBindingService {
       );
 
       if (pausedByThisCall) {
-        await this.emitCameraLeaveIfInactive(input.userId, input.branchId);
+        await this.emitCameraLeaveIfInactive(
+          input.userId,
+          input.branchId,
+          input.trackSid,
+        );
       }
       return true;
     } catch (error) {
@@ -479,7 +486,11 @@ export class LiveKitCameraBindingService {
       );
 
       if (result.wasActive) {
-        await this.emitCameraLeaveIfInactive(input.userId, input.branchId);
+        await this.emitCameraLeaveIfInactive(
+          input.userId,
+          input.branchId,
+          input.expectedTrackSid,
+        );
       }
       return result.deactivated && result.leftAt && result.bindingAt
         ? {
@@ -968,19 +979,16 @@ export class LiveKitCameraBindingService {
 
       if (!result.session) {
         if (result.becameInactive) {
-          await this.emitCameraLeaveIfInactive(input.userId, input.branchId);
+          await this.emitCameraLeaveIfInactive(
+            input.userId,
+            input.branchId,
+            input.expectedTrackSid,
+          );
         }
         return null;
       }
 
-      this.events.markWorking(input.userId);
-      const publicSession = this.withoutInternalAlertCount(result.session);
-      this.events.emitToManagers('cam:join', publicSession, input.branchId);
-      this.events.emitToBranchMembers(
-        'cam:join',
-        publicSession,
-        input.branchId,
-      );
+      await this.emitCameraJoinIfActive(result.session, input.branchId);
       return result.session.liveKitBindingAt;
     } catch (error) {
       const trackAlreadyOwned =
@@ -1086,7 +1094,11 @@ export class LiveKitCameraBindingService {
       );
 
       if (wasActive) {
-        await this.emitCameraLeaveIfInactive(input.userId, input.branchId);
+        await this.emitCameraLeaveIfInactive(
+          input.userId,
+          input.branchId,
+          input.trackSid,
+        );
       }
       return true;
     } catch (error) {
@@ -1095,30 +1107,87 @@ export class LiveKitCameraBindingService {
     }
   }
 
+  private async emitCameraJoinIfActive(
+    session: CamSession,
+    branchId: string | null,
+  ): Promise<void> {
+    await this.runPresenceUpdate(session.userId, async () => {
+      if (!session.liveKitCameraTrackSid) return;
+
+      const activeSession = await this.prisma.camSession.findFirst({
+        where: {
+          id: session.id,
+          userId: session.userId,
+          slot: DAILY_WORK_ROOM_SLOT,
+          leftAt: null,
+          liveKitRoomSid: session.liveKitRoomSid,
+          liveKitParticipantSid: session.liveKitParticipantSid,
+          liveKitCameraTrackSid: session.liveKitCameraTrackSid,
+          liveKitBindingAt: session.liveKitBindingAt,
+        },
+      });
+      if (!activeSession) return;
+
+      this.events.markWorking(
+        activeSession.userId,
+        activeSession.liveKitCameraTrackSid,
+      );
+      const publicSession = this.withoutInternalAlertCount(activeSession);
+      this.events.emitToManagers('cam:join', publicSession, branchId);
+      this.events.emitToBranchMembers('cam:join', publicSession, branchId);
+    });
+  }
+
   private async emitCameraLeaveIfInactive(
     userId: string,
     branchId: string | null,
+    closedTrackSid: string | null,
   ): Promise<void> {
-    const activeCamera = await this.prisma.camSession.findFirst({
-      where: {
-        userId,
-        slot: DAILY_WORK_ROOM_SLOT,
-        leftAt: null,
-        liveKitCameraTrackSid: { not: null },
-      },
-      select: { id: true },
+    await this.runPresenceUpdate(userId, async () => {
+      const activeCamera = await this.prisma.camSession.findFirst({
+        where: {
+          userId,
+          slot: DAILY_WORK_ROOM_SLOT,
+          leftAt: null,
+          liveKitCameraTrackSid: { not: null },
+        },
+        select: { id: true },
+      });
+      if (!activeCamera) {
+        this.emitCameraLeave(userId, branchId, closedTrackSid);
+      }
     });
-    if (!activeCamera) this.emitCameraLeave(userId, branchId);
   }
 
-  private emitCameraLeave(userId: string, branchId: string | null): void {
-    this.events.markNotWorking(userId);
+  private emitCameraLeave(
+    userId: string,
+    branchId: string | null,
+    closedTrackSid: string | null,
+  ): void {
+    if (!this.events.markNotWorking(userId, closedTrackSid)) return;
     const payload = {
       userId,
       slot: DAILY_WORK_ROOM_SLOT,
     };
     this.events.emitToManagers('cam:leave', payload, branchId);
     this.events.emitToBranchMembers('cam:leave', payload, branchId);
+  }
+
+  private async runPresenceUpdate(
+    userId: string,
+    operation: () => Promise<void>,
+  ): Promise<void> {
+    const previous = this.presenceUpdates.get(userId) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(operation);
+    this.presenceUpdates.set(userId, current);
+
+    try {
+      await current;
+    } finally {
+      if (this.presenceUpdates.get(userId) === current) {
+        this.presenceUpdates.delete(userId);
+      }
+    }
   }
 
   private sameInstant(left: Date | null, right: Date | null): boolean {

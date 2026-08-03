@@ -20,8 +20,8 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // userId -> number of open sockets (one user may have several tabs open).
   private online = new Map<string, number>();
-  // userIds currently in a work session. Source of truth is CamSessionService.
-  private working = new Set<string>();
+  // userId -> authoritative LiveKit camera track generation.
+  private working = new Map<string, string>();
 
   constructor(
     private readonly authService: AuthService,
@@ -89,9 +89,6 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!userId || client.data?.onlineRegistered !== true) return;
     client.data.onlineRegistered = false;
     this.removeOnline(userId);
-    if (!this.online.has(userId)) {
-      this.working.delete(userId);
-    }
     console.log(
       `[socket] - ${client.data.name} disconnected (online: ${this.online.size})`,
     );
@@ -153,16 +150,23 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.emit(event, payload);
   }
 
-  // Called by CamSessionService on /cam/join.
-  markWorking(userId: string): void {
-    this.working.add(userId);
+  // Register the exact LiveKit track generation that made the user active.
+  markWorking(userId: string, cameraTrackSid: string): void {
+    this.working.set(userId, cameraTrackSid);
     this.broadcastWorkStatus();
   }
 
-  // Called by CamSessionService on /cam/leave.
-  markNotWorking(userId: string): void {
+  // Clear only the generation that actually closed. A delayed close for an
+  // older track must not overwrite a newer camera join.
+  markNotWorking(userId: string, cameraTrackSid: string | null): boolean {
+    const currentTrackSid = this.working.get(userId);
+    if (currentTrackSid !== undefined && currentTrackSid !== cameraTrackSid) {
+      return false;
+    }
+
     this.working.delete(userId);
     this.broadcastWorkStatus();
+    return true;
   }
 
   private addOnline(userId: string): void {
@@ -191,7 +195,10 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   // 근무중 = 작업장 캠 ON, 대기중 = 접속했지만 미참여.
   private broadcastWorkStatus(): void {
     const online = this.online.size;
-    const working = this.working.size;
+    let working = 0;
+    for (const userId of this.working.keys()) {
+      if (this.online.has(userId)) working += 1;
+    }
     const waiting = Math.max(0, online - working);
 
     this.server.emit('workStatus', {
