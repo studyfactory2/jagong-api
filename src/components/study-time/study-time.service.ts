@@ -816,6 +816,7 @@ export class StudyTimeService {
 
       await this.getMember(tx, userId, now);
 
+      let shouldStartMemberStudyDuringBreak = false;
       if (
         nextState === StudyIntervalState.STUDY &&
         source === StudyTransitionSource.MEMBER
@@ -842,6 +843,26 @@ export class StudyTimeService {
             '공부 교시나 정규 휴식 시간에만 공부 상태로 돌아갈 수 있습니다.',
           );
         }
+
+        if (
+          currentInterval?.state === StudyIntervalState.STUDY &&
+          isBreakTimetableWindow(currentWindow)
+        ) {
+          const breakStartedAt = this.timetableWindowStartedAt(
+            currentWindow,
+            now,
+          );
+          const staleScheduleOrRoomStudy =
+            currentInterval.source === StudyTransitionSource.SCHEDULE ||
+            currentInterval.source === StudyTransitionSource.ROOM;
+          const memberStudyStartedBeforeThisBreak =
+            currentInterval.source === StudyTransitionSource.MEMBER &&
+            breakStartedAt !== null &&
+            currentInterval.startedAt < breakStartedAt;
+
+          shouldStartMemberStudyDuringBreak =
+            staleScheduleOrRoomStudy || memberStudyStartedBeforeThisBreak;
+        }
       }
 
       if (
@@ -863,7 +884,10 @@ export class StudyTimeService {
         return this.toStatus(session, currentInterval);
       }
 
-      if (currentInterval?.state === nextState) {
+      if (
+        currentInterval?.state === nextState &&
+        !shouldStartMemberStudyDuringBreak
+      ) {
         return this.toStatus(session, currentInterval);
       }
 
