@@ -39,6 +39,12 @@ export function isStudyTimetableWindow(
   return Boolean(window && window.slot > 0 && !window.isBreak);
 }
 
+export function isBreakTimetableWindow(
+  window: TimetableWindow | null | undefined,
+): window is TimetableWindow {
+  return Boolean(window && window.slot > 0 && window.isBreak);
+}
+
 function isMinuteInRange(
   currentMinute: number,
   startTime: string,

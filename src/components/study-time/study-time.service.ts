@@ -17,6 +17,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { StudyTimeStatusDto } from '../../libs/dto/study-time/study-time';
 import { addSeoulDays, startOfSeoulDay } from '../../libs/seoul-time';
 import {
+  isBreakTimetableWindow,
   isStudyTimetableWindow,
   resolveCurrentTimetableWindow,
   timetableTimeToMinute,
@@ -437,21 +438,22 @@ export class StudyTimeService {
         await this.getMember(tx, userId, recoveryAt);
       }
 
-      const restoreMemberBreak = currentInterval
-        ? await this.shouldRestoreMemberBreak(
+      const memberStateToRestore = currentInterval
+        ? await this.memberStateToRestoreAfterCameraRecovery(
             tx,
             existing.id,
             currentInterval,
             recoveryAt,
           )
-        : false;
+        : null;
       await this.closeOpenIntervalsForSession(tx, existing.id, recoveryAt);
-      const resumedState = restoreMemberBreak
-        ? {
-            state: StudyIntervalState.BREAK,
-            source: StudyTransitionSource.MEMBER,
-          }
-        : await this.initialRoomState(tx, recoveryAt);
+      const resumedState =
+        memberStateToRestore !== null
+          ? {
+              state: memberStateToRestore,
+              source: StudyTransitionSource.MEMBER,
+            }
+          : await this.initialRoomState(tx, recoveryAt);
       const resumedInterval = await tx.studyInterval.create({
         data: {
           sessionId: existing.id,
@@ -510,7 +512,7 @@ export class StudyTimeService {
         if (candidate && candidate > activationAt) activationAt = candidate;
       }
     }
-    let preserveMemberBreak = false;
+    let memberStateToRestore: StudyIntervalState | null = null;
     for (const session of activeSessions) {
       if (session.startedAt > activationAt) activationAt = session.startedAt;
       for (const interval of session.intervals) {
@@ -521,16 +523,16 @@ export class StudyTimeService {
     }
     for (const session of activeSessions) {
       const interval = this.currentInterval(session);
-      if (
-        interval &&
-        (await this.shouldRestoreMemberBreak(
-          tx,
-          session.id,
-          interval,
-          activationAt,
-        ))
-      ) {
-        preserveMemberBreak = true;
+      if (!interval) continue;
+
+      const state = await this.memberStateToRestoreAfterCameraRecovery(
+        tx,
+        session.id,
+        interval,
+        activationAt,
+      );
+      if (state !== null) {
+        memberStateToRestore = state;
         break;
       }
     }
@@ -545,12 +547,13 @@ export class StudyTimeService {
       StudySessionEndReason.DISCONNECTED,
     );
 
-    const initial = preserveMemberBreak
-      ? {
-          state: StudyIntervalState.BREAK,
-          source: StudyTransitionSource.MEMBER,
-        }
-      : await this.initialRoomState(tx, activationAt);
+    const initial =
+      memberStateToRestore !== null
+        ? {
+            state: memberStateToRestore,
+            source: StudyTransitionSource.MEMBER,
+          }
+        : await this.initialRoomState(tx, activationAt);
     const createdSession = await tx.studySession.create({
       data: {
         userId,
@@ -661,6 +664,12 @@ export class StudyTimeService {
       const cameraUnavailable =
         currentInterval.state === StudyIntervalState.BREAK &&
         currentInterval.source === StudyTransitionSource.SYSTEM;
+      const memberStudyDuringBreak =
+        currentInterval.state === StudyIntervalState.STUDY &&
+        currentInterval.source === StudyTransitionSource.MEMBER &&
+        isBreakTimetableWindow(
+          resolveCurrentTimetableWindow(slots, currentInterval.startedAt),
+        );
       const scheduledAtIntervalStart = this.scheduleStateAt(
         slots,
         currentInterval.startedAt,
@@ -670,6 +679,7 @@ export class StudyTimeService {
       // its own start so invalid time contributes zero qualified minutes.
       if (
         !memberBreak &&
+        !memberStudyDuringBreak &&
         !cameraUnavailable &&
         currentInterval.state !== scheduledAtIntervalStart
       ) {
@@ -708,8 +718,24 @@ export class StudyTimeService {
         slots,
         now,
       );
+      const currentBreakWindowStartedAt = this.currentBreakWindowStartedAt(
+        slots,
+        now,
+      );
+      const isCurrentBreakStudy = Boolean(
+        currentBreakWindowStartedAt &&
+        currentInterval.state === StudyIntervalState.STUDY &&
+        currentInterval.source === StudyTransitionSource.MEMBER &&
+        currentInterval.startedAt >= currentBreakWindowStartedAt &&
+        isBreakTimetableWindow(
+          resolveCurrentTimetableWindow(slots, currentInterval.startedAt),
+        ),
+      );
       if (!currentStudyWindowStartedAt) {
-        if (currentInterval.state === StudyIntervalState.STUDY) {
+        if (
+          currentInterval.state === StudyIntervalState.STUDY &&
+          !isCurrentBreakStudy
+        ) {
           currentInterval = await this.replaceCurrentInterval(
             tx,
             session,
@@ -720,6 +746,22 @@ export class StudyTimeService {
           );
         }
         return this.toStatus(session, currentInterval);
+      }
+
+      if (
+        memberStudyDuringBreak &&
+        currentInterval.state === StudyIntervalState.STUDY &&
+        currentInterval.source === StudyTransitionSource.MEMBER &&
+        currentInterval.startedAt < currentStudyWindowStartedAt
+      ) {
+        currentInterval = await this.replaceCurrentInterval(
+          tx,
+          session,
+          currentInterval,
+          StudyIntervalState.STUDY,
+          StudyTransitionSource.SCHEDULE,
+          currentStudyWindowStartedAt,
+        );
       }
 
       if (currentInterval.state === StudyIntervalState.BREAK) {
@@ -791,9 +833,13 @@ export class StudyTimeService {
             isBreak: true,
           },
         });
-        if (this.scheduleStateAt(slots, now) !== StudyIntervalState.STUDY) {
+        const currentWindow = resolveCurrentTimetableWindow(slots, now);
+        if (
+          !isStudyTimetableWindow(currentWindow) &&
+          !isBreakTimetableWindow(currentWindow)
+        ) {
           throw new BadRequestException(
-            '공부 교시 시간에만 공부 상태로 돌아갈 수 있습니다.',
+            '공부 교시나 정규 휴식 시간에만 공부 상태로 돌아갈 수 있습니다.',
           );
         }
       }
@@ -981,17 +1027,22 @@ export class StudyTimeService {
     );
   }
 
-  private async shouldRestoreMemberBreak(
+  private async memberStateToRestoreAfterCameraRecovery(
     tx: Prisma.TransactionClient,
     sessionId: string,
     currentInterval: ActiveStudyInterval,
     now: Date,
-  ): Promise<boolean> {
-    let memberBreakStartedAt: Date | null = null;
+  ): Promise<StudyIntervalState | null> {
+    let memberTransition: {
+      state: StudyIntervalState;
+      startedAt: Date;
+    } | null = null;
 
     if (currentInterval.source === StudyTransitionSource.MEMBER) {
-      if (currentInterval.state !== StudyIntervalState.BREAK) return false;
-      memberBreakStartedAt = currentInterval.startedAt;
+      memberTransition = {
+        state: currentInterval.state,
+        startedAt: currentInterval.startedAt,
+      };
     } else if (currentInterval.source === StudyTransitionSource.SYSTEM) {
       const memberTransitionDuringOutage = await tx.studyInterval.findFirst({
         where: {
@@ -1010,10 +1061,7 @@ export class StudyTimeService {
         orderBy: { startedAt: 'desc' },
       });
       if (memberTransitionDuringOutage) {
-        if (memberTransitionDuringOutage.state !== StudyIntervalState.BREAK) {
-          return false;
-        }
-        memberBreakStartedAt = memberTransitionDuringOutage.startedAt;
+        memberTransition = memberTransitionDuringOutage;
       } else {
         const priorInterval = await tx.studyInterval.findFirst({
           where: {
@@ -1030,18 +1078,20 @@ export class StudyTimeService {
           orderBy: { startedAt: 'desc' },
         });
         if (
-          priorInterval?.state !== StudyIntervalState.BREAK ||
-          priorInterval.source !== StudyTransitionSource.MEMBER ||
+          priorInterval?.source !== StudyTransitionSource.MEMBER ||
           priorInterval.endedAt?.getTime() !==
             currentInterval.startedAt.getTime()
         ) {
-          return false;
+          return null;
         }
-        memberBreakStartedAt = priorInterval.startedAt;
+        memberTransition = {
+          state: priorInterval.state,
+          startedAt: priorInterval.startedAt,
+        };
       }
     }
 
-    if (!memberBreakStartedAt) return false;
+    if (!memberTransition) return null;
 
     const slots = await tx.timetable.findMany({
       select: {
@@ -1051,14 +1101,28 @@ export class StudyTimeService {
         isBreak: true,
       },
     });
-    const currentStudyWindowStartedAt = this.currentStudyWindowStartedAt(
+    if (memberTransition.state === StudyIntervalState.BREAK) {
+      const currentStudyWindowStartedAt = this.currentStudyWindowStartedAt(
+        slots,
+        now,
+      );
+      return currentStudyWindowStartedAt &&
+        memberTransition.startedAt >= currentStudyWindowStartedAt
+        ? StudyIntervalState.BREAK
+        : null;
+    }
+
+    const currentBreakWindowStartedAt = this.currentBreakWindowStartedAt(
       slots,
       now,
     );
-    return Boolean(
-      currentStudyWindowStartedAt &&
-      memberBreakStartedAt >= currentStudyWindowStartedAt,
-    );
+    return currentBreakWindowStartedAt &&
+      memberTransition.startedAt >= currentBreakWindowStartedAt &&
+      isBreakTimetableWindow(
+        resolveCurrentTimetableWindow(slots, memberTransition.startedAt),
+      )
+      ? StudyIntervalState.STUDY
+      : null;
   }
 
   private async closeIntervals(
@@ -1261,7 +1325,26 @@ export class StudyTimeService {
       return null;
     }
 
-    const startMinute = timetableTimeToMinute(currentSlot.startTime);
+    return this.timetableWindowStartedAt(currentSlot, now);
+  }
+
+  private currentBreakWindowStartedAt(
+    slots: TimetableWindow[],
+    now: Date,
+  ): Date | null {
+    const currentSlot = resolveCurrentTimetableWindow(slots, now);
+    if (!isBreakTimetableWindow(currentSlot)) {
+      return null;
+    }
+
+    return this.timetableWindowStartedAt(currentSlot, now);
+  }
+
+  private timetableWindowStartedAt(
+    window: TimetableWindow,
+    now: Date,
+  ): Date | null {
+    const startMinute = timetableTimeToMinute(window.startTime);
     if (!Number.isFinite(startMinute)) return null;
 
     const today = startOfSeoulDay(now);
