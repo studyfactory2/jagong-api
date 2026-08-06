@@ -12,6 +12,7 @@ import {
   RegisterInput,
   PreRegisterInput,
   CreateStaffInput,
+  GetPreRegistrationsInput,
   GetUsersInput,
 } from '../../libs/dto/user/user.input';
 import {
@@ -472,6 +473,37 @@ export class UsersService {
     });
 
     return this.excludePassword(response);
+  }
+
+  public async getPreRegistrations(
+    input: GetPreRegistrationsInput,
+  ): Promise<PaginatedResult<UserDto>> {
+    const { page, limit, skip } = pagination(input);
+    const where: Prisma.UserWhereInput = {
+      ...this.buildUserSearchWhere(input),
+      role: Role.MEMBER,
+      isActive: false,
+      memberStatus: MemberStatus.ACTIVE,
+      password: '',
+    };
+
+    const [list, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        include: { branch: true },
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return paginated(
+      list.map((user) => this.excludePassword(user)),
+      total,
+      page,
+      limit,
+    );
   }
 
   public async createStaff(input: CreateStaffInput): Promise<UserDto> {

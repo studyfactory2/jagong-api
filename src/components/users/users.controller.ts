@@ -20,6 +20,7 @@ import {
   RegisterInput,
   PreRegisterInput,
   CreateStaffInput,
+  GetPreRegistrationsInput,
   GetUsersInput,
 } from '../../libs/dto/user/user.input';
 import {
@@ -111,6 +112,14 @@ export class UsersController {
   public async preRegister(@Body() input: PreRegisterInput) {
     console.log('POST: preRegister');
     return await this.usersService.preRegister(input);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Get('pre-registrations')
+  public async getPreRegistrations(@Query() input: GetPreRegistrationsInput) {
+    console.log('GET: getPreRegistrations');
+    return await this.usersService.getPreRegistrations(input);
   }
 
   @Roles(Role.ADMIN)

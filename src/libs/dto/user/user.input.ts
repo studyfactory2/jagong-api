@@ -144,3 +144,15 @@ export class GetUsersInput extends PaginationQuery {
   @MaxLength(80)
   text?: string;
 }
+
+export class GetPreRegistrationsInput extends PaginationQuery {
+  @IsOptional()
+  @IsString()
+  @IsUUID()
+  branchId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  text?: string;
+}

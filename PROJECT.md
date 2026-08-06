@@ -181,6 +181,9 @@ No open sign-up — payment gate by design:
 `User` has `@@unique([name, branchId])` (same name OK across branches). Login carries `branchId`;
 show a 지점 selector only when >1 branch exists.
 
+The ADMIN pending-registration list uses the same eligibility state as registration. Once the
+student sets a PIN and becomes active, that existing user row automatically leaves the list.
+
 ---
 
 ## 8. Database schema
@@ -231,6 +234,7 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔵 GET  /api/users/prefs            종 설정 조회 (없으면 기본값)            ← NEW
 🔵 POST /api/users/prefs            { bellMode?, volume?, darkMode?, popup?, perSlot? }  (perSlot 부분 병합) ← NEW
 🔴 POST /api/users/pre-register     { name, branchId, age?, phone?, examType?, notes? }
+🔴 GET  /api/users/pre-registrations pending registration list (pagination/branch/search)
 🔴 POST /api/users/staff
 🔴 GET  /api/users                  list (passwords stripped)
 🔴 POST /api/users/update/:id
