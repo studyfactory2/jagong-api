@@ -13,9 +13,16 @@ import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
 import { StudyStatisticsModule } from '../study-statistics/study-statistics.module';
 import { MemberAccessRevocationService } from './services/member-access-revocation.service';
+import { StudyRoomEntryModule } from '../study-room-entry/study-room-entry.module';
 
 @Module({
-  imports: [AuthModule, RealtimeModule, StudyTimeModule, StudyStatisticsModule],
+  imports: [
+    AuthModule,
+    RealtimeModule,
+    StudyTimeModule,
+    StudyStatisticsModule,
+    StudyRoomEntryModule,
+  ],
   controllers: [CamSessionController],
   providers: [
     CamSessionService,

@@ -105,6 +105,7 @@ jagong-api/
 │       ├── auth/  users/ (+종설정)  attendance/  branch/  leave/
 │       ├── timetable/  consultation/  chat/  cam-sessions/
 │       ├── realtime/          # events.gateway.ts + bell.service.ts + realtime.module.ts (built)
+│       ├── study-room-entry/  # current-period admin entry grants + LiveKit enforcement
 │       ├── notify/            # alimtalk.service.ts + notify.module.ts (알림톡)
 │       ├── notice/            # notice.{module,service,controller}.ts (공지/알림)
 │       ├── membership/        # membership.{module,service,controller}.ts + payment-gateway.service.ts + plans.ts
@@ -205,6 +206,7 @@ Full schema in `prisma/schema.prisma`.
 | **FixedLeave / SpecialLeave** | recurring / one-off leave (admin) | `slots Int[]` — SpecialLeave is the home for admin 외출/모의/스터디 (#5)                                                                        |
 | **CamSession**                | All-day work-room camera binding  | `joinedAt`, `leftAt?`, internal `alertCount`, LiveKit binding fields, `@@unique([userId,date,slot])`                                              |
 | **CamAlert**                  | Internal LiveKit recovery state   | durable missing-camera observation; not exposed through public/admin alert APIs                                                                 |
+| **StudyRoomEntryGrant**       | Admin-authorized late entry       | exact member + branch + current timetable slot/window; expires at the window end                                                               |
 | **ChatMessage**               | Student↔manager (게시판 1:1 문의) | `content`, `status`, `replyId?`, `replyText?`                                                                                                   |
 | **Consultation**              | 입사상담예약 submissions          | `name`,`phone`,`consultType`,`status`,`agoraRoomId?`(meeting link), **+`age?`,`reason?`,`desiredDate?`,`timeSlot?`** _(new)_                    |
 | **Timetable**                 | The one global schedule           | `slot @unique`, `label`, `startTime`, `endTime`, `duration`, `isBreak`, `messages String[]`                                                     |
@@ -268,6 +270,16 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 
 (Q&A board reused as 게시판 1:1 문의; cam data layer uses LiveKit lifecycle reconciliation and manual warnings only.)
 
+### Study-room entry — `/api/study-room-entry` ✅
+
+```
+🔵 GET  /api/study-room-entry/me                    current-window entry access
+🔴 POST /api/study-room-entry/members/:id/grant    ADMIN grants the current study window
+```
+
+> Entry is backend-authoritative at LiveKit token, webhook, and reconciliation boundaries.
+> A grant never backdates study time; camera publication remains the study-session authority.
+
 ### Notice (공지/알림) — `/api/notices` ✅ NEW
 
 ```
@@ -310,8 +322,10 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 These are 대표님-decided — build to them:
 
 - **Attendance auto-recorded**; manager edits. **No 지각** — entry blocked once a period starts
-  (PRESENT/ABSENT only). Camera loss is handled internally by LiveKit reconciliation; there is
-  no automatic MediaPipe/admin alert feature. Managers can send manual camera warnings.
+  (PRESENT/ABSENT only). ADMIN can grant one exact member entry for the current study window;
+  the grant expires at that window's end. Camera loss is handled internally by LiveKit
+  reconciliation; there is no automatic MediaPipe/admin alert feature. Managers can send manual
+  camera warnings.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Calendar shows past leaves; cancel only
   future (#5). Admin can add **외출/모의/스터디** to a member's calendar (#5).
 - **One global timetable**, all branches. Students see each other (intentional).
@@ -410,6 +424,7 @@ Branches: `master`(prod) · `dev`(integration) · `john`(working). Repo: github.
 
 Auth · Users (+**종설정/UserPref**) · Attendance · Branch · Leave · Timetable ·
 **Consultation (expanded + availability + 알림톡)** · Chat · CamSession ·
+**Study-room entry grants** ·
 **Realtime (Socket.IO gateway + bell cron)** · **알림톡 (NotifyModule, stub)** ·
 **공지/알림 (NoticeModule)** · **멤버십/결제/영수증 (MembershipModule + StorageModule, stub)**.
 

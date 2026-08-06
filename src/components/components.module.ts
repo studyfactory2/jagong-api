@@ -18,6 +18,7 @@ import { PolicyModule } from './policy/policy.module';
 import { StudyTimeModule } from './study-time/study-time.module';
 import { StudyChallengeModule } from './study-challenge/study-challenge.module';
 import { StudyStatisticsModule } from './study-statistics/study-statistics.module';
+import { StudyRoomEntryModule } from './study-room-entry/study-room-entry.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { StudyStatisticsModule } from './study-statistics/study-statistics.modul
     StudyTimeModule,
     StudyStatisticsModule,
     StudyChallengeModule,
+    StudyRoomEntryModule,
   ],
 })
 export class ComponentsModule {}

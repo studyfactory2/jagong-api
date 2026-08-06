@@ -16,6 +16,7 @@ import {
   liveKitReconciliationAlertType,
 } from '../domain/livekit-reconciliation.constants';
 import { isMemberEligibleAt } from '../../membership/domain/member-eligibility';
+import { StudyRoomEntryService } from '../../study-room-entry/study-room-entry.service';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 const LIVEKIT_TRACK_TYPE_VIDEO = 1;
@@ -111,6 +112,7 @@ export class LiveKitReconciliationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cameraBindings: LiveKitCameraBindingService,
+    private readonly studyRoomEntry: StudyRoomEntryService,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -212,8 +214,30 @@ export class LiveKitReconciliationService {
     const ineligibleSessions: IneligibleReconciliationSession[] = [];
     for (const session of sessions) {
       if (this.isEligibleMember(session.user, eligibilityAt)) {
-        eligibleSessions.push(session);
-        continue;
+        try {
+          const access = await this.studyRoomEntry.getLiveKitAccess(
+            session.userId,
+            session.user.branchId,
+            session.liveKitRoomSid,
+            session.liveKitParticipantSid,
+            eligibilityAt,
+          );
+          if (access.canEnter) {
+            eligibleSessions.push(session);
+            continue;
+          }
+          if (access.reason === 'TIMETABLE_UNAVAILABLE') {
+            this.logger.error(
+              `Skipped entry-access reconciliation for camera session ${session.id} because the timetable is ambiguous.`,
+            );
+            continue;
+          }
+        } catch (error) {
+          this.logger.error(
+            `Could not verify study-room entry access for camera session ${session.id}: ${this.errorMessage(error)}`,
+          );
+          continue;
+        }
       }
 
       try {

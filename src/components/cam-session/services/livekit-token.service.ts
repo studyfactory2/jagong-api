@@ -10,10 +10,14 @@ import { PrismaService } from '../../../database/prisma.service';
 import { CamTokenInput } from '../../../libs/dto/cam-session/cam-session.input';
 import { CamTokenDto } from '../../../libs/dto/cam-session/cam-session';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
+import { StudyRoomEntryService } from '../../study-room-entry/study-room-entry.service';
 
 @Injectable()
 export class LiveKitTokenService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly studyRoomEntry: StudyRoomEntryService,
+  ) {}
 
   public async issueCamToken(
     userId: string,
@@ -43,6 +47,7 @@ export class LiveKitTokenService {
     const isStaff = user.role === Role.STAFF;
     const isManager = isAdmin || isStaff;
     let memberAccessTtlSeconds: number | null = null;
+    let entryAccessTtlSeconds: number | null = null;
 
     if (
       user.role === Role.MEMBER &&
@@ -62,8 +67,8 @@ export class LiveKitTokenService {
       throw new ForbiddenException('담당 지점의 작업장만 확인할 수 있습니다.');
     }
 
+    const now = new Date();
     if (!isManager) {
-      const now = new Date();
       const startDate = user.startDate ? startOfSeoulDay(user.startDate) : null;
       const membershipEnd = user.membershipEnd
         ? startOfSeoulDay(user.membershipEnd)
@@ -79,6 +84,18 @@ export class LiveKitTokenService {
       if (memberAccessTtlSeconds < 1) {
         throw new ForbiddenException('이용권 기간이 종료되었습니다.');
       }
+
+      const access = await this.studyRoomEntry.assertCanEnter(
+        user.id,
+        room,
+        now,
+      );
+      if (access.grantId && access.windowEndsAt) {
+        entryAccessTtlSeconds = Math.max(
+          1,
+          Math.floor((access.windowEndsAt.getTime() - now.getTime()) / 1000),
+        );
+      }
     }
 
     const isPreview = input.preview === true;
@@ -88,10 +105,11 @@ export class LiveKitTokenService {
     const apiSecret = process.env.LIVEKIT_API_SECRET;
     const url = process.env.LIVEKIT_URL ?? '';
     const defaultTtlSeconds = isPreview ? 60 * 60 : 15 * 60 * 60;
-    const tokenTtlSeconds =
-      memberAccessTtlSeconds === null
-        ? defaultTtlSeconds
-        : Math.min(defaultTtlSeconds, memberAccessTtlSeconds);
+    const tokenTtlSeconds = Math.min(
+      defaultTtlSeconds,
+      ...(memberAccessTtlSeconds === null ? [] : [memberAccessTtlSeconds]),
+      ...(entryAccessTtlSeconds === null ? [] : [entryAccessTtlSeconds]),
+    );
 
     if (!apiKey || !apiSecret || !url) {
       if (process.env.NODE_ENV === 'production') {

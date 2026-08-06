@@ -8,6 +8,7 @@ import { MemberStatus, Role, StudySessionEndReason } from '@prisma/client';
 import type { IncomingHttpHeaders } from 'http';
 import { PrismaService } from '../../../database/prisma.service';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
+import { StudyRoomEntryService } from '../../study-room-entry/study-room-entry.service';
 import { LiveKitCameraBindingService } from './livekit-camera-binding.service';
 
 const DAILY_WORK_ROOM_SLOT = 0;
@@ -43,6 +44,7 @@ export class LiveKitWebhookService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bindings: LiveKitCameraBindingService,
+    private readonly studyRoomEntry: StudyRoomEntryService,
   ) {}
 
   public async handleLiveKitWebhook(
@@ -169,6 +171,24 @@ export class LiveKitWebhookService {
     }
 
     const now = this.liveKitEventTime(event);
+    const entryAccess = await this.studyRoomEntry.getLiveKitAccess(
+      user.id,
+      user.branchId,
+      roomSid,
+      participantSid,
+      now,
+    );
+    if (!entryAccess.canEnter) {
+      await this.evictUnauthorizedLiveKitMember(event, user.id, now);
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'study_room_entry_not_granted',
+      };
+    }
+
     const existing = await this.prisma.camSession.findFirst({
       where: {
         userId: user.id,
@@ -392,6 +412,24 @@ export class LiveKitWebhookService {
         event: event.event,
         userId: user.id,
         reason: 'older_camera_publish',
+      };
+    }
+
+    const entryAccess = await this.studyRoomEntry.getLiveKitAccess(
+      user.id,
+      user.branchId,
+      roomSid,
+      participantSid,
+      occurredAt,
+    );
+    if (!entryAccess.canEnter) {
+      await this.evictUnauthorizedLiveKitMember(event, user.id, occurredAt);
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'study_room_entry_not_granted',
       };
     }
 
@@ -1010,6 +1048,56 @@ export class LiveKitWebhookService {
       );
     }
 
+    await this.removeLiveKitParticipant(
+      roomName,
+      identity,
+      now,
+      `ineligible LiveKit participant ${member.id}`,
+    );
+  }
+
+  private async evictUnauthorizedLiveKitMember(
+    event: LiveKitWebhookEvent,
+    userId: string,
+    occurredAt: Date,
+  ): Promise<void> {
+    const roomSid = event.room?.sid;
+    const roomName = event.room?.name;
+    const participantSid = event.participant?.sid;
+    const identity = event.participant?.identity;
+    if (!roomSid || !roomName || !participantSid || !identity) return;
+
+    try {
+      const bound = await this.bindings.bindParticipantForToday(
+        userId,
+        roomSid,
+        participantSid,
+        occurredAt,
+      );
+      if (!bound) return;
+    } catch (error) {
+      this.logger.error(
+        `Could not persist the unauthorized LiveKit participant ${userId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return;
+    }
+
+    await this.removeLiveKitParticipant(
+      roomName,
+      identity,
+      occurredAt,
+      `unauthorized LiveKit participant ${userId}`,
+    );
+  }
+
+  private async removeLiveKitParticipant(
+    roomName: string,
+    identity: string,
+    revokedAt: Date,
+    description: string,
+  ): Promise<void> {
     const host = process.env.LIVEKIT_URL;
     const apiKey = process.env.LIVEKIT_API_KEY;
     const apiSecret = process.env.LIVEKIT_API_SECRET;
@@ -1035,11 +1123,11 @@ export class LiveKitWebhookService {
         requestTimeout: LIVEKIT_REQUEST_TIMEOUT_SECONDS,
       });
       await client.removeParticipant(roomName, identity, {
-        revokeTokenTs: BigInt(Math.floor(now.getTime() / 1000) + 1),
+        revokeTokenTs: BigInt(Math.floor(revokedAt.getTime() / 1000) + 1),
       });
     } catch (error) {
       this.logger.error(
-        `Could not evict ineligible LiveKit participant ${member.id}; reconciliation will retry when a local binding was preserved: ${
+        `Could not evict ${description}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );

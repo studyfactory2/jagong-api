@@ -150,6 +150,7 @@ model Branch {
 
   users         User[]
   studySessions StudySession[]
+  entryGrants   StudyRoomEntryGrant[]
 }
 
 model User {
@@ -195,8 +196,29 @@ model User {
   studySessions      StudySession[]
   studyIntervals     StudyInterval[]
   studyChallenges    StudyChallenge[]
+  entryGrants        StudyRoomEntryGrant[] @relation("StudyRoomEntryGrantMember")
+  grantedEntries     StudyRoomEntryGrant[] @relation("StudyRoomEntryGrantAdmin")
 
   @@unique([name, branchId])
+}
+
+model StudyRoomEntryGrant {
+  id              String   @id @default(uuid())
+  userId          String
+  branchId        String
+  slot            Int
+  windowStartedAt DateTime
+  expiresAt       DateTime
+  grantedById     String
+  createdAt       DateTime @default(now())
+
+  user      User   @relation("StudyRoomEntryGrantMember", fields: [userId], references: [id], onDelete: Restrict)
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  grantedBy User   @relation("StudyRoomEntryGrantAdmin", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  @@unique([userId, slot, windowStartedAt])
+  @@index([branchId, expiresAt])
+  @@index([grantedById])
 }
 
 model Attendance {
