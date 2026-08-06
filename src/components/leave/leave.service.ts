@@ -39,6 +39,10 @@ export class LeaveService {
   ): Promise<LeaveDto> {
     const { date, leaveType, reason } = input;
     const target = this.parseDateOnly(date);
+    if (target < this.todayInKorea()) {
+      throw new BadRequestException('지난 날짜에는 휴가를 신청할 수 없습니다.');
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, branchId: true },

@@ -329,8 +329,9 @@ These are 대표님-decided — build to them:
 - **Scheduled breaks remain countable while the verified camera is active.** A member's explicit
   rest or an unavailable camera pauses counting; slot 0, timetable gaps, and off-hours remain
   non-counting.
-- **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Calendar shows past leaves; cancel only
-  future (#5). Admin can add **외출/모의/스터디** to a member's calendar (#5).
+- **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Members can apply for Seoul today
+  or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
+  Admin can add **외출/모의/스터디** to a member's calendar (#5).
 - **One global timetable**, all branches. Students see each other (intentional).
 - **종 설정 = 계정 저장** (UserPref): 소리/진동/무음 + 볼륨 + 다크모드 + 팝업 + 교시별 override.
 - **공지 = 전체(broadcast) / 알림 = 개인(targeted)**. 게시판 = 공지 + 1:1 문의(Chat).
