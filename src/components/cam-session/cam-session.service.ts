@@ -17,6 +17,7 @@ import { CamQueryService } from './services/cam-query.service';
 import { LiveKitCameraBindingService } from './services/livekit-camera-binding.service';
 import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
+import { LiveKitStudyResumeService } from './services/livekit-study-resume.service';
 import { MemberAccessRevocationService } from './services/member-access-revocation.service';
 
 @Injectable()
@@ -27,6 +28,7 @@ export class CamSessionService {
     private readonly queries: CamQueryService,
     private readonly alerts: CamAlertService,
     private readonly tokens: LiveKitTokenService,
+    private readonly studyResume: LiveKitStudyResumeService,
     private readonly memberAccessRevocation: MemberAccessRevocationService,
   ) {}
 
@@ -46,6 +48,10 @@ export class CamSessionService {
     slot?: number,
   ): Promise<CamSessionDto> {
     return await this.cameraBindings.syncAttendance(userId, slot);
+  }
+
+  public async resumeStudyWithVerifiedCamera(userId: string) {
+    return await this.studyResume.resumeStudy(userId);
   }
 
   public async leave(userId: string, participantSid?: string, _slot?: number) {

@@ -274,6 +274,10 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 
 (Q&A board reused as 게시판 1:1 문의; cam data layer uses LiveKit lifecycle reconciliation and manual warnings only.)
 
+```
+🔵 POST /api/study-time/resume      verify the exact unmuted LiveKit camera, then resume study
+```
+
 ### Study-room entry — `/api/study-room-entry` ✅
 
 ```
@@ -331,7 +335,8 @@ These are 대표님-decided — build to them:
   reconciliation; there is no automatic MediaPipe/admin alert feature. Managers can send manual
   camera warnings.
 - **Scheduled breaks remain countable while the verified camera is active.** A member's explicit
-  rest or an unavailable camera pauses counting; slot 0, timetable gaps, and off-hours remain
+  rest or an unavailable camera pauses counting. Continuing after rest verifies the exact active,
+  unmuted LiveKit camera before counting resumes; slot 0, timetable gaps, and off-hours remain
   non-counting.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Members can apply for Seoul today
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).

@@ -20,11 +20,4 @@ export class StudyTimeController {
     console.log('POST: startStudyBreak');
     return await this.studyTimeService.startBreak(userId);
   }
-
-  @UseGuards(MembershipGuard)
-  @Post('resume')
-  public async resumeStudy(@AuthUser('userId') userId: string) {
-    console.log('POST: resumeStudy');
-    return await this.studyTimeService.resumeStudy(userId);
-  }
 }

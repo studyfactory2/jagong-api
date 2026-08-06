@@ -5,6 +5,7 @@ import {
   MemberStatus,
   Prisma,
   Role,
+  StudyIntervalState,
   StudySessionEndReason,
   StudyTransitionSource,
 } from '@prisma/client';
@@ -648,6 +649,26 @@ export class LiveKitCameraBindingService {
     });
   }
 
+  public async resumeMemberStudyForVerifiedCameraBinding(input: {
+    sessionId: string;
+    expectedLeftAt: Date | null;
+    expectedBindingAt: Date | null;
+    userId: string;
+    branchId: string | null;
+    roomSid: string;
+    participantSid: string;
+    trackSid: string;
+    occurredAt: Date;
+    studyOccurredAt: Date;
+  }): Promise<Date | null> {
+    return await this.activateReconciledCameraBinding({
+      ...input,
+      expectedTrackSid: input.trackSid,
+      nextTrackSid: input.trackSid,
+      resumeMemberStudy: true,
+    });
+  }
+
   public async adoptReconciledCameraTrack(input: {
     sessionId: string;
     expectedLeftAt: Date | null;
@@ -777,6 +798,8 @@ export class LiveKitCameraBindingService {
     participantSid: string;
     nextParticipantSid?: string;
     occurredAt: Date;
+    studyOccurredAt?: Date;
+    resumeMemberStudy?: boolean;
   }): Promise<Date | null> {
     const nextRoomSid = input.nextRoomSid ?? input.roomSid;
     const nextParticipantSid = input.nextParticipantSid ?? input.participantSid;
@@ -819,6 +842,7 @@ export class LiveKitCameraBindingService {
             tx,
             input.userId,
             input.occurredAt,
+            input.resumeMemberStudy ? input.branchId : undefined,
           );
           if (!eligible) {
             const deactivated = await tx.camSession.updateMany({
@@ -858,16 +882,28 @@ export class LiveKitCameraBindingService {
             };
           }
 
-          const study =
-            await this.studyTime.resumeForVerifiedCameraInTransaction(
-              tx,
-              input.userId,
-              nextRoomSid,
-              nextParticipantSid,
-              input.nextTrackSid,
-              input.occurredAt,
-            );
-          if (!study.active) {
+          const study = input.resumeMemberStudy
+            ? await this.studyTime.resumeMemberStudyForVerifiedCameraInTransaction(
+                tx,
+                input.userId,
+                nextRoomSid,
+                nextParticipantSid,
+                input.nextTrackSid,
+                input.studyOccurredAt ?? input.occurredAt,
+              )
+            : await this.studyTime.resumeForVerifiedCameraInTransaction(
+                tx,
+                input.userId,
+                nextRoomSid,
+                nextParticipantSid,
+                input.nextTrackSid,
+                input.occurredAt,
+              );
+          if (
+            !study.active ||
+            (input.resumeMemberStudy &&
+              study.state !== StudyIntervalState.STUDY)
+          ) {
             throw new CameraBindingChangedError();
           }
           const effectiveOccurredAt = [
@@ -884,6 +920,7 @@ export class LiveKitCameraBindingService {
               tx,
               input.userId,
               effectiveOccurredAt,
+              input.resumeMemberStudy ? input.branchId : undefined,
             ))
           ) {
             throw new CameraBindingChangedError();
@@ -1171,11 +1208,13 @@ export class LiveKitCameraBindingService {
     tx: Prisma.TransactionClient,
     userId: string,
     occurredAt: Date,
+    expectedBranchId?: string | null,
   ): Promise<boolean> {
     const member = await tx.user.findUnique({
       where: { id: userId },
       select: {
         role: true,
+        branchId: true,
         isActive: true,
         memberStatus: true,
         startDate: true,
@@ -1191,6 +1230,8 @@ export class LiveKitCameraBindingService {
 
     return Boolean(
       member?.role === Role.MEMBER &&
+      (expectedBranchId === undefined ||
+        member.branchId === expectedBranchId) &&
       member.isActive &&
       member.memberStatus === MemberStatus.ACTIVE &&
       startDate &&

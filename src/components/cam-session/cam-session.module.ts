@@ -11,9 +11,11 @@ import { LiveKitCameraBindingService } from './services/livekit-camera-binding.s
 import { LiveKitCameraPresenceService } from './services/livekit-camera-presence.service';
 import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
+import { LiveKitStudyResumeService } from './services/livekit-study-resume.service';
 import { StudyStatisticsModule } from '../study-statistics/study-statistics.module';
 import { MemberAccessRevocationService } from './services/member-access-revocation.service';
 import { StudyRoomEntryModule } from '../study-room-entry/study-room-entry.module';
+import { VerifiedStudyResumeController } from './verified-study-resume.controller';
 
 @Module({
   imports: [
@@ -23,7 +25,7 @@ import { StudyRoomEntryModule } from '../study-room-entry/study-room-entry.modul
     StudyStatisticsModule,
     StudyRoomEntryModule,
   ],
-  controllers: [CamSessionController],
+  controllers: [CamSessionController, VerifiedStudyResumeController],
   providers: [
     CamSessionService,
     CamAlertService,
@@ -33,6 +35,7 @@ import { StudyRoomEntryModule } from '../study-room-entry/study-room-entry.modul
     LiveKitReconciliationService,
     LiveKitTokenService,
     LiveKitWebhookService,
+    LiveKitStudyResumeService,
     MemberAccessRevocationService,
   ],
   exports: [CamSessionService],

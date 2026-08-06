@@ -174,14 +174,6 @@ export class StudyTimeService {
     );
   }
 
-  public async resumeStudy(userId: string): Promise<StudyTimeStatusDto> {
-    return await this.transition(
-      userId,
-      StudyIntervalState.STUDY,
-      StudyTransitionSource.MEMBER,
-    );
-  }
-
   public async endForCamera(
     userId: string,
     roomSid: string,
@@ -578,6 +570,97 @@ export class StudyTimeService {
     });
 
     return this.toStatus(createdSession, createdInterval);
+  }
+
+  public async resumeMemberStudyForVerifiedCameraInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    trackSid: string,
+    occurredAt: Date = this.now(),
+  ): Promise<StudyTimeStatusDto> {
+    const now = this.validTime(occurredAt);
+    const verified = await this.resumeForVerifiedCameraInTransaction(
+      tx,
+      userId,
+      roomSid,
+      participantSid,
+      trackSid,
+      now,
+    );
+    if (!verified.active || !verified.sessionId) return verified;
+
+    const session = await tx.studySession.findUnique({
+      where: { openUserKey: userId },
+      include: {
+        intervals: {
+          orderBy: { startedAt: 'desc' },
+        },
+      },
+    });
+    if (
+      !session ||
+      session.id !== verified.sessionId ||
+      session.endedAt ||
+      session.openUserKey !== userId ||
+      session.liveKitRoomSid !== roomSid ||
+      session.liveKitParticipantSid !== participantSid ||
+      session.liveKitCameraTrackSid !== trackSid
+    ) {
+      throw new ConflictException(
+        '카메라 연결 상태가 변경되었습니다. 다시 시도해 주세요.',
+      );
+    }
+
+    const currentInterval = this.currentInterval(session);
+    if (
+      !currentInterval ||
+      currentInterval.source === StudyTransitionSource.SYSTEM
+    ) {
+      throw new ConflictException(
+        '카메라 복구 상태가 변경되었습니다. 다시 시도해 주세요.',
+      );
+    }
+    const resumeAt = [now, session.startedAt, currentInterval.startedAt].reduce(
+      (latest, candidate) => (candidate > latest ? candidate : latest),
+      now,
+    );
+
+    const slots = await tx.timetable.findMany({
+      select: {
+        slot: true,
+        startTime: true,
+        endTime: true,
+        isBreak: true,
+      },
+    });
+    const currentWindow = resolveCurrentTimetableWindow(slots, resumeAt);
+    if (
+      !isStudyTimetableWindow(currentWindow) &&
+      !isBreakTimetableWindow(currentWindow)
+    ) {
+      throw new BadRequestException(
+        '공부 교시나 정규 휴식 시간에만 공부 상태로 돌아갈 수 있습니다.',
+      );
+    }
+    if (currentInterval.state === StudyIntervalState.STUDY) {
+      return this.toStatus(session, currentInterval);
+    }
+
+    await this.closeOpenIntervalsForSession(tx, session.id, resumeAt);
+    const resumedInterval = await tx.studyInterval.create({
+      data: {
+        sessionId: session.id,
+        userId,
+        state: StudyIntervalState.STUDY,
+        source: StudyTransitionSource.MEMBER,
+        startedAt: resumeAt,
+        openSessionKey: session.id,
+      },
+    });
+
+    return this.toStatus(session, resumedInterval);
   }
 
   public async syncScheduleState(
