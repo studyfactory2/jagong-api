@@ -784,9 +784,7 @@ export class StudyTimeService {
       );
       if (
         firstNonCountingAt &&
-        (currentInterval.state === StudyIntervalState.STUDY ||
-          (currentInterval.state === StudyIntervalState.BREAK &&
-            currentInterval.source === StudyTransitionSource.MEMBER))
+        currentInterval.state === StudyIntervalState.STUDY
       ) {
         currentInterval = await this.replaceCurrentInterval(
           tx,
@@ -858,13 +856,10 @@ export class StudyTimeService {
       }
 
       if (currentInterval.state === StudyIntervalState.BREAK) {
-        if (currentInterval.source === StudyTransitionSource.SYSTEM) {
-          return this.toStatus(session, currentInterval);
-        }
-        const isCurrentWindowMemberBreak =
-          currentInterval.source === StudyTransitionSource.MEMBER &&
-          currentInterval.startedAt >= currentStudyWindowStartedAt;
-        if (isCurrentWindowMemberBreak) {
+        if (
+          currentInterval.source === StudyTransitionSource.SYSTEM ||
+          currentInterval.source === StudyTransitionSource.MEMBER
+        ) {
           return this.toStatus(session, currentInterval);
         }
 
@@ -1210,6 +1205,12 @@ export class StudyTimeService {
 
     if (!memberTransition) return null;
 
+    // Rest is explicit member intent, not a timetable-local state. Ordinary
+    // camera recovery must preserve it until verified Continue resumes study.
+    if (memberTransition.state === StudyIntervalState.BREAK) {
+      return StudyIntervalState.BREAK;
+    }
+
     const slots = await tx.timetable.findMany({
       select: {
         slot: true,
@@ -1218,16 +1219,6 @@ export class StudyTimeService {
         isBreak: true,
       },
     });
-    if (memberTransition.state === StudyIntervalState.BREAK) {
-      const currentStudyWindowStartedAt = this.currentStudyWindowStartedAt(
-        slots,
-        now,
-      );
-      return currentStudyWindowStartedAt &&
-        memberTransition.startedAt >= currentStudyWindowStartedAt
-        ? StudyIntervalState.BREAK
-        : null;
-    }
 
     const currentBreakWindowStartedAt = this.currentBreakWindowStartedAt(
       slots,
