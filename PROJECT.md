@@ -326,6 +326,9 @@ These are 대표님-decided — build to them:
   the grant expires at that window's end. Camera loss is handled internally by LiveKit
   reconciliation; there is no automatic MediaPipe/admin alert feature. Managers can send manual
   camera warnings.
+- **Scheduled breaks remain countable while the verified camera is active.** A member's explicit
+  rest or an unavailable camera pauses counting; slot 0, timetable gaps, and off-hours remain
+  non-counting.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Calendar shows past leaves; cancel only
   future (#5). Admin can add **외출/모의/스터디** to a member's calendar (#5).
 - **One global timetable**, all branches. Students see each other (intentional).

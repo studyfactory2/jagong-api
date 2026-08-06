@@ -18,6 +18,7 @@ import { StudyTimeStatusDto } from '../../libs/dto/study-time/study-time';
 import { addSeoulDays, startOfSeoulDay } from '../../libs/seoul-time';
 import {
   isBreakTimetableWindow,
+  isCountingTimetableWindow,
   isStudyTimetableWindow,
   resolveCurrentTimetableWindow,
   timetableTimeToMinute,
@@ -722,20 +723,29 @@ export class StudyTimeService {
         slots,
         now,
       );
-      const isCurrentBreakStudy = Boolean(
-        currentBreakWindowStartedAt &&
-        currentInterval.state === StudyIntervalState.STUDY &&
-        currentInterval.source === StudyTransitionSource.MEMBER &&
-        currentInterval.startedAt >= currentBreakWindowStartedAt &&
-        isBreakTimetableWindow(
-          resolveCurrentTimetableWindow(slots, currentInterval.startedAt),
-        ),
-      );
-      if (!currentStudyWindowStartedAt) {
+      if (currentBreakWindowStartedAt) {
         if (
-          currentInterval.state === StudyIntervalState.STUDY &&
-          !isCurrentBreakStudy
+          currentInterval.state === StudyIntervalState.BREAK &&
+          currentInterval.source === StudyTransitionSource.SCHEDULE
         ) {
+          const resumeAt =
+            currentInterval.startedAt > currentBreakWindowStartedAt
+              ? currentInterval.startedAt
+              : currentBreakWindowStartedAt;
+          currentInterval = await this.replaceCurrentInterval(
+            tx,
+            session,
+            currentInterval,
+            StudyIntervalState.STUDY,
+            StudyTransitionSource.SCHEDULE,
+            resumeAt,
+          );
+        }
+        return this.toStatus(session, currentInterval);
+      }
+
+      if (!currentStudyWindowStartedAt) {
+        if (currentInterval.state === StudyIntervalState.STUDY) {
           currentInterval = await this.replaceCurrentInterval(
             tx,
             session,
@@ -1335,7 +1345,7 @@ export class StudyTimeService {
     now: Date,
   ): StudyIntervalState {
     const currentSlot = resolveCurrentTimetableWindow(slots, now);
-    return isStudyTimetableWindow(currentSlot)
+    return isCountingTimetableWindow(currentSlot)
       ? StudyIntervalState.STUDY
       : StudyIntervalState.BREAK;
   }
