@@ -19,6 +19,7 @@ import { LiveKitTokenService } from './services/livekit-token.service';
 import { LiveKitWebhookService } from './services/livekit-webhook.service';
 import { LiveKitStudyResumeService } from './services/livekit-study-resume.service';
 import { MemberAccessRevocationService } from './services/member-access-revocation.service';
+import { LiveKitPreviewAccessService } from './services/livekit-preview-access.service';
 
 @Injectable()
 export class CamSessionService {
@@ -30,6 +31,7 @@ export class CamSessionService {
     private readonly tokens: LiveKitTokenService,
     private readonly studyResume: LiveKitStudyResumeService,
     private readonly memberAccessRevocation: MemberAccessRevocationService,
+    private readonly previewAccess: LiveKitPreviewAccessService,
   ) {}
 
   public async handleLiveKitWebhook(
@@ -84,7 +86,14 @@ export class CamSessionService {
   }
 
   public async revokeMemberAccess(userId: string): Promise<void> {
-    await this.memberAccessRevocation.revokeMemberAccess(userId);
+    await Promise.all([
+      this.memberAccessRevocation.revokeMemberAccess(userId),
+      this.previewAccess.reconcileUserPreviewAccess(userId),
+    ]);
+  }
+
+  public async reconcileUserPreviewAccess(userId: string): Promise<void> {
+    await this.previewAccess.reconcileUserPreviewAccess(userId);
   }
 
   public async pauseReconciledCameraBinding(input: {

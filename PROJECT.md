@@ -339,7 +339,9 @@ These are 대표님-decided — build to them:
   unmuted LiveKit camera before counting resumes. Verified-camera study remains countable through
   slot 0, timetable gaps, and off-hours; the timetable still controls bells and entry rules.
   ADMIN can review each member's Seoul 22:00–09:00 study blocks and durations without an automatic
-  cheating label.
+  cheating label. Waiting-room LiveKit previews are subscribe-only and bypass study-room entry,
+  but current account, role, branch, status, and membership eligibility are revalidated; stale or
+  malformed preview participants are revoked without creating camera sessions.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Members can apply for Seoul today
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
   Admin can add **외출/모의/스터디** to a member's calendar (#5).

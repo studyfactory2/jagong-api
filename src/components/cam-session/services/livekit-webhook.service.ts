@@ -10,6 +10,7 @@ import { PrismaService } from '../../../database/prisma.service';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StudyRoomEntryService } from '../../study-room-entry/study-room-entry.service';
 import { LiveKitCameraBindingService } from './livekit-camera-binding.service';
+import { LiveKitPreviewAccessService } from './livekit-preview-access.service';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 const LIVEKIT_TRACK_TYPE_VIDEO = 1;
@@ -45,6 +46,7 @@ export class LiveKitWebhookService {
     private readonly prisma: PrismaService,
     private readonly bindings: LiveKitCameraBindingService,
     private readonly studyRoomEntry: StudyRoomEntryService,
+    private readonly previewAccess: LiveKitPreviewAccessService,
   ) {}
 
   public async handleLiveKitWebhook(
@@ -140,6 +142,20 @@ export class LiveKitWebhookService {
   }
 
   private async handleLiveKitParticipantJoined(event: LiveKitWebhookEvent) {
+    const previewHandled = await this.previewAccess.handleParticipantJoined({
+      roomName: event.room?.name,
+      identity: event.participant?.identity,
+      metadata: event.participant?.metadata,
+    });
+    if (previewHandled) {
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event ?? null,
+        reason: 'preview_participant',
+      };
+    }
+
     const roomSid = event.room?.sid;
     const participantSid = event.participant?.sid;
     if (!roomSid) {

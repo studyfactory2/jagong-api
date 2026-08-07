@@ -11,9 +11,10 @@ import { ConsultationCheckoutService } from './services/consultation-checkout.se
 import { MemberMembershipService } from './services/member-membership.service';
 import { MembershipAdminService } from './services/membership-admin.service';
 import { MembershipExpirationService } from './services/membership-expiration.service';
+import { CamSessionModule } from '../cam-session/cam-session.module';
 
 @Module({
-  imports: [AuthModule, RealtimeModule, StorageModule],
+  imports: [AuthModule, RealtimeModule, StorageModule, CamSessionModule],
   controllers: [MembershipController],
   providers: [
     MembershipService,

@@ -16,6 +16,7 @@ import { StudyStatisticsModule } from '../study-statistics/study-statistics.modu
 import { MemberAccessRevocationService } from './services/member-access-revocation.service';
 import { StudyRoomEntryModule } from '../study-room-entry/study-room-entry.module';
 import { VerifiedStudyResumeController } from './verified-study-resume.controller';
+import { LiveKitPreviewAccessService } from './services/livekit-preview-access.service';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { VerifiedStudyResumeController } from './verified-study-resume.controlle
     LiveKitTokenService,
     LiveKitWebhookService,
     LiveKitStudyResumeService,
+    LiveKitPreviewAccessService,
     MemberAccessRevocationService,
   ],
   exports: [CamSessionService],

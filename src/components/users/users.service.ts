@@ -31,6 +31,7 @@ import {
 import { managerBranchScope } from '../auth/branch-scope';
 import { startOfSeoulDay } from '../../libs/seoul-time';
 import { EventsGateway } from '../realtime/events.gateway';
+import { CamSessionService } from '../cam-session/cam-session.service';
 
 type LoginThrottleEntry = {
   attempts: number;
@@ -52,6 +53,7 @@ export class UsersService {
     private readonly authService: AuthService,
     private readonly policyService: PolicyService,
     private readonly eventsGateway: EventsGateway,
+    private readonly camSessions: CamSessionService,
   ) {}
 
   // One place to strip the password hash before returning a user.
@@ -702,7 +704,12 @@ export class UsersService {
     });
 
     if (input.isActive !== undefined || input.branchId !== undefined) {
-      await this.eventsGateway.refreshUserSockets(userId);
+      await Promise.all([
+        this.eventsGateway.refreshUserSockets(userId),
+        ...(input.isActive === false || input.branchId !== undefined
+          ? [this.camSessions.reconcileUserPreviewAccess(userId)]
+          : []),
+      ]);
     }
 
     return this.excludePassword(response);
@@ -714,7 +721,10 @@ export class UsersService {
       data: { isActive: false },
     });
 
-    await this.eventsGateway.refreshUserSockets(userId);
+    await Promise.all([
+      this.eventsGateway.refreshUserSockets(userId),
+      this.camSessions.reconcileUserPreviewAccess(userId),
+    ]);
 
     return this.excludePassword(response);
   }

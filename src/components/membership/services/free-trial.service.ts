@@ -12,18 +12,22 @@ import {
   parseSeoulDateOnly,
   startOfSeoulDay,
 } from '../../../libs/seoul-time';
+import { CamSessionService } from '../../cam-session/cam-session.service';
 import { setMembershipWindow } from '../domain/membership-window';
 
 @Injectable()
 export class FreeTrialService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly camSessions: CamSessionService,
+  ) {}
 
   public async grantFreeTrial(grantedById: string, input: GrantFreeTrialInput) {
     const selectedStart = input.startDate
       ? this.parseDateOnly(input.startDate)
       : startOfSeoulDay();
 
-    return await runSerializableTransaction(
+    const grant = await runSerializableTransaction(
       this.prisma,
       async (tx) => {
         const user = await tx.user.findUnique({
@@ -67,6 +71,11 @@ export class FreeTrialService {
       },
       '체험권 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
     );
+
+    if (selectedStart > new Date()) {
+      await this.camSessions.reconcileUserPreviewAccess(input.userId);
+    }
+    return grant;
   }
 
   private parseDateOnly(value: string): Date {

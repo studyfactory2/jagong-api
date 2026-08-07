@@ -32,6 +32,7 @@ import {
   rebuildMembershipWindow,
   setMembershipWindow,
 } from '../domain/membership-window';
+import { CamSessionService } from '../../cam-session/cam-session.service';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
@@ -41,6 +42,7 @@ export class MembershipAdminService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly eventsGateway: EventsGateway,
+    private readonly camSessions: CamSessionService,
   ) {}
 
   public async getPayments(input: GetPaymentsInput) {
@@ -161,7 +163,12 @@ export class MembershipAdminService {
       ['P2002', 'P2034'],
     );
 
-    await this.eventsGateway.refreshUserSockets(payment.userId);
+    await Promise.all([
+      this.eventsGateway.refreshUserSockets(payment.userId),
+      ...(selectedStart > new Date()
+        ? [this.camSessions.reconcileUserPreviewAccess(payment.userId)]
+        : []),
+    ]);
     return payment;
   }
 
@@ -326,7 +333,10 @@ export class MembershipAdminService {
     );
 
     if (payment.userId) {
-      await this.eventsGateway.refreshUserSockets(payment.userId);
+      await Promise.all([
+        this.eventsGateway.refreshUserSockets(payment.userId),
+        this.camSessions.reconcileUserPreviewAccess(payment.userId),
+      ]);
     }
     return payment;
   }
