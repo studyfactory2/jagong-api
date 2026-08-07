@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service';
 import { StudyTimeStatusDto } from '../../../libs/dto/study-time/study-time';
-import { seoulDateOnly } from '../../../libs/seoul-time';
 import { StudyTimeService } from '../../study-time/study-time.service';
 import { LiveKitCameraBindingService } from './livekit-camera-binding.service';
 
@@ -50,14 +49,14 @@ export class LiveKitStudyResumeService {
   ) {}
 
   public async resumeStudy(userId: string): Promise<StudyTimeStatusDto> {
-    const requestedAt = new Date();
-    const session = await this.prisma.camSession.findUnique({
+    const session = await this.prisma.camSession.findFirst({
       where: {
-        userId_date_slot: {
-          userId,
-          date: seoulDateOnly(requestedAt),
-          slot: DAILY_WORK_ROOM_SLOT,
-        },
+        userId,
+        slot: DAILY_WORK_ROOM_SLOT,
+        leftAt: null,
+        liveKitRoomSid: { not: null },
+        liveKitParticipantSid: { not: null },
+        liveKitCameraTrackSid: { not: null },
       },
       select: {
         id: true,
@@ -68,6 +67,11 @@ export class LiveKitStudyResumeService {
         liveKitBindingAt: true,
         user: { select: { branchId: true } },
       },
+      orderBy: [
+        { liveKitBindingAt: 'desc' },
+        { updatedAt: 'desc' },
+        { joinedAt: 'desc' },
+      ],
     });
     if (
       !session?.liveKitRoomSid ||

@@ -45,12 +45,6 @@ export function isBreakTimetableWindow(
   return Boolean(window && window.slot > 0 && window.isBreak);
 }
 
-export function isCountingTimetableWindow(
-  window: TimetableWindow | null | undefined,
-): window is TimetableWindow {
-  return isStudyTimetableWindow(window) || isBreakTimetableWindow(window);
-}
-
 function isMinuteInRange(
   currentMinute: number,
   startTime: string,

@@ -336,8 +336,10 @@ These are 대표님-decided — build to them:
   camera warnings.
 - **Scheduled breaks remain countable while the verified camera is active.** A member's explicit
   rest or an unavailable camera pauses counting. Continuing after rest verifies the exact active,
-  unmuted LiveKit camera before counting resumes; slot 0, timetable gaps, and off-hours remain
-  non-counting.
+  unmuted LiveKit camera before counting resumes. Verified-camera study remains countable through
+  slot 0, timetable gaps, and off-hours; the timetable still controls bells and entry rules.
+  ADMIN can review each member's Seoul 22:00–09:00 study blocks and durations without an automatic
+  cheating label.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Members can apply for Seoul today
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
   Admin can add **외출/모의/스터디** to a member's calendar (#5).

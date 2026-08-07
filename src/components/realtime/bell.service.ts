@@ -28,10 +28,9 @@ export class BellService {
       orderBy: { slot: 'asc' },
     });
 
-    // Reconcile the ledger every minute rather than only at slot boundaries.
-    // This makes uncovered gaps, slot 0, missed ticks, and the final end time
-    // non-counting while preserving a member's break inside a study period.
-    await this.studyTime.syncScheduleState(timetable, now);
+    // Reconcile active ledgers every minute so membership closure and explicit
+    // member/camera breaks stay authoritative across timetable boundaries.
+    await this.studyTime.syncScheduleState(now);
 
     for (const t of timetable) {
       // 1 minute before a study period starts → countdown popup (screen 4)
