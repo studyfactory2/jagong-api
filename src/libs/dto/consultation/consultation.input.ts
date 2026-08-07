@@ -22,9 +22,9 @@ export class CreateConsultationInput extends ConsultationPolicyConsentInput {
   name: string;
 
   @IsOptional()
-  @IsInt()
-  @Min(21, { message: '연령은 21세 이상이어야 합니다.' })
-  @Max(40, { message: '연령은 40세 이하여야 합니다.' })
+  @IsInt({ message: '연령은 정수여야 합니다.' })
+  @Min(19, { message: '연령은 19세 이상이어야 합니다.' })
+  @Max(55, { message: '연령은 55세 이하여야 합니다.' })
   age?: number;
 
   @IsString()
@@ -54,6 +54,10 @@ export class CreateConsultationInput extends ConsultationPolicyConsentInput {
   @IsOptional()
   @IsBoolean()
   fullTime?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  studyChallengeInterested?: boolean;
 
   @IsOptional()
   @IsString()

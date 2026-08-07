@@ -10,6 +10,7 @@ export class ConsultationDto {
   prepDuration?: string | null;
   studyPlace?: string | null;
   isFullTime?: boolean | null;
+  studyChallengeInterested?: boolean | null;
   knowsService?: boolean | null;
   scheduledAt?: Date | null;
   consultType: ConsultationType;

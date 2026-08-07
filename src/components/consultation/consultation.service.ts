@@ -88,6 +88,7 @@ export class ConsultationService {
       prepDuration: input.studyPeriod ?? null, // 공부한 기간
       studyPlace: input.studyPlace ?? null,
       isFullTime: input.fullTime ?? null,
+      studyChallengeInterested: input.studyChallengeInterested ?? null,
       reason: input.reason ?? null,
       desiredDate: input.date ?? null,
       timeSlot: input.timeSlot ?? null,

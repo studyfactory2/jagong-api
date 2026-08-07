@@ -518,6 +518,7 @@ model Consultation {
   prepDuration   String?
   studyPlace     String?
   isFullTime     Boolean?
+  studyChallengeInterested Boolean?
   knowsService   Boolean?
   scheduledAt    DateTime?
   consultType    ConsultationType      @default(PHONE)
