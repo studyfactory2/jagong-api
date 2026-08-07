@@ -46,6 +46,7 @@ export class LiveKitTokenService {
     const isAdmin = user.role === Role.ADMIN;
     const isStaff = user.role === Role.STAFF;
     const isManager = isAdmin || isStaff;
+    const isPreview = input.preview === true;
     let memberAccessTtlSeconds: number | null = null;
     let entryAccessTtlSeconds: number | null = null;
 
@@ -85,20 +86,21 @@ export class LiveKitTokenService {
         throw new ForbiddenException('이용권 기간이 종료되었습니다.');
       }
 
-      const access = await this.studyRoomEntry.assertCanEnter(
-        user.id,
-        room,
-        now,
-      );
-      if (access.grantId && access.windowEndsAt) {
-        entryAccessTtlSeconds = Math.max(
-          1,
-          Math.floor((access.windowEndsAt.getTime() - now.getTime()) / 1000),
+      if (!isPreview) {
+        const access = await this.studyRoomEntry.assertCanEnter(
+          user.id,
+          room,
+          now,
         );
+        if (access.grantId && access.windowEndsAt) {
+          entryAccessTtlSeconds = Math.max(
+            1,
+            Math.floor((access.windowEndsAt.getTime() - now.getTime()) / 1000),
+          );
+        }
       }
     }
 
-    const isPreview = input.preview === true;
     const identity = isPreview ? `preview:${user.id}:${Date.now()}` : user.id;
     const canPublish = !isManager && !isPreview;
     const apiKey = process.env.LIVEKIT_API_KEY;
