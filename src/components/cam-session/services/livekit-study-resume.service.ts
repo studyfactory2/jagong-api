@@ -53,7 +53,6 @@ export class LiveKitStudyResumeService {
       where: {
         userId,
         slot: DAILY_WORK_ROOM_SLOT,
-        leftAt: null,
         liveKitRoomSid: { not: null },
         liveKitParticipantSid: { not: null },
         liveKitCameraTrackSid: { not: null },
