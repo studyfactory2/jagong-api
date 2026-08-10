@@ -24,6 +24,8 @@ import {
 import { EventsGateway } from '../realtime/events.gateway';
 
 const DAILY_WORK_ROOM_SLOT = 0;
+const GUARANTEED_OPEN_START_MINUTE = 22 * 60;
+const GUARANTEED_OPEN_END_MINUTE = 9 * 60;
 
 type TimetableContext = {
   window: TimetableWindow | null;
@@ -56,6 +58,11 @@ export class StudyRoomEntryService {
     branchId: string,
     referenceAt: Date = new Date(),
   ): Promise<StudyRoomEntryAccessDto> {
+    const guaranteedOpenContext = this.guaranteedOpenEntryContext(referenceAt);
+    if (guaranteedOpenContext) {
+      return this.accessDecision(true, 'OPEN_WINDOW', guaranteedOpenContext);
+    }
+
     const context = await this.currentTimetableContext(referenceAt);
     if (context.overlapping) {
       return this.accessDecision(false, 'TIMETABLE_UNAVAILABLE', context);
@@ -172,6 +179,12 @@ export class StudyRoomEntryService {
     grantedById: string,
     referenceAt: Date = new Date(),
   ): Promise<StudyRoomEntryGrantDto> {
+    if (this.guaranteedOpenEntryContext(referenceAt)) {
+      throw new BadRequestException(
+        '자유 입장 시간에는 관리자 입장 허가가 필요하지 않습니다.',
+      );
+    }
+
     const context = await this.currentTimetableContext(referenceAt);
     if (
       context.overlapping ||
@@ -259,6 +272,41 @@ export class StudyRoomEntryService {
     });
 
     return grant;
+  }
+
+  private guaranteedOpenEntryContext(
+    referenceAt: Date,
+  ): TimetableContext | null {
+    const currentMinute = minuteInSeoul(referenceAt);
+    const isGuaranteedOpen =
+      currentMinute >= GUARANTEED_OPEN_START_MINUTE ||
+      currentMinute < GUARANTEED_OPEN_END_MINUTE;
+    if (!isGuaranteedOpen) return null;
+
+    const today = startOfSeoulDay(referenceAt);
+    if (currentMinute >= GUARANTEED_OPEN_START_MINUTE) {
+      const tomorrow = addSeoulDays(today, 1);
+      return {
+        window: null,
+        overlapping: false,
+        startedAt: new Date(
+          today.getTime() + GUARANTEED_OPEN_START_MINUTE * 60_000,
+        ),
+        endsAt: new Date(
+          tomorrow.getTime() + GUARANTEED_OPEN_END_MINUTE * 60_000,
+        ),
+      };
+    }
+
+    const yesterday = addSeoulDays(today, -1);
+    return {
+      window: null,
+      overlapping: false,
+      startedAt: new Date(
+        yesterday.getTime() + GUARANTEED_OPEN_START_MINUTE * 60_000,
+      ),
+      endsAt: new Date(today.getTime() + GUARANTEED_OPEN_END_MINUTE * 60_000),
+    };
   }
 
   private async currentTimetableContext(

@@ -331,9 +331,10 @@ These are 대표님-decided — build to them:
 
 - **Attendance auto-recorded**; manager edits. **No 지각** — entry blocked once a period starts
   (PRESENT/ABSENT only). ADMIN can grant one exact member entry for the current study window;
-  the grant expires at that window's end. Camera loss is handled internally by LiveKit
-  reconciliation; there is no automatic MediaPipe/admin alert feature. Managers can send manual
-  camera warnings.
+  the grant expires at that window's end. Scheduled breaks and Seoul 22:00–09:00
+  (`[22:00, 09:00)`) are free-entry windows; exactly 09:00 resumes normal timetable entry rules.
+  Camera loss is handled internally by LiveKit reconciliation; there is no automatic
+  MediaPipe/admin alert feature. Managers can send manual camera warnings.
 - **Scheduled breaks remain countable while the verified camera is active.** A member's explicit
   rest or an unavailable camera pauses counting. Continuing after rest verifies the exact active,
   unmuted LiveKit camera before counting resumes. Verified-camera study remains countable through
