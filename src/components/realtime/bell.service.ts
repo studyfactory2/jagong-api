@@ -28,9 +28,9 @@ export class BellService {
       orderBy: { slot: 'asc' },
     });
 
-    // Reconcile active ledgers every minute so membership closure and explicit
-    // member/camera breaks stay authoritative across timetable boundaries.
-    await this.studyTime.syncScheduleState(now);
+    // Reconcile against the same timetable snapshot used for bell events so
+    // accounting and UI boundaries cannot observe different schedule rows.
+    await this.studyTime.syncScheduleState(timetable, now);
 
     for (const t of timetable) {
       // 1 minute before a study period starts → countdown popup (screen 4)

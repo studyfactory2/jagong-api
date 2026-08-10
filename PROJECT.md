@@ -335,14 +335,16 @@ These are 대표님-decided — build to them:
   (`[22:00, 09:00)`) are free-entry windows; exactly 09:00 resumes normal timetable entry rules.
   Camera loss is handled internally by LiveKit reconciliation; there is no automatic
   MediaPipe/admin alert feature. Managers can send manual camera warnings.
-- **Scheduled breaks remain countable while the verified camera is active.** A member's explicit
-  rest or an unavailable camera pauses counting. Continuing after rest verifies the exact active,
-  unmuted LiveKit camera before counting resumes. Verified-camera study remains countable through
-  slot 0, timetable gaps, and off-hours; the timetable still controls bells and entry rules.
-  ADMIN can review each member's Seoul 22:00–09:00 study blocks and durations without an automatic
-  cheating label. Waiting-room LiveKit previews are subscribe-only and bypass study-room entry,
-  but current account, role, branch, status, and membership eligibility are revalidated; stale or
-  malformed preview participants are revoked without creating camera sessions.
+- **The timetable provides the default study-recording state.** A unique regular study period
+  (`slot > 0`, not a break) records automatically. Scheduled breaks and Seoul 22:00–09:00 pause
+  recording by default, but a member can explicitly start voluntary study there after the exact
+  active, unmuted LiveKit camera is verified. A member's explicit rest lasts until they resume or
+  the next regular study period starts; an unavailable-camera `SYSTEM` break is never overridden
+  by the timetable. Slot 0, daytime timetable gaps, and overlaps fail closed. ADMIN can review
+  each member's Seoul 22:00–09:00 study blocks and durations without an automatic cheating label.
+  Waiting-room LiveKit previews are subscribe-only and bypass study-room entry, but current
+  account, role, branch, status, and membership eligibility are revalidated; stale or malformed
+  preview participants are revoked without creating camera sessions.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Members can apply for Seoul today
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
   Admin can add **외출/모의/스터디** to a member's calendar (#5).
