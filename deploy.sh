@@ -102,6 +102,11 @@ wait_for_api_health() {
   return 1
 }
 
+verify_closed_study_ledger() {
+  docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T api \
+    node prisma/verify-study-ledger-closed.cjs
+}
+
 restart_previous_api_on_failure() {
   local exit_code=$?
   trap - EXIT
@@ -181,9 +186,15 @@ fi
 
 docker compose -f "$COMPOSE_FILE" build api
 
+echo "Checking that no study ledger rows are open before stopping the API."
+verify_closed_study_ledger
+
 echo "Stopping the API for the database migration."
 API_STOPPED=true
 docker compose -f "$COMPOSE_FILE" stop -t 30 api
+
+echo "Rechecking the study ledger after the API stopped."
+verify_closed_study_ledger
 
 MIGRATIONS_STARTED=true
 docker compose -f "$COMPOSE_FILE" run --rm api npx prisma migrate deploy

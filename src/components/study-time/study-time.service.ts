@@ -25,6 +25,7 @@ import {
 import { type TimetableWindow } from '../timetable/domain/timetable-window';
 
 const SERIALIZABLE_ATTEMPTS = 3;
+const SCHEDULE_RECONCILIATION_CONCURRENCY = 5;
 
 type ActiveStudySession = Prisma.StudySessionGetPayload<{
   include: {
@@ -37,6 +38,7 @@ type ActiveStudyInterval = ActiveStudySession['intervals'][number];
 @Injectable()
 export class StudyTimeService {
   private readonly logger = new Logger(StudyTimeService.name);
+  private scheduleReconciliationRunning = false;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -209,6 +211,15 @@ export class StudyTimeService {
 
     const session = await tx.studySession.findUnique({
       where: { liveKitCameraTrackSid: trackSid },
+      include: {
+        intervals: {
+          where: {
+            endedAt: null,
+            openSessionKey: { not: null },
+          },
+          orderBy: { startedAt: 'desc' },
+        },
+      },
     });
 
     // An old track-unpublished/participant-left event must not close the
@@ -224,7 +235,13 @@ export class StudyTimeService {
       return await this.statusForCurrent(tx, userId);
     }
 
-    await this.closeSessionAtCameraEnd(tx, session, now, reason);
+    const closure = await this.accessClosureTime(tx, session, now);
+    await this.closeSessionAtCameraEnd(
+      tx,
+      session,
+      closure.endedAt,
+      closure.membershipEnded ? StudySessionEndReason.ADMIN_CLOSED : reason,
+    );
     return await this.statusForCurrent(tx, userId);
   }
 
@@ -240,14 +257,25 @@ export class StudyTimeService {
         userId,
         OR: [{ endedAt: null }, { openUserKey: { not: null } }],
       },
-      select: { id: true },
+      include: {
+        intervals: {
+          where: {
+            endedAt: null,
+            openSessionKey: { not: null },
+          },
+          orderBy: { startedAt: 'desc' },
+        },
+      },
     });
-    await this.closeSessions(
-      tx,
-      activeSessions.map((session) => session.id),
-      now,
-      reason,
-    );
+    for (const session of activeSessions) {
+      const closure = await this.accessClosureTime(tx, session, now);
+      await this.closeSessions(
+        tx,
+        [session.id],
+        closure.endedAt,
+        closure.membershipEnded ? StudySessionEndReason.ADMIN_CLOSED : reason,
+      );
+    }
     return await this.statusForCurrent(tx, userId);
   }
 
@@ -301,7 +329,19 @@ export class StudyTimeService {
       return await this.statusForCurrent(tx, userId);
     }
 
-    const pausedAt = now < session.startedAt ? session.startedAt : now;
+    const requestedPauseAt = now < session.startedAt ? session.startedAt : now;
+    const closure = await this.accessClosureTime(tx, session, requestedPauseAt);
+    if (closure.membershipEnded) {
+      await this.closeSessions(
+        tx,
+        [session.id],
+        closure.endedAt,
+        StudySessionEndReason.ADMIN_CLOSED,
+      );
+      return await this.statusForCurrent(tx, userId);
+    }
+
+    const pausedAt = closure.endedAt;
     const currentInterval = this.currentInterval(session);
     if (
       currentInterval?.state === StudyIntervalState.BREAK &&
@@ -684,29 +724,49 @@ export class StudyTimeService {
     slots: TimetableWindow[],
     occurredAt: Date = this.now(),
   ): Promise<void> {
-    const now = this.validTime(occurredAt);
-    const sessions = await this.prisma.studySession.findMany({
-      where: {
-        endedAt: null,
-        openUserKey: { not: null },
-      },
-      select: { userId: true },
-      distinct: ['userId'],
-    });
-    const results = await Promise.allSettled(
-      sessions.map((session) =>
-        this.reconcileScheduleForUser(session.userId, slots, now),
-      ),
-    );
+    if (this.scheduleReconciliationRunning) {
+      this.logger.warn('Skipping overlapping study schedule reconciliation.');
+      return;
+    }
 
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') {
-        this.logger.error(
-          `Failed to reconcile active study state for ${sessions[index].userId}`,
-          result.reason,
+    this.scheduleReconciliationRunning = true;
+    const now = this.validTime(occurredAt);
+    try {
+      const sessions = await this.prisma.studySession.findMany({
+        where: {
+          endedAt: null,
+          openUserKey: { not: null },
+        },
+        select: { userId: true },
+        distinct: ['userId'],
+      });
+      for (
+        let offset = 0;
+        offset < sessions.length;
+        offset += SCHEDULE_RECONCILIATION_CONCURRENCY
+      ) {
+        const batch = sessions.slice(
+          offset,
+          offset + SCHEDULE_RECONCILIATION_CONCURRENCY,
         );
+        const results = await Promise.allSettled(
+          batch.map((session) =>
+            this.reconcileScheduleForUser(session.userId, slots, now),
+          ),
+        );
+
+        results.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            this.logger.error(
+              `Failed to reconcile active study state for ${batch[index].userId}`,
+              result.reason,
+            );
+          }
+        });
       }
-    });
+    } finally {
+      this.scheduleReconciliationRunning = false;
+    }
   }
 
   private async reconcileScheduleForUser(
@@ -736,11 +796,11 @@ export class StudyTimeService {
           error instanceof NotFoundException;
         if (!membershipUnavailable) throw error;
 
-        const endedAt = await this.accessClosureTime(tx, session, now);
+        const closure = await this.accessClosureTime(tx, session, now);
         await this.closeSessions(
           tx,
           [session.id],
-          endedAt,
+          closure.endedAt,
           StudySessionEndReason.ADMIN_CLOSED,
           slots,
         );
@@ -1019,7 +1079,7 @@ export class StudyTimeService {
     tx: Prisma.TransactionClient,
     session: ActiveStudySession,
     now: Date,
-  ): Promise<Date> {
+  ): Promise<{ endedAt: Date; membershipEnded: boolean }> {
     const user = await tx.user.findUnique({
       where: { id: session.userId },
       select: { membershipEnd: true },
@@ -1028,19 +1088,29 @@ export class StudyTimeService {
       ? startOfSeoulDay(user.membershipEnd)
       : null;
 
-    if (!membershipEnd || membershipEnd > now) return now;
+    if (!membershipEnd || membershipEnd > now) {
+      return { endedAt: now, membershipEnded: false };
+    }
 
-    const latestStart = session.intervals.reduce(
-      (latest, interval) =>
-        interval.startedAt > latest ? interval.startedAt : latest,
-      session.startedAt,
-    );
-    return new Date(
-      Math.min(
-        now.getTime(),
-        Math.max(membershipEnd.getTime(), latestStart.getTime()),
+    const latestStart = session.intervals
+      .filter(
+        (interval) =>
+          !interval.endedAt && interval.openSessionKey === session.id,
+      )
+      .reduce(
+        (latest, interval) =>
+          interval.startedAt > latest ? interval.startedAt : latest,
+        session.startedAt,
+      );
+    return {
+      endedAt: new Date(
+        Math.min(
+          now.getTime(),
+          Math.max(membershipEnd.getTime(), latestStart.getTime()),
+        ),
       ),
-    );
+      membershipEnded: true,
+    };
   }
 
   private async replaceCurrentInterval(
