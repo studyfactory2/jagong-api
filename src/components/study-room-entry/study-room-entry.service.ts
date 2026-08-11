@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MemberStatus, Role } from '@prisma/client';
+import { MemberStatus, Role, StudyIntervalState } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
   StudyRoomEntryAccessDto,
@@ -26,6 +26,9 @@ import { EventsGateway } from '../realtime/events.gateway';
 const DAILY_WORK_ROOM_SLOT = 0;
 const GUARANTEED_OPEN_START_MINUTE = 22 * 60;
 const GUARANTEED_OPEN_END_MINUTE = 9 * 60;
+// A period that starts at 09:00 accepts a first verified camera through
+// 09:15:59. Exactly 09:16:00 starts the locked-entry window.
+const REGULAR_ENTRY_WINDOW_MINUTES = 16;
 
 type TimetableContext = {
   window: TimetableWindow | null;
@@ -74,6 +77,21 @@ export class StudyRoomEntryService {
       return this.accessDecision(false, 'TIMETABLE_UNAVAILABLE', context);
     }
 
+    const entryCutoff = new Date(
+      Math.min(
+        context.endsAt.getTime(),
+        context.startedAt.getTime() + REGULAR_ENTRY_WINDOW_MINUTES * 60_000,
+      ),
+    );
+    if (referenceAt < entryCutoff) {
+      return this.accessDecision(true, 'OPEN_WINDOW', {
+        ...context,
+        // The client already refreshes access at windowEndsAt. Return the
+        // admission cutoff here so it closes the button at the exact minute.
+        endsAt: entryCutoff,
+      });
+    }
+
     const grant = await this.prisma.studyRoomEntryGrant.findFirst({
       where: {
         userId,
@@ -86,6 +104,45 @@ export class StudyRoomEntryService {
       orderBy: { createdAt: 'desc' },
     });
     if (!grant) {
+      // A session started inside the gate proves LiveKit verified the camera,
+      // even if it ended immediately. A session from before this period must
+      // additionally have STUDY overlap, so a stale SYSTEM-break session
+      // cannot authorize a first entry after the cutoff.
+      const admittedSession = await this.prisma.studySession.findFirst({
+        where: {
+          userId,
+          branchId,
+          startedAt: { lt: entryCutoff },
+          AND: [
+            {
+              OR: [{ endedAt: null }, { endedAt: { gt: context.startedAt } }],
+            },
+            {
+              OR: [
+                { startedAt: { gte: context.startedAt } },
+                {
+                  intervals: {
+                    some: {
+                      state: StudyIntervalState.STUDY,
+                      startedAt: { lt: entryCutoff },
+                      OR: [
+                        { endedAt: null },
+                        { endedAt: { gte: context.startedAt } },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        select: { id: true },
+        orderBy: { startedAt: 'asc' },
+      });
+      if (admittedSession) {
+        return this.accessDecision(true, 'ALREADY_IN_ROOM', context);
+      }
+
       return this.accessDecision(false, 'STUDY_WINDOW_LOCKED', context);
     }
 
@@ -138,24 +195,7 @@ export class StudyRoomEntryService {
       };
     }
 
-    const earlierCameraSession = await this.prisma.studySession.findFirst({
-      where: {
-        userId,
-        liveKitRoomSid: roomSid,
-        liveKitParticipantSid: participantSid,
-        startedAt: { lt: access.windowStartedAt },
-      },
-      select: { id: true },
-      orderBy: { startedAt: 'desc' },
-    });
-    const wasAlreadyInRoom = Boolean(earlierCameraSession);
-    if (!wasAlreadyInRoom) return access;
-
-    return {
-      ...access,
-      canEnter: true,
-      reason: 'ALREADY_IN_ROOM',
-    };
+    return access;
   }
 
   public async assertCanEnter(

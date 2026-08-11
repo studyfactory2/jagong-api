@@ -329,10 +329,13 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 
 These are 대표님-decided — build to them:
 
-- **Attendance auto-recorded**; manager edits. **No 지각** — entry blocked once a period starts
-  (PRESENT/ABSENT only). ADMIN can grant one exact member entry for the current study window;
-  the grant expires at that window's end. Scheduled breaks and Seoul 22:00–09:00
-  (`[22:00, 09:00)`) are free-entry windows; exactly 09:00 resumes normal timetable entry rules.
+- **Attendance auto-recorded**; manager edits. During a regular study period, a member's first
+  verified-camera entry is open from the period start through clock minute 15 (for example,
+  `09:00:00–09:15:59`); exactly minute 16 starts the locked-entry window. A member verified
+  inside that window may re-enter during the same period. ADMIN can grant one exact member entry
+  after the cutoff; the grant expires at that window's end. Scheduled breaks and Seoul
+  22:00–09:00 (`[22:00, 09:00)`) are free-entry windows; exactly 09:00 resumes normal timetable
+  entry rules.
   Camera loss is handled internally by LiveKit reconciliation; there is no automatic
   MediaPipe/admin alert feature. Managers can send manual camera warnings.
 - **The timetable provides the default study-recording state.** A unique regular study period
