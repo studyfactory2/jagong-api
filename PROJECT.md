@@ -320,7 +320,7 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 
 - Handshake JWT auth → rooms `user:<id>` + `admins`. Helpers: `emitToUser`, `emitToAdmins`,
   `broadcast`. Events: `connected`, `onlineCount`, `ping/pong`, **`notice`** (공지),
-  **`notification`** (알림). `RealtimeModule` exports `EventsGateway` and runs
+  **`notification`** (알림), **`bell`** (교시/일과 경계). `RealtimeModule` exports `EventsGateway` and runs
   `ScheduleModule.forRoot()` (so all `@Cron` work). Bell cron lives in `bell.service.ts`.
 
 ---
@@ -352,6 +352,12 @@ These are 대표님-decided — build to them:
   Waiting-room LiveKit previews are subscribe-only and bypass study-room entry, but current
   account, role, branch, status, and membership eligibility are revalidated; stale or malformed
   preview participants are revoked without creating camera sessions.
+- **Daily workday announcements are realtime bell payloads.** The existing 09:00
+  `periodStart` includes one structured `announcement` with deterministic daily ID and the exact
+  출근/동기부여/규칙 copy. Exactly 22:00 emits `workdayEnd` after schedule reconciliation,
+  with the exact 업무 종료/야간근무 안내 copy. The frontend renders `title`, `body[]`, and
+  `note` as one global member popup and deduplicates by `announcement.id`; older clients safely
+  ignore the additive payload. Socket events are not persisted, so offline replay is separate.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Members can apply for Seoul today
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
   Admin can add **외출/모의/스터디** to a member's calendar (#5).
