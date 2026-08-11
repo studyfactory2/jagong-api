@@ -17,10 +17,12 @@ import { MemberAccessRevocationService } from './services/member-access-revocati
 import { StudyRoomEntryModule } from '../study-room-entry/study-room-entry.module';
 import { VerifiedStudyResumeController } from './verified-study-resume.controller';
 import { LiveKitPreviewAccessService } from './services/livekit-preview-access.service';
+import { AttendanceModule } from '../attendance/attendance.module';
 
 @Module({
   imports: [
     AuthModule,
+    AttendanceModule,
     RealtimeModule,
     StudyTimeModule,
     StudyStatisticsModule,

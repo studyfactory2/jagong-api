@@ -6,6 +6,8 @@ export class AttendanceDto {
   date: Date;
   slot: number;
   status: AttendanceStatus;
+  firstStudyAt?: Date | null;
+  lateSeconds?: number | null;
   markedBy?: string | null;
   reasonType?: string | null;
   reason?: string | null;

@@ -13,11 +13,8 @@ import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { CamSessionDto } from '../../../libs/dto/cam-session/cam-session';
 import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
+import { VerifiedAttendanceService } from '../../attendance/services/verified-attendance.service';
 import { StudyTimeService } from '../../study-time/study-time.service';
-import {
-  isStudyTimetableWindow,
-  resolveCurrentTimetableWindow,
-} from '../../timetable/domain/timetable-window';
 import { LIVEKIT_RECONCILIATION_ALERT_PREFIX } from '../domain/livekit-reconciliation.constants';
 import { LiveKitCameraPresenceService } from './livekit-camera-presence.service';
 
@@ -31,6 +28,7 @@ export class LiveKitCameraBindingService {
     private readonly prisma: PrismaService,
     private readonly presence: LiveKitCameraPresenceService,
     private readonly studyTime: StudyTimeService,
+    private readonly verifiedAttendance: VerifiedAttendanceService,
   ) {}
 
   // Store the current Seoul calendar date as UTC midnight for @db.Date fields.
@@ -46,7 +44,6 @@ export class LiveKitCameraBindingService {
     slot?: number,
   ): Promise<CamSessionDto> {
     const referenceAt = new Date();
-    const date = this.today(referenceAt);
     const session = await this.prisma.camSession.findFirst({
       where: {
         userId,
@@ -63,9 +60,8 @@ export class LiveKitCameraBindingService {
       );
     }
 
-    await this.markAttendanceIfCurrentStudySlot(
+    await this.verifiedAttendance.syncCurrentStudyPeriod(
       userId,
-      date,
       slot,
       referenceAt,
     );
@@ -161,39 +157,6 @@ export class LiveKitCameraBindingService {
       ignored: !closed,
       reason: closed ? undefined : 'stale_camera_binding',
     };
-  }
-
-  private async markAttendanceIfCurrentStudySlot(
-    userId: string,
-    date: Date,
-    slot?: number,
-    referenceAt: Date = new Date(),
-  ): Promise<void> {
-    if (!slot || slot <= DAILY_WORK_ROOM_SLOT) {
-      return;
-    }
-
-    const timetable = await this.prisma.timetable.findMany({
-      select: {
-        slot: true,
-        startTime: true,
-        endTime: true,
-        isBreak: true,
-      },
-    });
-    const currentWindow = resolveCurrentTimetableWindow(timetable, referenceAt);
-
-    if (!isStudyTimetableWindow(currentWindow) || currentWindow.slot !== slot) {
-      return;
-    }
-
-    // Auto-attendance: camera presence can mark the current study period as
-    // PRESENT, but we do not overwrite a manager's manual correction.
-    await this.prisma.attendance.upsert({
-      where: { userId_date_slot: { userId, date, slot } },
-      create: { userId, date, slot, status: AttendanceStatus.PRESENT },
-      update: {},
-    });
   }
 
   public async bindParticipantForToday(
@@ -988,6 +951,13 @@ export class LiveKitCameraBindingService {
           ) {
             throw new CameraBindingChangedError();
           }
+
+          await this.verifiedAttendance.syncCurrentStudyPeriodInTransaction(
+            tx,
+            input.userId,
+            undefined,
+            effectiveOccurredAt,
+          );
 
           const activatedSession = await tx.camSession.findFirst({
             where: {

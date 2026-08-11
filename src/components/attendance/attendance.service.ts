@@ -38,8 +38,8 @@ export class AttendanceService {
   // ════════════════════════════════════════════
 
   // Mark or correct a student's attendance for a given date + slot.
-  // This is the "필요시 관리자가 수정" path. Auto-recording (PRESENT when a
-  // student is in the workroom) will be fed in from the cam-session module.
+  // This is the "필요시 관리자가 수정" path. Verified camera activity
+  // auto-records PRESENT/LATE, while markedBy keeps this correction authoritative.
   public async markAttendance(
     input: MarkAttendanceInput,
     authUser: JwtPayload,

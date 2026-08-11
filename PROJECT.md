@@ -204,7 +204,7 @@ Full schema in `prisma/schema.prisma`.
 | **Branch**                    | Study-room locations              | `name @unique`, `location?`, `isActive`                                                                                                         |
 | **User**                      | Everyone                          | `role`, `branchId?`, `age?`, `phone?`, `examType?`, `notes?`, `isActive`, **`membershipEnd?`** _(new)_, `@@unique([name,branchId])`             |
 | **UserPref** _(new)_          | 종 설정 (1:1 to User)             | `userId @unique`, `bellMode`(BellMode), `volume`, `darkMode`, `popup`, `perSlot Json?` (교시별)                                                 |
-| **Attendance**                | Per-period presence               | `date @db.Date`, `slot`, `status`(PRESENT/ABSENT), `markedBy?`, `@@unique([userId,date,slot])`                                                  |
+| **Attendance**                | Per-period presence               | `date @db.Date`, `slot`, `status`, `firstStudyAt?`, `lateSeconds?`, `markedBy?`, `@@unique([userId,date,slot])`                                 |
 | **LeaveRequest**              | 월차/반차 requests                | `date`, `leaveType`, `reason?`, `status`                                                                                                        |
 | **FixedLeave / SpecialLeave** | recurring / one-off leave (admin) | `slots Int[]` — SpecialLeave is the home for admin 외출/모의/스터디 (#5)                                                                        |
 | **CamSession**                | All-day work-room camera binding  | `joinedAt`, `leftAt?`, internal `alertCount`, LiveKit binding fields, `@@unique([userId,date,slot])`                                              |
@@ -332,8 +332,12 @@ These are 대표님-decided — build to them:
 - **Attendance auto-recorded**; manager edits. During a regular study period, a member's first
   verified-camera entry is open from the period start through clock minute 15 (for example,
   `09:00:00–09:15:59`); exactly minute 16 starts the locked-entry window. A member verified
-  inside that window may re-enter during the same period. ADMIN can grant one exact member entry
-  after the cutoff; the grant expires at that window's end. Scheduled breaks and Seoul
+  inside that window may re-enter during the same period. The first verified study time is kept:
+  clock minute 0 (`<60s`) is PRESENT and minute 1 onward is LATE with exact `lateSeconds`.
+  Re-entry keeps the earliest still-verified STUDY fact; camera reconciliation may correct or
+  retract a provisional automatic fact. A manager correction (`markedBy`) remains the official
+  status. ADMIN can grant one exact member entry after the cutoff; the grant expires at
+  that window's end. Scheduled breaks and Seoul
   22:00–09:00 (`[22:00, 09:00)`) are free-entry windows; exactly 09:00 resumes normal timetable
   entry rules.
   Camera loss is handled internally by LiveKit reconciliation; there is no automatic
