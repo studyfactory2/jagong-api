@@ -243,7 +243,9 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 
 ### Attendance — `/api/attendance` ✅ · Branch — `/api/branches` ✅ · Timetable — `/api/timetable` ✅
 
-(unchanged — see original reference; PRESENT/ABSENT only, one global timetable.)
+`GET /api/attendance/me` accepts either one `date=YYYY-MM-DD` or an inclusive
+`from=YYYY-MM-DD&to=YYYY-MM-DD` range of at most 42 calendar days. Attendance
+uses PRESENT/LATE/ABSENT/EXCUSED; one global timetable remains authoritative.
 
 ### Leave — `/api/leaves` ✅ (core; #5 adds cancel/month/admin-events)
 
@@ -349,7 +351,21 @@ These are 대표님-decided — build to them:
   clock minute 0 (`<60s`) is PRESENT and minute 1 onward is LATE with exact `lateSeconds`.
   Re-entry keeps the earliest still-verified STUDY fact; camera reconciliation may correct or
   retract a provisional automatic fact. A manager correction (`markedBy`) remains the official
-  status. ADMIN can grant one exact member entry after the cutoff; the grant expires at
+  status. When a regular period ends, the server finalizes the row: verified STUDY remains
+  PRESENT/LATE, approved leave coverage becomes EXCUSED, and an otherwise eligible member is
+  ABSENT. FULL leave covers all seven work periods, MORNING covers displayed periods 1–2, and
+  AFTERNOON covers periods 3–7; active fixed/special leave covers its explicit timetable slots.
+  Monday through Sunday and public holidays all follow the same attendance timetable. A manager
+  may explicitly mark an approved rest as EXCUSED (`기타/사유`). Same-day leave changes reconcile
+  ended automatic rows, while manager-marked rows always win. On the first successful API startup
+  after rollout, the server creates a checkpoint; automatic finalization starts only with full
+  periods beginning after that checkpoint. It then resumes after ordinary API restarts without
+  backfilling pre-rollout dates. An ended period is finalized
+  once after a two-minute camera-reconciliation settling delay, with at most two period-end groups
+  processed per scheduler tick. If this release is rolled back after that checkpoint is created,
+  remove only the `regular-attendance-v1` cursor row before redeploying the feature; otherwise the
+  later deployment intentionally resumes the old cursor.
+  ADMIN can grant one exact member entry after the cutoff; the grant expires at
   that window's end. Scheduled breaks and Seoul
   22:00–09:00 (`[22:00, 09:00)`) are free-entry windows; exactly 09:00 resumes normal timetable
   entry rules.

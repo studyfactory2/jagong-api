@@ -8,6 +8,7 @@ import { Role } from '@prisma/client';
 import {
   MarkAttendanceInput,
   GetAttendanceInput,
+  GetMyAttendanceInput,
 } from '../../libs/dto/attendance/attendance.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
 
@@ -20,10 +21,10 @@ export class AttendanceController {
   @Get('me')
   public async getMyAttendance(
     @AuthUser('userId') userId: string,
-    @Query('date') date?: string,
+    @Query() input: GetMyAttendanceInput,
   ) {
     console.log('GET: getMyAttendance');
-    return await this.attendanceService.getMyAttendance(userId, date);
+    return await this.attendanceService.getMyAttendance(userId, input);
   }
 
   /** ADMIN / STAFF **/

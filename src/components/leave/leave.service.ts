@@ -24,12 +24,14 @@ import {
   managerBranchScope,
 } from '../auth/branch-scope';
 import { EventsGateway } from '../realtime/events.gateway';
+import { VerifiedAttendanceService } from '../attendance/services/verified-attendance.service';
 
 @Injectable()
 export class LeaveService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsGateway,
+    private readonly verifiedAttendance: VerifiedAttendanceService,
   ) {}
 
   // ════════════ USER ════════════
@@ -74,7 +76,7 @@ export class LeaveService {
         );
       }
 
-      return await tx.leaveRequest.create({
+      const created = await tx.leaveRequest.create({
         data: {
           userId,
           date: target,
@@ -83,6 +85,13 @@ export class LeaveService {
           status: LeaveStatus.APPROVED,
         },
       });
+      await this.reconcileAttendanceForLeaveChangeInTransaction(
+        tx,
+        userId,
+        target,
+        leaveType,
+      );
+      return created;
     });
     this.emitLeaveUpdated(userId, user.branchId, {
       action: 'LEAVE_CREATED',
@@ -195,9 +204,18 @@ export class LeaveService {
       throw new BadRequestException('지난 휴가는 취소할 수 없습니다.');
     }
 
-    const cancelled = await this.prisma.leaveRequest.update({
-      where: { id },
-      data: { status: LeaveStatus.CANCELLED },
+    const cancelled = await this.runSerializable(async (tx) => {
+      const updated = await tx.leaveRequest.update({
+        where: { id },
+        data: { status: LeaveStatus.CANCELLED },
+      });
+      await this.reconcileAttendanceForLeaveChangeInTransaction(
+        tx,
+        userId,
+        leave.date,
+        leave.leaveType,
+      );
+      return updated;
     });
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -277,9 +295,18 @@ export class LeaveService {
     if (!leave) throw new NotFoundException('휴가 신청을 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, leave.user.branchId);
 
-    const cancelled = await this.prisma.leaveRequest.update({
-      where: { id },
-      data: { status: LeaveStatus.CANCELLED },
+    const cancelled = await this.runSerializable(async (tx) => {
+      const updated = await tx.leaveRequest.update({
+        where: { id },
+        data: { status: LeaveStatus.CANCELLED },
+      });
+      await this.reconcileAttendanceForLeaveChangeInTransaction(
+        tx,
+        leave.userId,
+        leave.date,
+        leave.leaveType,
+      );
+      return updated;
     });
     this.emitLeaveUpdated(leave.userId, leave.user.branchId, {
       action: 'LEAVE_CANCELLED',
@@ -309,16 +336,28 @@ export class LeaveService {
       throw new BadRequestException('종료일은 시작일보다 빠를 수 없습니다.');
     }
 
-    const fixedLeave = await this.prisma.fixedLeave.create({
-      data: {
-        userId: user.id,
-        branchId: user.branchId,
-        dayOfWeek: input.dayOfWeek,
-        slots: [...new Set(input.slots)].sort((a, b) => a - b),
-        reason: input.reason.trim(),
-        startDate,
-        endDate,
-      },
+    const today = this.todayInKorea();
+    const fixedLeave = await this.runSerializable(async (tx) => {
+      const created = await tx.fixedLeave.create({
+        data: {
+          userId: user.id,
+          branchId: user.branchId,
+          dayOfWeek: input.dayOfWeek,
+          slots: [...new Set(input.slots)].sort((a, b) => a - b),
+          reason: input.reason.trim(),
+          startDate,
+          endDate,
+        },
+      });
+      if (this.fixedLeaveAppliesOn(created, today)) {
+        await this.reconcileAttendanceForLeaveChangeInTransaction(
+          tx,
+          user.id,
+          today,
+          created.slots,
+        );
+      }
+      return created;
     });
     this.emitLeaveUpdated(user.id, user.branchId, {
       action: 'FIXED_LEAVE_CREATED',
@@ -364,9 +403,21 @@ export class LeaveService {
       throw new NotFoundException('고정 휴무를 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, fixedLeave.user.branchId);
 
-    const cancelled = await this.prisma.fixedLeave.update({
-      where: { id },
-      data: { isActive: false },
+    const today = this.todayInKorea();
+    const cancelled = await this.runSerializable(async (tx) => {
+      const updated = await tx.fixedLeave.update({
+        where: { id },
+        data: { isActive: false },
+      });
+      if (this.fixedLeaveAppliesOn(fixedLeave, today)) {
+        await this.reconcileAttendanceForLeaveChangeInTransaction(
+          tx,
+          fixedLeave.userId,
+          today,
+          fixedLeave.slots,
+        );
+      }
+      return updated;
     });
     this.emitLeaveUpdated(fixedLeave.userId, fixedLeave.user.branchId, {
       action: 'FIXED_LEAVE_CANCELLED',
@@ -396,10 +447,19 @@ export class LeaveService {
       );
     }
 
-    const exception = await this.prisma.fixedLeaveException.upsert({
-      where: { fixedLeaveId_date: { fixedLeaveId: id, date } },
-      update: { createdBy: authUser.userId },
-      create: { fixedLeaveId: id, date, createdBy: authUser.userId },
+    const exception = await this.runSerializable(async (tx) => {
+      const updated = await tx.fixedLeaveException.upsert({
+        where: { fixedLeaveId_date: { fixedLeaveId: id, date } },
+        update: { createdBy: authUser.userId },
+        create: { fixedLeaveId: id, date, createdBy: authUser.userId },
+      });
+      await this.reconcileAttendanceForLeaveChangeInTransaction(
+        tx,
+        fixedLeave.userId,
+        date,
+        fixedLeave.slots,
+      );
+      return updated;
     });
     this.emitLeaveUpdated(fixedLeave.userId, fixedLeave.user.branchId, {
       action: 'FIXED_LEAVE_OCCURRENCE_CANCELLED',
@@ -503,17 +563,27 @@ export class LeaveService {
     if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, user.branchId);
 
-    const specialLeave = await this.prisma.specialLeave.create({
-      data: {
-        userId: input.userId,
-        date: this.parseDateOnly(input.date),
-        slots: input.slots ?? [],
-        reason: input.reason,
-        type: input.type,
-        isRecurring: input.isRecurring ?? false,
-        createdBy: authUser.userId,
-        branchId: user.branchId,
-      },
+    const date = this.parseDateOnly(input.date);
+    const specialLeave = await this.runSerializable(async (tx) => {
+      const created = await tx.specialLeave.create({
+        data: {
+          userId: input.userId,
+          date,
+          slots: input.slots ?? [],
+          reason: input.reason,
+          type: input.type,
+          isRecurring: input.isRecurring ?? false,
+          createdBy: authUser.userId,
+          branchId: user.branchId,
+        },
+      });
+      await this.reconcileAttendanceForLeaveChangeInTransaction(
+        tx,
+        user.id,
+        date,
+        created.slots,
+      );
+      return created;
     });
     this.emitLeaveUpdated(user.id, user.branchId, {
       action: 'SPECIAL_LEAVE_CREATED',
@@ -556,9 +626,18 @@ export class LeaveService {
     }
     assertManagerCanAccessBranch(authUser, leave.user.branchId);
 
-    const cancelled = await this.prisma.specialLeave.update({
-      where: { id },
-      data: { isActive: false },
+    const cancelled = await this.runSerializable(async (tx) => {
+      const updated = await tx.specialLeave.update({
+        where: { id },
+        data: { isActive: false },
+      });
+      await this.reconcileAttendanceForLeaveChangeInTransaction(
+        tx,
+        leave.userId,
+        leave.date,
+        leave.slots,
+      );
+      return updated;
     });
     this.emitLeaveUpdated(leave.userId, leave.user.branchId, {
       action: 'SPECIAL_LEAVE_CANCELLED',
@@ -738,9 +817,18 @@ export class LeaveService {
     if (!leave) throw new NotFoundException('휴가 신청을 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, leave.user.branchId);
 
-    const updated = await this.prisma.leaveRequest.update({
-      where: { id },
-      data: { status },
+    const updated = await this.runSerializable(async (tx) => {
+      const changed = await tx.leaveRequest.update({
+        where: { id },
+        data: { status },
+      });
+      await this.reconcileAttendanceForLeaveChangeInTransaction(
+        tx,
+        leave.userId,
+        leave.date,
+        leave.leaveType,
+      );
+      return changed;
     });
     this.emitLeaveUpdated(leave.userId, leave.user.branchId, {
       action:
@@ -750,6 +838,21 @@ export class LeaveService {
       date: this.toDateKey(leave.date),
     });
     return updated;
+  }
+
+  private async reconcileAttendanceForLeaveChangeInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    date: Date,
+    affectedPeriods: LeaveType | readonly number[],
+  ): Promise<void> {
+    await this.verifiedAttendance.reconcileEndedMemberDateInTransaction(
+      tx,
+      userId,
+      date,
+      new Date(),
+      affectedPeriods,
+    );
   }
 
   private async runSerializable<T>(

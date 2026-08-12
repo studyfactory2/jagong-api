@@ -8,6 +8,7 @@ import { PrismaService } from '../../database/prisma.service';
 import {
   MarkAttendanceInput,
   GetAttendanceInput,
+  GetMyAttendanceInput,
 } from '../../libs/dto/attendance/attendance.input';
 import { AttendanceDto } from '../../libs/dto/attendance/attendance';
 import type { JwtPayload } from '../../libs/dto/user/user';
@@ -22,14 +23,43 @@ export class AttendanceService {
 
   public async getMyAttendance(
     userId: string,
-    date?: string,
+    input: GetMyAttendanceInput = {},
   ): Promise<AttendanceDto[]> {
+    const { date, from, to } = input;
+    if (date && (from || to)) {
+      throw new BadRequestException(
+        '날짜와 조회 기간은 동시에 사용할 수 없습니다.',
+      );
+    }
+    if (Boolean(from) !== Boolean(to)) {
+      throw new BadRequestException('시작일과 종료일을 함께 입력해 주세요.');
+    }
+
     const where: Prisma.AttendanceWhereInput = { userId };
     if (date) where.date = this.parseDateOnly(date);
+    if (from && to) {
+      const startsAt = this.parseDateOnly(from);
+      const endsAtInclusive = this.parseDateOnly(to);
+      const daySpan = Math.floor(
+        (endsAtInclusive.getTime() - startsAt.getTime()) / 86_400_000,
+      );
+      if (daySpan < 0) {
+        throw new BadRequestException('종료일은 시작일보다 빠를 수 없습니다.');
+      }
+      if (daySpan >= 42) {
+        throw new BadRequestException('출석 조회 기간은 최대 42일입니다.');
+      }
+      where.date = {
+        gte: startsAt,
+        lt: new Date(endsAtInclusive.getTime() + 86_400_000),
+      };
+    }
 
     return this.prisma.attendance.findMany({
       where,
-      orderBy: [{ date: 'desc' }, { slot: 'asc' }],
+      orderBy: from
+        ? [{ date: 'asc' }, { slot: 'asc' }]
+        : [{ date: 'desc' }, { slot: 'asc' }],
     });
   }
 

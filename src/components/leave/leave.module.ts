@@ -3,9 +3,10 @@ import { LeaveController } from './leave.controller';
 import { LeaveService } from './leave.service';
 import { AuthModule } from '../auth/auth.module';
 import { RealtimeModule } from '../realtime/realtime.module';
+import { AttendanceModule } from '../attendance/attendance.module';
 
 @Module({
-  imports: [AuthModule, RealtimeModule],
+  imports: [AuthModule, RealtimeModule, AttendanceModule],
   controllers: [LeaveController],
   providers: [LeaveService],
 })

@@ -55,3 +55,23 @@ export class GetAttendanceInput {
   @IsUUID()
   userId?: string;
 }
+
+export class GetMyAttendanceInput {
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '날짜는 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  date?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '시작일은 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  from?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '종료일은 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  to?: string;
+}
