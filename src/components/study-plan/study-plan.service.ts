@@ -1,5 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { runSerializableTransaction } from '../../database/serializable-transaction';
+import { seoulDateOnly, startOfSeoulWeek } from '../../libs/seoul-time';
 import {
   AddTaskInput,
   MonthlyGoalInput,
@@ -64,35 +67,49 @@ export class StudyPlanService {
 
   public async saveWeeklyPlan(userId: string, input: WeeklyPlanInput) {
     console.log('save weekly plan');
-    const plan = await this.ensureWeeklyPlan(
-      userId,
-      input.weekStart,
-      input.memo,
+    this.assertWeekEditable(input.weekStart);
+    await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const plan = await this.ensureWeeklyPlan(
+          tx,
+          userId,
+          input.weekStart,
+          input.memo,
+        );
+
+        await tx.weeklyPlanTask.deleteMany({
+          where: { weeklyPlanId: plan.id },
+        });
+
+        if (input.tasks?.length) {
+          await tx.weeklyPlanTask.createMany({
+            data: input.tasks.map((task) => ({
+              weeklyPlanId: plan.id,
+              dayOfWeek: task.dayOfWeek,
+              slot: task.slot,
+              title: task.title,
+              isDone: task.isDone ?? false,
+              order: task.order ?? 0,
+            })),
+          });
+        }
+      },
+      '주간계획이 동시에 수정되었습니다. 다시 시도해 주세요.',
+      ['P2002', 'P2034'],
     );
-
-    await this.prisma.weeklyPlanTask.deleteMany({
-      where: { weeklyPlanId: plan.id },
-    });
-
-    if (input.tasks?.length) {
-      await this.prisma.weeklyPlanTask.createMany({
-        data: input.tasks.map((task) => ({
-          weeklyPlanId: plan.id,
-          dayOfWeek: task.dayOfWeek,
-          slot: task.slot,
-          title: task.title,
-          isDone: task.isDone ?? false,
-          order: task.order ?? 0,
-        })),
-      });
-    }
 
     return await this.getWeeklyPlan(userId, input.weekStart);
   }
 
   public async addTask(userId: string, input: AddTaskInput) {
     console.log('add task');
-    const plan = await this.ensureWeeklyPlan(userId, input.weekStart);
+    this.assertWeekEditable(input.weekStart);
+    const plan = await this.ensureWeeklyPlan(
+      this.prisma,
+      userId,
+      input.weekStart,
+    );
 
     await this.prisma.weeklyPlanTask.create({
       data: {
@@ -114,6 +131,7 @@ export class StudyPlanService {
   ) {
     console.log('update task');
     const task = await this.findOwnedTask(userId, taskId);
+    this.assertWeekEditable(task.weeklyPlan.weekStart);
     const data: { title?: string; order?: number } = {};
 
     if (input.title !== undefined) data.title = input.title;
@@ -134,6 +152,7 @@ export class StudyPlanService {
   ) {
     console.log('toggle task');
     const task = await this.findOwnedTask(userId, taskId);
+    this.assertWeekEditable(task.weeklyPlan.weekStart);
 
     await this.prisma.weeklyPlanTask.update({
       where: { id: taskId },
@@ -146,6 +165,7 @@ export class StudyPlanService {
   public async deleteTask(userId: string, taskId: string) {
     console.log('delete task');
     const task = await this.findOwnedTask(userId, taskId);
+    this.assertWeekEditable(task.weeklyPlan.weekStart);
 
     await this.prisma.weeklyPlanTask.delete({
       where: { id: taskId },
@@ -157,7 +177,10 @@ export class StudyPlanService {
   public async getHistory(userId: string, take = 12) {
     console.log('get study plan history');
     const plans = await this.prisma.weeklyPlan.findMany({
-      where: { userId },
+      where: {
+        userId,
+        weekStart: { lt: this.currentWeekStartKey() },
+      },
       include: {
         monthlyGoal: true,
         tasks: {
@@ -177,17 +200,18 @@ export class StudyPlanService {
   }
 
   private async ensureWeeklyPlan(
+    client: Pick<Prisma.TransactionClient, 'monthlyGoal' | 'weeklyPlan'>,
     userId: string,
     weekStartInput: string,
     memo?: string,
   ) {
     const { weekStart, weekEnd } = this.getWeekRange(weekStartInput);
     const month = weekStart.slice(0, 7);
-    const monthlyGoal = await this.prisma.monthlyGoal.findUnique({
+    const monthlyGoal = await client.monthlyGoal.findUnique({
       where: { userId_month: { userId, month } },
     });
 
-    return await this.prisma.weeklyPlan.upsert({
+    return await client.weeklyPlan.upsert({
       where: { userId_weekStart: { userId, weekStart } },
       update: {
         weekEnd,
@@ -228,6 +252,24 @@ export class StudyPlanService {
     if (!/^\d{4}-\d{2}$/.test(month)) {
       throw new BadRequestException('월은 YYYY-MM 형식이어야 합니다.');
     }
+  }
+
+  private assertWeekEditable(
+    weekStartInput: string,
+    referenceAt: Date = new Date(),
+  ): void {
+    const { weekStart } = this.getWeekRange(weekStartInput);
+    const currentWeekStart = this.currentWeekStartKey(referenceAt);
+
+    if (weekStart < currentWeekStart) {
+      throw new BadRequestException('지난 주 계획은 수정할 수 없습니다.');
+    }
+  }
+
+  private currentWeekStartKey(referenceAt: Date = new Date()): string {
+    return seoulDateOnly(startOfSeoulWeek(referenceAt))
+      .toISOString()
+      .slice(0, 10);
   }
 
   private getWeekRange(dateInput: string): {
