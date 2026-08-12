@@ -1,6 +1,9 @@
 import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { Role } from '@prisma/client';
-import { GetOvernightVoluntaryStudyInput } from '../../libs/dto/study-statistics/study-statistics.input';
+import {
+  GetMonthlyStudyReportInput,
+  GetOvernightVoluntaryStudyInput,
+} from '../../libs/dto/study-statistics/study-statistics.input';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { MembershipGuard } from '../auth/guards/membership.guard';
@@ -20,6 +23,16 @@ export class StudyStatisticsController {
   public async getMyStatistics(@AuthUser('userId') userId: string) {
     console.log('GET: getMyStudyStatistics');
     return await this.studyStatistics.getMyStatistics(userId);
+  }
+
+  @UseGuards(MembershipGuard)
+  @Get('me/monthly')
+  public async getMyMonthlyReport(
+    @AuthUser('userId') userId: string,
+    @Query() input: GetMonthlyStudyReportInput,
+  ) {
+    console.log('GET: getMyMonthlyStudyReport');
+    return await this.studyStatistics.getMyMonthlyReport(userId, input.month);
   }
 
   @UseGuards(MembershipGuard)

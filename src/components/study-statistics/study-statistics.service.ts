@@ -6,11 +6,19 @@ import {
 import { MemberStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
+  MonthlyStudyDayDto,
+  MonthlyStudyReportDto,
+  MonthlyStudyWeekDto,
   StudyDurationTotalDto,
   StudyLeaderboardDto,
   StudyLeaderboardMemberDto,
   StudyStatisticsDto,
 } from '../../libs/dto/study-statistics/study-statistics';
+import {
+  addSeoulMonths,
+  parseSeoulDateOnly,
+  seoulDateOnly,
+} from '../../libs/seoul-time';
 import {
   StudyDurationAggregationService,
   StudyDurationWindow,
@@ -156,6 +164,37 @@ export class StudyStatisticsService {
     });
   }
 
+  public async getMyMonthlyReport(
+    userId: string,
+    month: string,
+    generatedAt: Date = new Date(),
+  ): Promise<MonthlyStudyReportDto> {
+    const window = this.monthWindow(month);
+    const buckets = await this.studyDuration.aggregateUserBySeoulDay(
+      userId,
+      window,
+      generatedAt,
+    );
+    const days: MonthlyStudyDayDto[] = buckets.map((bucket) => ({
+      date: seoulDateOnly(bucket.startsAt).toISOString().slice(0, 10),
+      studySeconds: bucket.studySeconds,
+    }));
+    const weeks = this.monthlyWeeks(days);
+
+    return {
+      generatedAt,
+      countedThroughAt: this.countedThroughAt(window, generatedAt),
+      month,
+      window,
+      days,
+      weeks,
+      monthStudySeconds: days.reduce(
+        (total, day) => total + day.studySeconds,
+        0,
+      ),
+    };
+  }
+
   public async getTodayTotalsInTransaction(
     tx: Prisma.TransactionClient,
     userIds: string[],
@@ -180,5 +219,55 @@ export class StudyStatisticsService {
       endsAtExclusive: window.endsAtExclusive,
       studySeconds,
     };
+  }
+
+  private monthWindow(month: string): StudyDurationWindow {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+      throw new BadRequestException('월은 YYYY-MM 형식이어야 합니다.');
+    }
+    const startsAt = parseSeoulDateOnly(`${month}-01`);
+    if (!startsAt) {
+      throw new BadRequestException('월은 YYYY-MM 형식이어야 합니다.');
+    }
+    return {
+      startsAt,
+      endsAtExclusive: addSeoulMonths(startsAt, 1),
+    };
+  }
+
+  private countedThroughAt(
+    window: StudyDurationWindow,
+    generatedAt: Date,
+  ): Date {
+    if (generatedAt <= window.startsAt) return window.startsAt;
+    if (generatedAt >= window.endsAtExclusive) return window.endsAtExclusive;
+    return generatedAt;
+  }
+
+  private monthlyWeeks(days: MonthlyStudyDayDto[]): MonthlyStudyWeekDto[] {
+    const weeks: MonthlyStudyWeekDto[] = [];
+    let current: MonthlyStudyWeekDto | null = null;
+
+    for (const day of days) {
+      const calendarDay = new Date(`${day.date}T00:00:00.000Z`);
+      const startsNewWeek = calendarDay.getUTCDay() === 1;
+      if (current && startsNewWeek) {
+        weeks.push(current);
+        current = null;
+      }
+
+      if (!current) {
+        current = {
+          startsOn: day.date,
+          endsOnInclusive: day.date,
+          studySeconds: 0,
+        };
+      }
+      current.endsOnInclusive = day.date;
+      current.studySeconds += day.studySeconds;
+    }
+
+    if (current) weeks.push(current);
+    return weeks;
   }
 }

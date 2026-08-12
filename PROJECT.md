@@ -278,6 +278,19 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔵 POST /api/study-time/resume      verify the exact unmuted LiveKit camera, then resume study
 ```
 
+### Study statistics — `/api/study-statistics` ✅
+
+```
+🔵 GET /api/study-statistics/me                         today/week/month totals
+🔵 GET /api/study-statistics/me/monthly?month=YYYY-MM  Seoul daily calendar, clipped Monday–Sunday weeks, month total
+🔵 GET /api/study-statistics/leaderboard/weekly         same-branch weekly ranking
+```
+
+> Monthly reports query overlapping `STUDY` intervals once, split them at Seoul midnights,
+> include every selected-month date (including zero/future dates), and derive clipped
+> Monday–Sunday week totals plus the month total from those daily buckets. Open intervals are
+> counted only through `generatedAt`; no timetable or camera-on time is inferred as study.
+
 ### Study-room entry — `/api/study-room-entry` ✅
 
 ```

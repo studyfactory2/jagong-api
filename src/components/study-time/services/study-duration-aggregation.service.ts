@@ -19,6 +19,12 @@ export type UserStudyDuration = Readonly<{
   studySeconds: number;
 }>;
 
+export type StudyDurationBucket = Readonly<{
+  startsAt: Date;
+  endsAtExclusive: Date;
+  studySeconds: number;
+}>;
+
 type StudyIntervalClient = Pick<Prisma.TransactionClient, 'studyInterval'>;
 
 @Injectable()
@@ -166,6 +172,68 @@ export class StudyDurationAggregationService {
     return this.toDurations(normalizedUserIds, totalsByUserId);
   }
 
+  public async aggregateUserBySeoulDay(
+    userId: string,
+    window: StudyDurationWindow,
+    now: Date = new Date(),
+  ): Promise<StudyDurationBucket[]> {
+    const normalizedUserId = this.validUserId(userId);
+    const validatedWindow = this.validWindow(window);
+    const validatedNow = this.validDate(now);
+    const buckets = this.seoulDayBuckets(validatedWindow);
+    const millisecondsByBucket = buckets.map(() => 0);
+    const effectiveEnd =
+      validatedWindow.endsAtExclusive < validatedNow
+        ? validatedWindow.endsAtExclusive
+        : validatedNow;
+
+    if (effectiveEnd > validatedWindow.startsAt) {
+      const intervals = await this.prisma.studyInterval.findMany({
+        where: {
+          userId: normalizedUserId,
+          state: StudyIntervalState.STUDY,
+          startedAt: { lt: effectiveEnd },
+          OR: [
+            { endedAt: null },
+            { endedAt: { gt: validatedWindow.startsAt } },
+          ],
+        },
+        select: {
+          startedAt: true,
+          endedAt: true,
+        },
+      });
+
+      for (const interval of intervals) {
+        const intervalEnd = interval.endedAt ?? validatedNow;
+        for (let index = 0; index < buckets.length; index += 1) {
+          const bucket = buckets[index];
+          const clippedStart =
+            interval.startedAt > bucket.startsAt
+              ? interval.startedAt
+              : bucket.startsAt;
+          const boundedIntervalEnd =
+            intervalEnd < effectiveEnd ? intervalEnd : effectiveEnd;
+          const clippedEnd =
+            boundedIntervalEnd < bucket.endsAtExclusive
+              ? boundedIntervalEnd
+              : bucket.endsAtExclusive;
+          const durationMilliseconds =
+            clippedEnd.getTime() - clippedStart.getTime();
+          if (durationMilliseconds <= 0) continue;
+          millisecondsByBucket[index] += durationMilliseconds;
+        }
+      }
+    }
+
+    return buckets.map((bucket, index) => {
+      return {
+        ...bucket,
+        studySeconds: Math.floor(millisecondsByBucket[index] / 1000),
+      };
+    });
+  }
+
   private validWindow(window: StudyDurationWindow): StudyDurationWindow {
     if (!window) {
       throw new BadRequestException('공부 시간 조회 기간이 올바르지 않습니다.');
@@ -178,6 +246,25 @@ export class StudyDurationAggregationService {
     }
 
     return { startsAt, endsAtExclusive };
+  }
+
+  private seoulDayBuckets(
+    window: StudyDurationWindow,
+  ): Array<Pick<StudyDurationBucket, 'startsAt' | 'endsAtExclusive'>> {
+    const buckets: Array<
+      Pick<StudyDurationBucket, 'startsAt' | 'endsAtExclusive'>
+    > = [];
+    let startsAt = window.startsAt;
+
+    while (startsAt < window.endsAtExclusive) {
+      const nextDay = addSeoulDays(startsAt, 1);
+      const endsAtExclusive =
+        nextDay < window.endsAtExclusive ? nextDay : window.endsAtExclusive;
+      buckets.push({ startsAt, endsAtExclusive });
+      startsAt = endsAtExclusive;
+    }
+
+    return buckets;
   }
 
   private validDate(value: Date): Date {

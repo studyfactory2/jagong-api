@@ -14,6 +14,27 @@ export class StudyStatisticsDto {
   currentMonth: StudyDurationTotalDto;
 }
 
+export class MonthlyStudyDayDto {
+  date: string;
+  studySeconds: number;
+}
+
+export class MonthlyStudyWeekDto {
+  startsOn: string;
+  endsOnInclusive: string;
+  studySeconds: number;
+}
+
+export class MonthlyStudyReportDto {
+  generatedAt: Date;
+  countedThroughAt: Date;
+  month: string;
+  window: StudyStatisticsWindowDto;
+  days: MonthlyStudyDayDto[];
+  weeks: MonthlyStudyWeekDto[];
+  monthStudySeconds: number;
+}
+
 export class StudyLeaderboardMemberDto {
   rank: number;
   userId: string;
