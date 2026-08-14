@@ -9,6 +9,10 @@ import { MemberStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { CamTokenInput } from '../../../libs/dto/cam-session/cam-session.input';
 import { CamTokenDto } from '../../../libs/dto/cam-session/cam-session';
+import {
+  LIVEKIT_WORKROOM_MODE_ATTRIBUTE,
+  WorkroomMode,
+} from '../../../libs/enums/workroom-mode.enum';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StudyRoomEntryService } from '../../study-room-entry/study-room-entry.service';
 
@@ -47,6 +51,7 @@ export class LiveKitTokenService {
     const isStaff = user.role === Role.STAFF;
     const isManager = isAdmin || isStaff;
     const isPreview = input.preview === true;
+    const workroomMode = input.workroomMode ?? WorkroomMode.LINE;
     let memberAccessTtlSeconds: number | null = null;
     let entryAccessTtlSeconds: number | null = null;
 
@@ -144,6 +149,7 @@ export class LiveKitTokenService {
           identity: string;
           name?: string;
           metadata?: string;
+          attributes?: Record<string, string>;
           ttl?: number | string;
         },
       ) => {
@@ -167,6 +173,10 @@ export class LiveKitTokenService {
         mode: isPreview ? 'preview' : 'workroom',
         userId: user.id,
       }),
+      attributes:
+        user.role === Role.MEMBER && !isPreview
+          ? { [LIVEKIT_WORKROOM_MODE_ATTRIBUTE]: workroomMode }
+          : undefined,
       ttl: tokenTtlSeconds,
     });
 

@@ -1,4 +1,5 @@
 import { StudyDurationTotalDto } from '../study-statistics/study-statistics';
+import { WorkroomMode } from '../../enums/workroom-mode.enum';
 
 export class CamSessionDto {
   id: string;
@@ -27,6 +28,10 @@ export class CamTokenDto {
   room: string;
   identity: string;
   canPublish: boolean;
+}
+
+export class WorkroomModeDto {
+  workroomMode: WorkroomMode;
 }
 
 export class CamRoomMemberDto {

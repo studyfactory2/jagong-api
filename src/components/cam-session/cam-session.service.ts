@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders } from 'http';
 import {
   CamTokenInput,
   GetSessionsInput,
+  UpdateWorkroomModeInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
 import {
@@ -10,6 +11,7 @@ import {
   CamSessionDto,
   CamTokenDto,
   CamWarningDto,
+  WorkroomModeDto,
 } from '../../libs/dto/cam-session/cam-session';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import { CamAlertService } from './services/cam-alert.service';
@@ -20,6 +22,7 @@ import { LiveKitWebhookService } from './services/livekit-webhook.service';
 import { LiveKitStudyResumeService } from './services/livekit-study-resume.service';
 import { MemberAccessRevocationService } from './services/member-access-revocation.service';
 import { LiveKitPreviewAccessService } from './services/livekit-preview-access.service';
+import { LiveKitWorkroomModeService } from './services/livekit-workroom-mode.service';
 
 @Injectable()
 export class CamSessionService {
@@ -32,6 +35,7 @@ export class CamSessionService {
     private readonly studyResume: LiveKitStudyResumeService,
     private readonly memberAccessRevocation: MemberAccessRevocationService,
     private readonly previewAccess: LiveKitPreviewAccessService,
+    private readonly workroomModes: LiveKitWorkroomModeService,
   ) {}
 
   public async handleLiveKitWebhook(
@@ -69,6 +73,13 @@ export class CamSessionService {
     input: CamTokenInput = {},
   ): Promise<CamTokenDto> {
     return await this.tokens.issueCamToken(userId, input);
+  }
+
+  public async updateWorkroomMode(
+    userId: string,
+    input: UpdateWorkroomModeInput,
+  ): Promise<WorkroomModeDto> {
+    return await this.workroomModes.updateWorkroomMode(userId, input);
   }
 
   public async getSessions(

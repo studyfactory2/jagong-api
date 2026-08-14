@@ -21,6 +21,7 @@ import {
   LeaveCamInput,
   CamTokenInput,
   GetSessionsInput,
+  UpdateWorkroomModeInput,
   WarnStudentInput,
 } from '../../libs/dto/cam-session/cam-session.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
@@ -50,6 +51,16 @@ export class CamSessionController {
   }
 
   // ════════════ USER (student) ════════════
+  @UseGuards(MembershipGuard)
+  @Post('workroom-mode')
+  public async updateWorkroomMode(
+    @AuthUser('userId') userId: string,
+    @Body() input: UpdateWorkroomModeInput,
+  ) {
+    console.log('POST: updateWorkroomMode');
+    return await this.camSessionService.updateWorkroomMode(userId, input);
+  }
+
   @UseGuards(MembershipGuard)
   @Get('room-members')
   public async getRoomMembers(@AuthUser('userId') userId: string) {

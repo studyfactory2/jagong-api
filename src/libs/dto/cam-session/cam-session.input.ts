@@ -8,7 +8,10 @@ import {
   IsUUID,
   MaxLength,
   IsBoolean,
+  IsDefined,
+  IsEnum,
 } from 'class-validator';
+import { WorkroomMode } from '../../enums/workroom-mode.enum';
 
 export class JoinCamInput {
   @IsOptional()
@@ -48,6 +51,20 @@ export class CamTokenInput {
   @IsOptional()
   @IsBoolean()
   preview?: boolean;
+
+  @IsOptional()
+  @IsEnum(WorkroomMode, {
+    message: '작업장 모드는 line 또는 group이어야 합니다.',
+  })
+  workroomMode?: WorkroomMode;
+}
+
+export class UpdateWorkroomModeInput {
+  @IsDefined({ message: '작업장 모드를 입력해 주세요.' })
+  @IsEnum(WorkroomMode, {
+    message: '작업장 모드는 line 또는 group이어야 합니다.',
+  })
+  workroomMode: WorkroomMode;
 }
 
 export class WarnStudentInput {

@@ -18,6 +18,7 @@ import { StudyRoomEntryModule } from '../study-room-entry/study-room-entry.modul
 import { VerifiedStudyResumeController } from './verified-study-resume.controller';
 import { LiveKitPreviewAccessService } from './services/livekit-preview-access.service';
 import { AttendanceModule } from '../attendance/attendance.module';
+import { LiveKitWorkroomModeService } from './services/livekit-workroom-mode.service';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { AttendanceModule } from '../attendance/attendance.module';
     LiveKitWebhookService,
     LiveKitStudyResumeService,
     LiveKitPreviewAccessService,
+    LiveKitWorkroomModeService,
     MemberAccessRevocationService,
   ],
   exports: [CamSessionService],
