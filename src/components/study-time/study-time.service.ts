@@ -22,6 +22,7 @@ import {
 import { type TimetableWindow } from '../timetable/domain/timetable-window';
 import { StudyScheduleStateService } from './services/study-schedule-state.service';
 import { StudyTimeAccessService } from './services/study-time-access.service';
+import { StudyTimeSessionClosureService } from './services/study-time-session-closure.service';
 import { StudyTimeStatusService } from './services/study-time-status.service';
 
 const SERIALIZABLE_ATTEMPTS = 3;
@@ -44,6 +45,7 @@ export class StudyTimeService {
     private readonly prisma: PrismaService,
     private readonly studyScheduleState: StudyScheduleStateService,
     private readonly studyTimeAccess: StudyTimeAccessService,
+    private readonly studyTimeSessionClosure: StudyTimeSessionClosureService,
     private readonly studyTimeStatus: StudyTimeStatusService,
   ) {}
 
@@ -1065,28 +1067,7 @@ export class StudyTimeService {
     intervalIds: string[],
     now: Date,
   ): Promise<void> {
-    if (intervalIds.length === 0) return;
-
-    const intervals = await tx.studyInterval.findMany({
-      where: { id: { in: intervalIds } },
-      select: { id: true, startedAt: true },
-    });
-    for (const interval of intervals) {
-      await tx.studyInterval.updateMany({
-        where: { id: interval.id, endedAt: null },
-        data: {
-          endedAt: interval.startedAt > now ? interval.startedAt : now,
-          openSessionKey: null,
-        },
-      });
-    }
-    await tx.studyInterval.updateMany({
-      where: {
-        id: { in: intervalIds },
-        openSessionKey: { not: null },
-      },
-      data: { openSessionKey: null },
-    });
+    await this.studyTimeSessionClosure.closeIntervals(tx, intervalIds, now);
   }
 
   private async closeOpenIntervalsForSession(
@@ -1094,16 +1075,9 @@ export class StudyTimeService {
     sessionId: string,
     now: Date,
   ): Promise<void> {
-    const intervals = await tx.studyInterval.findMany({
-      where: {
-        sessionId,
-        OR: [{ endedAt: null }, { openSessionKey: { not: null } }],
-      },
-      select: { id: true },
-    });
-    await this.closeIntervals(
+    await this.studyTimeSessionClosure.closeOpenIntervalsForSession(
       tx,
-      intervals.map((interval) => interval.id),
+      sessionId,
       now,
     );
   }
