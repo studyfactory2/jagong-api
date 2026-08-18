@@ -3,7 +3,6 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
 } from '@nestjs/common';
 import {
   Prisma,
@@ -22,11 +21,11 @@ import {
 import { type TimetableWindow } from '../timetable/domain/timetable-window';
 import { StudyScheduleStateService } from './services/study-schedule-state.service';
 import { StudyTimeAccessService } from './services/study-time-access.service';
+import { StudyTimeScheduleSyncService } from './services/study-time-schedule-sync.service';
 import { StudyTimeSessionClosureService } from './services/study-time-session-closure.service';
 import { StudyTimeStatusService } from './services/study-time-status.service';
 
 const SERIALIZABLE_ATTEMPTS = 3;
-const SCHEDULE_RECONCILIATION_CONCURRENCY = 5;
 
 type ActiveStudySession = Prisma.StudySessionGetPayload<{
   include: {
@@ -39,12 +38,12 @@ type ActiveStudyInterval = ActiveStudySession['intervals'][number];
 @Injectable()
 export class StudyTimeService {
   private readonly logger = new Logger(StudyTimeService.name);
-  private scheduleReconciliationRunning = false;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly studyScheduleState: StudyScheduleStateService,
     private readonly studyTimeAccess: StudyTimeAccessService,
+    private readonly studyTimeScheduleSync: StudyTimeScheduleSyncService,
     private readonly studyTimeSessionClosure: StudyTimeSessionClosureService,
     private readonly studyTimeStatus: StudyTimeStatusService,
   ) {}
@@ -716,113 +715,7 @@ export class StudyTimeService {
     slots: TimetableWindow[],
     occurredAt: Date = this.now(),
   ): Promise<void> {
-    if (this.scheduleReconciliationRunning) {
-      this.logger.warn('Skipping overlapping study schedule reconciliation.');
-      return;
-    }
-
-    this.scheduleReconciliationRunning = true;
-    const now = this.validTime(occurredAt);
-    try {
-      const sessions = await this.prisma.studySession.findMany({
-        where: {
-          endedAt: null,
-          openUserKey: { not: null },
-        },
-        select: { userId: true },
-        distinct: ['userId'],
-      });
-      for (
-        let offset = 0;
-        offset < sessions.length;
-        offset += SCHEDULE_RECONCILIATION_CONCURRENCY
-      ) {
-        const batch = sessions.slice(
-          offset,
-          offset + SCHEDULE_RECONCILIATION_CONCURRENCY,
-        );
-        const results = await Promise.allSettled(
-          batch.map((session) =>
-            this.reconcileScheduleForUser(session.userId, slots, now),
-          ),
-        );
-
-        results.forEach((result, index) => {
-          if (result.status === 'rejected') {
-            this.logger.error(
-              `Failed to reconcile active study state for ${batch[index].userId}`,
-              result.reason,
-            );
-          }
-        });
-      }
-    } finally {
-      this.scheduleReconciliationRunning = false;
-    }
-  }
-
-  private async reconcileScheduleForUser(
-    userId: string,
-    slots: TimetableWindow[],
-    occurredAt: Date,
-  ): Promise<StudyTimeStatusDto> {
-    const now = this.validTime(occurredAt);
-
-    return await this.runSerializable(async (tx) => {
-      const session = await this.findCurrentSession(tx, userId);
-      if (!session) return this.inactiveStatus();
-
-      let currentInterval = this.currentInterval(session);
-      if (
-        session.startedAt > now ||
-        (currentInterval && currentInterval.startedAt > now)
-      ) {
-        return this.toStatus(session, currentInterval);
-      }
-
-      try {
-        await this.getMember(tx, userId, now);
-      } catch (error) {
-        const membershipUnavailable =
-          error instanceof BadRequestException ||
-          error instanceof NotFoundException;
-        if (!membershipUnavailable) throw error;
-
-        const closure = await this.accessClosureTime(tx, session, now);
-        await this.closeSessions(
-          tx,
-          [session.id],
-          closure.endedAt,
-          StudySessionEndReason.ADMIN_CLOSED,
-          slots,
-        );
-        return await this.statusForCurrent(tx, userId);
-      }
-
-      if (!currentInterval) {
-        const initialState = defaultStudyStateAt(slots, now);
-        currentInterval = await tx.studyInterval.create({
-          data: {
-            sessionId: session.id,
-            userId,
-            state: initialState,
-            source: StudyTransitionSource.SCHEDULE,
-            startedAt: now,
-            openSessionKey: session.id,
-          },
-        });
-      }
-
-      currentInterval = await this.reconcileCurrentIntervalForSchedule(
-        tx,
-        session,
-        currentInterval,
-        slots,
-        now,
-      );
-
-      return this.toStatus(session, currentInterval);
-    });
+    await this.studyTimeScheduleSync.syncScheduleState(slots, occurredAt);
   }
 
   private async reconcileCurrentIntervalForSchedule(

@@ -5,6 +5,7 @@ import { StudyTimeService } from './study-time.service';
 import { StudyScheduleStateService } from './services/study-schedule-state.service';
 import { StudyTimeAccessService } from './services/study-time-access.service';
 import { StudyDurationAggregationService } from './services/study-duration-aggregation.service';
+import { StudyTimeScheduleSyncService } from './services/study-time-schedule-sync.service';
 import { StudyTimeSessionClosureService } from './services/study-time-session-closure.service';
 import { StudyTimeStatusService } from './services/study-time-status.service';
 
@@ -16,6 +17,7 @@ import { StudyTimeStatusService } from './services/study-time-status.service';
     StudyScheduleStateService,
     StudyTimeAccessService,
     StudyDurationAggregationService,
+    StudyTimeScheduleSyncService,
     StudyTimeSessionClosureService,
     StudyTimeStatusService,
   ],
