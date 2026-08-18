@@ -2,6 +2,7 @@ export type StudyRoomEntryAccessReason =
   | 'OPEN_WINDOW'
   | 'ADMIN_GRANTED'
   | 'ALREADY_IN_ROOM'
+  | 'ABSENT_ENTRY_ALLOWED'
   | 'STUDY_WINDOW_LOCKED'
   | 'TIMETABLE_UNAVAILABLE';
 

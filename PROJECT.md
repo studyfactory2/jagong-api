@@ -53,22 +53,22 @@ Supporting features: 휴가 신청 (월차/오전반차/오후반차), 1:1 상�
 
 ## 2. Tech stack
 
-| Layer               | Technology                             | Status / Notes                              |
-| ------------------- | -------------------------------------- | ------------------------------------------- |
-| Framework           | NestJS v11 + TypeScript                | `@nestjs/config@^4.0.0`                     |
-| Database            | PostgreSQL                             |                                             |
-| ORM                 | **Prisma v5.22.0**                     | NOT v7 — some features differ (see gotchas) |
-| Auth                | JWT in `Authorization: Bearer <token>` | no cookies                                  |
-| Passwords           | 4-digit PIN, bcrypt-hashed             | admin never knows it                        |
-| Real-time           | **Socket.IO** (`EventsGateway`)        | **built** — counts, 종, 공지/알림 push      |
-| Scheduling          | `@nestjs/schedule`                     | **built** — bell cron + membership cron     |
-| 알림톡 (예약확정)   | Kakao Alimtalk via **Solapi**          | **built, stub** (keys pending)              |
-| 결제 (PG)           | **토스페이먼츠**                       | **built, stub** (keys pending)              |
-| Storage (영수증)    | S3-compatible (Cloudflare R2 / NCP)    | **built, stub** (keys pending)              |
-| Video (study room)  | LiveKit                                | **built** — webhook-authoritative lifecycle |
-| Video (1:1 consult) | 3rd-party link (Google Meet/Zoom)      | manager pastes link                         |
-| Camera face tracking | MediaPipe.js (browser)               | visual effects only; no attendance alerts   |
-| Deploy              | VPS                                    | later                                       |
+| Layer                | Technology                             | Status / Notes                              |
+| -------------------- | -------------------------------------- | ------------------------------------------- |
+| Framework            | NestJS v11 + TypeScript                | `@nestjs/config@^4.0.0`                     |
+| Database             | PostgreSQL                             |                                             |
+| ORM                  | **Prisma v5.22.0**                     | NOT v7 — some features differ (see gotchas) |
+| Auth                 | JWT in `Authorization: Bearer <token>` | no cookies                                  |
+| Passwords            | 4-digit PIN, bcrypt-hashed             | admin never knows it                        |
+| Real-time            | **Socket.IO** (`EventsGateway`)        | **built** — counts, 종, 공지/알림 push      |
+| Scheduling           | `@nestjs/schedule`                     | **built** — bell cron + membership cron     |
+| 알림톡 (예약확정)    | Kakao Alimtalk via **Solapi**          | **built, stub** (keys pending)              |
+| 결제 (PG)            | **토스페이먼츠**                       | **built, stub** (keys pending)              |
+| Storage (영수증)     | S3-compatible (Cloudflare R2 / NCP)    | **built, stub** (keys pending)              |
+| Video (study room)   | LiveKit                                | **built** — webhook-authoritative lifecycle |
+| Video (1:1 consult)  | 3rd-party link (Google Meet/Zoom)      | manager pastes link                         |
+| Camera face tracking | MediaPipe.js (browser)                 | visual effects only; no attendance alerts   |
+| Deploy               | VPS                                    | later                                       |
 
 Other config facts: `reflect-metadata` at top of `main.ts`; tsconfig `"module": "nodenext"`;
 Prettier `semi: true, singleQuote: true`; `npm install --legacy-peer-deps` if peer-dep conflicts.
@@ -105,7 +105,7 @@ jagong-api/
 │       ├── auth/  users/ (+종설정)  attendance/  branch/  leave/
 │       ├── timetable/  consultation/  chat/  cam-sessions/
 │       ├── realtime/          # events.gateway.ts + bell.service.ts + realtime.module.ts (built)
-│       ├── study-room-entry/  # current-period admin entry grants + LiveKit enforcement
+│       ├── study-room-entry/  # current-period entry policy + LiveKit enforcement
 │       ├── notify/            # alimtalk.service.ts + notify.module.ts (알림톡)
 │       ├── notice/            # notice.{module,service,controller}.ts (공지/알림)
 │       ├── membership/        # membership.{module,service,controller}.ts + payment-gateway.service.ts + plans.ts
@@ -207,9 +207,9 @@ Full schema in `prisma/schema.prisma`.
 | **Attendance**                | Per-period presence               | `date @db.Date`, `slot`, `status`, `firstStudyAt?`, `lateSeconds?`, `markedBy?`, `@@unique([userId,date,slot])`                                 |
 | **LeaveRequest**              | 월차/반차 requests                | `date`, `leaveType`, `reason?`, `status`                                                                                                        |
 | **FixedLeave / SpecialLeave** | recurring / one-off leave (admin) | `slots Int[]` — SpecialLeave is the home for admin 외출/모의/스터디 (#5)                                                                        |
-| **CamSession**                | All-day work-room camera binding  | `joinedAt`, `leftAt?`, internal `alertCount`, LiveKit binding fields, `@@unique([userId,date,slot])`                                              |
+| **CamSession**                | All-day work-room camera binding  | `joinedAt`, `leftAt?`, internal `alertCount`, LiveKit binding fields, `@@unique([userId,date,slot])`                                            |
 | **CamAlert**                  | Internal LiveKit recovery state   | durable missing-camera observation; not exposed through public/admin alert APIs                                                                 |
-| **StudyRoomEntryGrant**       | Admin-authorized late entry       | exact member + branch + current timetable slot/window; expires at the window end                                                               |
+| **StudyRoomEntryGrant**       | Legacy late-entry grant           | retained for rollback compatibility; the current entry policy no longer creates grants                                                          |
 | **ChatMessage**               | Student↔manager (게시판 1:1 문의) | `content`, `status`, `replyId?`, `replyText?`                                                                                                   |
 | **Consultation**              | 입사상담예약 submissions          | `name`,`phone`,`consultType`,`status`,`agoraRoomId?`(meeting link), **+`age?`,`reason?`,`desiredDate?`,`timeSlot?`** _(new)_                    |
 | **Timetable**                 | The one global schedule           | `slot @unique`, `label`, `startTime`, `endTime`, `duration`, `isBreak`, `messages String[]`                                                     |
@@ -297,11 +297,10 @@ uses PRESENT/LATE/ABSENT/EXCUSED; one global timetable remains authoritative.
 
 ```
 🔵 GET  /api/study-room-entry/me                    current-window entry access
-🔴 POST /api/study-room-entry/members/:id/grant    ADMIN grants the current study window
 ```
 
 > Entry is backend-authoritative at LiveKit token, webhook, and reconciliation boundaries.
-> A grant never backdates study time; camera publication remains the study-session authority.
+> Late entry never backdates study time; camera publication remains the study-session authority.
 
 ### Notice (공지/알림) — `/api/notices` ✅ NEW
 
@@ -344,16 +343,18 @@ uses PRESENT/LATE/ABSENT/EXCUSED; one global timetable remains authoritative.
 
 These are 대표님-decided — build to them:
 
-- **Attendance auto-recorded**; manager edits. During a regular study period, a member's first
-  verified-camera entry is open from the period start through clock minute 15 (for example,
-  `09:00:00–09:15:59`); exactly minute 16 starts the locked-entry window. A member verified
-  inside that window may re-enter during the same period. The first verified study time is kept:
-  clock minute 0 (`<60s`) is PRESENT and minute 1 onward is LATE with exact `lateSeconds`.
+- **Attendance auto-recorded**; manager edits. Entry remains available throughout a regular
+  study period. The first verified study time is kept: clock minute 0 (`<60s`) is PRESENT,
+  minutes 1–15 (`60–959s`) are LATE, and minute 16 onward (`>=960s`) is ABSENT while preserving
+  `firstStudyAt` and exact `lateSeconds`. A member verified before minute 16 may re-enter during
+  the same period without changing that original result. Late entry still records real study
+  duration from the verified entry time.
   Re-entry keeps the earliest still-verified STUDY fact; camera reconciliation may correct or
   retract a provisional automatic fact. A manager correction (`markedBy`) remains the official
   status. When a regular period ends, the server finalizes the row: verified STUDY remains
-  PRESENT/LATE, approved leave coverage becomes EXCUSED, and an otherwise eligible member is
-  ABSENT. FULL leave covers all seven work periods, MORNING covers displayed periods 1–2, and
+  PRESENT/LATE/late-entry ABSENT, approved leave coverage becomes EXCUSED, and an otherwise
+  eligible member is ABSENT. Approved coverage also prevents a voluntary late entry from being
+  worsened to ABSENT. FULL leave covers all seven work periods, MORNING covers displayed periods 1–2, and
   AFTERNOON covers periods 3–7; active fixed/special leave covers its explicit timetable slots.
   Monday through Sunday and public holidays all follow the same attendance timetable. A manager
   may explicitly mark an approved rest as EXCUSED (`기타/사유`). Same-day leave changes reconcile
@@ -365,8 +366,8 @@ These are 대표님-decided — build to them:
   processed per scheduler tick. If this release is rolled back after that checkpoint is created,
   remove only the `regular-attendance-v1` cursor row before redeploying the feature; otherwise the
   later deployment intentionally resumes the old cursor.
-  ADMIN can grant one exact member entry after the cutoff; the grant expires at
-  that window's end. Scheduled breaks and Seoul
+  No separate admin entry grant is required after the cutoff; regular-period entry remains open
+  and attendance follows the arrival policy above. Scheduled breaks and Seoul
   22:00–09:00 (`[22:00, 09:00)`) are free-entry windows; exactly 09:00 resumes normal timetable
   entry rules.
   Camera loss is handled internally by LiveKit reconciliation; there is no automatic
@@ -486,7 +487,7 @@ Branches: `master`(prod) · `dev`(integration) · `john`(working). Repo: github.
 
 Auth · Users (+**종설정/UserPref**) · Attendance · Branch · Leave · Timetable ·
 **Consultation (expanded + availability + 알림톡)** · Chat · CamSession ·
-**Study-room entry grants** ·
+**Study-room entry policy** ·
 **Realtime (Socket.IO gateway + bell cron)** · **알림톡 (NotifyModule, stub)** ·
 **공지/알림 (NoticeModule)** · **멤버십/결제/영수증 (MembershipModule + StorageModule, stub)**.
 

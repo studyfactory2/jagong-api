@@ -1,15 +1,12 @@
 import {
-  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MemberStatus, Role, StudyIntervalState } from '@prisma/client';
+import { Role, StudyIntervalState } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
-import {
-  StudyRoomEntryAccessDto,
-  StudyRoomEntryGrantDto,
-} from '../../libs/dto/study-room-entry/study-room-entry';
+import { LATE_ATTENDANCE_LIMIT_SECONDS } from '../attendance/domain/attendance-arrival-policy';
+import { StudyRoomEntryAccessDto } from '../../libs/dto/study-room-entry/study-room-entry';
 import {
   addSeoulDays,
   minuteInSeoul,
@@ -21,14 +18,13 @@ import {
   timetableTimeToMinute,
   type TimetableWindow,
 } from '../timetable/domain/timetable-window';
-import { EventsGateway } from '../realtime/events.gateway';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 const GUARANTEED_OPEN_START_MINUTE = 22 * 60;
 const GUARANTEED_OPEN_END_MINUTE = 9 * 60;
 // A period that starts at 09:00 accepts a first verified camera through
-// 09:15:59. Exactly 09:16:00 starts the locked-entry window.
-const REGULAR_ENTRY_WINDOW_MINUTES = 16;
+// 09:15:59. From 09:16:00, entry remains open but attendance is ABSENT.
+const REGULAR_ENTRY_WINDOW_MINUTES = LATE_ATTENDANCE_LIMIT_SECONDS / 60;
 
 type TimetableContext = {
   window: TimetableWindow | null;
@@ -39,10 +35,7 @@ type TimetableContext = {
 
 @Injectable()
 export class StudyRoomEntryService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly events: EventsGateway,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   public async getMyAccess(userId: string): Promise<StudyRoomEntryAccessDto> {
     const member = await this.prisma.user.findUnique({
@@ -92,64 +85,44 @@ export class StudyRoomEntryService {
       });
     }
 
-    const grant = await this.prisma.studyRoomEntryGrant.findFirst({
+    // A session admitted before the cutoff keeps its original attendance fact
+    // when the member reconnects later in the same period.
+    const admittedSession = await this.prisma.studySession.findFirst({
       where: {
         userId,
         branchId,
-        slot: context.window.slot,
-        windowStartedAt: context.startedAt,
-        createdAt: { lte: referenceAt },
-        expiresAt: { gt: referenceAt },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!grant) {
-      // A session started inside the gate proves LiveKit verified the camera,
-      // even if it ended immediately. A session from before this period must
-      // additionally have STUDY overlap, so a stale SYSTEM-break session
-      // cannot authorize a first entry after the cutoff.
-      const admittedSession = await this.prisma.studySession.findFirst({
-        where: {
-          userId,
-          branchId,
-          startedAt: { lt: entryCutoff },
-          AND: [
-            {
-              OR: [{ endedAt: null }, { endedAt: { gt: context.startedAt } }],
-            },
-            {
-              OR: [
-                { startedAt: { gte: context.startedAt } },
-                {
-                  intervals: {
-                    some: {
-                      state: StudyIntervalState.STUDY,
-                      startedAt: { lt: entryCutoff },
-                      OR: [
-                        { endedAt: null },
-                        { endedAt: { gte: context.startedAt } },
-                      ],
-                    },
+        startedAt: { lt: entryCutoff },
+        AND: [
+          {
+            OR: [{ endedAt: null }, { endedAt: { gt: context.startedAt } }],
+          },
+          {
+            OR: [
+              { startedAt: { gte: context.startedAt } },
+              {
+                intervals: {
+                  some: {
+                    state: StudyIntervalState.STUDY,
+                    startedAt: { lt: entryCutoff },
+                    OR: [
+                      { endedAt: null },
+                      { endedAt: { gte: context.startedAt } },
+                    ],
                   },
                 },
-              ],
-            },
-          ],
-        },
-        select: { id: true },
-        orderBy: { startedAt: 'asc' },
-      });
-      if (admittedSession) {
-        return this.accessDecision(true, 'ALREADY_IN_ROOM', context);
-      }
-
-      return this.accessDecision(false, 'STUDY_WINDOW_LOCKED', context);
+              },
+            ],
+          },
+        ],
+      },
+      select: { id: true },
+      orderBy: { startedAt: 'asc' },
+    });
+    if (admittedSession) {
+      return this.accessDecision(true, 'ALREADY_IN_ROOM', context);
     }
 
-    return {
-      ...this.accessDecision(true, 'ADMIN_GRANTED', context),
-      grantId: grant.id,
-    };
+    return this.accessDecision(true, 'ABSENT_ENTRY_ALLOWED', context);
   }
 
   public async getLiveKitAccess(
@@ -208,110 +181,10 @@ export class StudyRoomEntryService {
       throw new ForbiddenException(
         access.reason === 'TIMETABLE_UNAVAILABLE'
           ? '시간표를 확인할 수 없어 작업장에 입장할 수 없습니다.'
-          : '교시가 시작되어 관리자 입장 허가가 필요합니다.',
+          : '현재 작업장에 입장할 수 없습니다.',
       );
     }
     return access;
-  }
-
-  public async grantCurrentStudyWindow(
-    userId: string,
-    grantedById: string,
-    referenceAt: Date = new Date(),
-  ): Promise<StudyRoomEntryGrantDto> {
-    if (this.guaranteedOpenEntryContext(referenceAt)) {
-      throw new BadRequestException(
-        '자유 입장 시간에는 관리자 입장 허가가 필요하지 않습니다.',
-      );
-    }
-
-    const context = await this.currentTimetableContext(referenceAt);
-    if (
-      context.overlapping ||
-      !isStudyTimetableWindow(context.window) ||
-      !context.startedAt ||
-      !context.endsAt
-    ) {
-      throw new BadRequestException(
-        '진행 중인 공부 교시에만 입장을 허가할 수 있습니다.',
-      );
-    }
-
-    const member = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        role: true,
-        branchId: true,
-        isActive: true,
-        memberStatus: true,
-        startDate: true,
-        membershipEnd: true,
-      },
-    });
-    if (!member || member.role !== Role.MEMBER) {
-      throw new NotFoundException('회원을 찾을 수 없습니다.');
-    }
-    if (
-      !member.isActive ||
-      member.memberStatus !== MemberStatus.ACTIVE ||
-      !member.branchId
-    ) {
-      throw new BadRequestException(
-        '활성 회원에게만 입장을 허가할 수 있습니다.',
-      );
-    }
-
-    const startDate = member.startDate
-      ? startOfSeoulDay(member.startDate)
-      : null;
-    const membershipEnd = member.membershipEnd
-      ? startOfSeoulDay(member.membershipEnd)
-      : null;
-    if (
-      !startDate ||
-      startDate > referenceAt ||
-      !membershipEnd ||
-      membershipEnd <= referenceAt
-    ) {
-      throw new BadRequestException(
-        '이용권이 유효한 회원에게만 입장을 허가할 수 있습니다.',
-      );
-    }
-
-    const grant = await this.prisma.studyRoomEntryGrant.upsert({
-      where: {
-        userId_slot_windowStartedAt: {
-          userId: member.id,
-          slot: context.window.slot,
-          windowStartedAt: context.startedAt,
-        },
-      },
-      create: {
-        userId: member.id,
-        branchId: member.branchId,
-        slot: context.window.slot,
-        windowStartedAt: context.startedAt,
-        expiresAt: context.endsAt,
-        grantedById,
-      },
-      update: {
-        branchId: member.branchId,
-        expiresAt: context.endsAt,
-        grantedById,
-      },
-    });
-
-    this.events.emitToUser(member.id, 'study-room:entry-access-changed', {
-      canEnter: true,
-      reason: 'ADMIN_GRANTED',
-      slot: grant.slot,
-      windowStartedAt: grant.windowStartedAt,
-      windowEndsAt: grant.expiresAt,
-      grantId: grant.id,
-    });
-
-    return grant;
   }
 
   private guaranteedOpenEntryContext(

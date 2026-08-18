@@ -27,8 +27,8 @@ import {
   timetableTimeToMinute,
   type TimetableWindow,
 } from '../../timetable/domain/timetable-window';
+import { classifyVerifiedAttendanceArrival } from '../domain/attendance-arrival-policy';
 
-const ON_TIME_GRACE_SECONDS = 60;
 // This is a background safety net; leave pool headroom for camera webhooks and
 // the authoritative study-state reconciliation running elsewhere.
 const ACTIVE_ATTENDANCE_SYNC_CONCURRENCY = 2;
@@ -503,10 +503,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
           (verifiedAt.getTime() - period.bounds.startedAt.getTime()) / 1000,
         ),
       );
-      const status =
-        lateSeconds < ON_TIME_GRACE_SECONDS
-          ? AttendanceStatus.PRESENT
-          : AttendanceStatus.LATE;
+      const classifiedStatus = classifyVerifiedAttendanceArrival(lateSeconds);
 
       if (existing?.markedBy) {
         if (
@@ -521,6 +518,20 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
         return;
       }
 
+      const coverage =
+        classifiedStatus === AttendanceStatus.ABSENT
+          ? await this.approvedLeaveCoverageInTransaction(
+              tx,
+              userId,
+              date,
+              period.window.slot,
+              workWindows,
+            )
+          : null;
+      const status = coverage ? AttendanceStatus.EXCUSED : classifiedStatus;
+      const reasonType = coverage?.reasonType ?? null;
+      const reason = coverage?.reason ?? null;
+
       if (!existing) {
         const created = await tx.attendance.createMany({
           data: [
@@ -531,6 +542,8 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
               status,
               firstStudyAt: verifiedAt,
               lateSeconds,
+              reasonType,
+              reason,
             },
           ],
           skipDuplicates: true,
@@ -544,8 +557,8 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
           status,
           firstStudyAt: verifiedAt,
           lateSeconds,
-          reasonType: null,
-          reason: null,
+          reasonType,
+          reason,
         },
       });
       return;
@@ -679,29 +692,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
               (firstStudyAt.getTime() - bounds.startedAt.getTime()) / 1000,
             ),
           );
-    const status =
-      lateSeconds < ON_TIME_GRACE_SECONDS
-        ? AttendanceStatus.PRESENT
-        : AttendanceStatus.LATE;
-
-    if (!existing) {
-      // createMany(skipDuplicates) prevents an attendance-key race from being
-      // mistaken for the camera track P2002 handled by the outer transaction.
-      const created = await tx.attendance.createMany({
-        data: [
-          {
-            userId,
-            date,
-            slot: window.slot,
-            status,
-            firstStudyAt,
-            lateSeconds,
-          },
-        ],
-        skipDuplicates: true,
-      });
-      if (created.count > 0) return;
-    }
+    const classifiedStatus = classifyVerifiedAttendanceArrival(lateSeconds);
 
     if (existing?.markedBy) {
       if (!sameVerifiedFact || existing.lateSeconds !== lateSeconds) {
@@ -715,13 +706,48 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
       return;
     }
 
+    const coverage =
+      classifiedStatus === AttendanceStatus.ABSENT
+        ? await this.approvedLeaveCoverageInTransaction(
+            tx,
+            userId,
+            date,
+            window.slot,
+            timetable.filter(isStudyTimetableWindow),
+          )
+        : null;
+    const status = coverage ? AttendanceStatus.EXCUSED : classifiedStatus;
+    const reasonType = coverage?.reasonType ?? null;
+    const reason = coverage?.reason ?? null;
+
+    if (!existing) {
+      // createMany(skipDuplicates) prevents an attendance-key race from being
+      // mistaken for the camera track P2002 handled by the outer transaction.
+      const created = await tx.attendance.createMany({
+        data: [
+          {
+            userId,
+            date,
+            slot: window.slot,
+            status,
+            firstStudyAt,
+            lateSeconds,
+            reasonType,
+            reason,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      if (created.count > 0) return;
+    }
+
     if (
       !existing ||
       !sameVerifiedFact ||
       existing.lateSeconds !== lateSeconds ||
       existing.status !== status ||
-      existing.reasonType !== null ||
-      existing.reason !== null
+      existing.reasonType !== reasonType ||
+      existing.reason !== reason
     ) {
       // The markedBy predicate also protects a manager correction racing this
       // automatic sync inside another serializable transaction.
@@ -731,8 +757,8 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
           status,
           firstStudyAt,
           lateSeconds,
-          reasonType: null,
-          reason: null,
+          reasonType,
+          reason,
         },
       });
     }
