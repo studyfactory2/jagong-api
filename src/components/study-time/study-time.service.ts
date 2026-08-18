@@ -20,6 +20,7 @@ import {
   studyScheduleBoundariesBetween,
 } from './domain/study-schedule-policy';
 import { type TimetableWindow } from '../timetable/domain/timetable-window';
+import { StudyScheduleStateService } from './services/study-schedule-state.service';
 import { StudyTimeAccessService } from './services/study-time-access.service';
 import { StudyTimeStatusService } from './services/study-time-status.service';
 
@@ -41,6 +42,7 @@ export class StudyTimeService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly studyScheduleState: StudyScheduleStateService,
     private readonly studyTimeAccess: StudyTimeAccessService,
     private readonly studyTimeStatus: StudyTimeStatusService,
   ) {}
@@ -828,110 +830,13 @@ export class StudyTimeService {
     slots: TimetableWindow[],
     now: Date,
   ): Promise<ActiveStudyInterval> {
-    let currentInterval = interval;
-    if (
-      currentInterval.state === StudyIntervalState.BREAK &&
-      currentInterval.source === StudyTransitionSource.SYSTEM
-    ) {
-      return currentInterval;
-    }
-
-    const stateAtIntervalStart = defaultStudyStateAt(
+    return await this.studyScheduleState.reconcileCurrentIntervalForSchedule(
+      tx,
+      session,
+      interval,
       slots,
-      currentInterval.startedAt,
-    );
-    const isLegacyDefaultInterval =
-      currentInterval.source === StudyTransitionSource.ROOM ||
-      (currentInterval.source === StudyTransitionSource.SCHEDULE &&
-        currentInterval.state !== stateAtIntervalStart);
-    if (isLegacyDefaultInterval) {
-      return await this.replaceCurrentInterval(
-        tx,
-        session,
-        currentInterval,
-        defaultStudyStateAt(slots, now),
-        StudyTransitionSource.SCHEDULE,
-        now,
-      );
-    }
-
-    const invalidMemberStudy =
-      currentInterval.state === StudyIntervalState.STUDY &&
-      currentInterval.source === StudyTransitionSource.MEMBER &&
-      !canMemberStartStudyAt(slots, currentInterval.startedAt);
-    if (invalidMemberStudy) {
-      return await this.replaceCurrentInterval(
-        tx,
-        session,
-        currentInterval,
-        defaultStudyStateAt(slots, now),
-        StudyTransitionSource.SCHEDULE,
-        now,
-      );
-    }
-
-    const boundaries = studyScheduleBoundariesBetween(
-      slots,
-      currentInterval.startedAt,
       now,
     );
-    for (const boundary of boundaries) {
-      if (
-        currentInterval.state === StudyIntervalState.BREAK &&
-        currentInterval.source === StudyTransitionSource.SYSTEM
-      ) {
-        return currentInterval;
-      }
-
-      if (currentInterval.source === StudyTransitionSource.MEMBER) {
-        if (currentInterval.state === StudyIntervalState.BREAK) {
-          if (!boundary.startsStudyWindow) continue;
-
-          currentInterval = await this.replaceCurrentInterval(
-            tx,
-            session,
-            currentInterval,
-            StudyIntervalState.STUDY,
-            StudyTransitionSource.SCHEDULE,
-            boundary.at,
-          );
-          continue;
-        }
-
-        if (
-          canMemberStartStudyAt(slots, boundary.at) &&
-          isSameMemberStudyWindow(slots, currentInterval.startedAt, boundary.at)
-        ) {
-          continue;
-        }
-
-        currentInterval = await this.replaceCurrentInterval(
-          tx,
-          session,
-          currentInterval,
-          boundary.state,
-          StudyTransitionSource.SCHEDULE,
-          boundary.at,
-        );
-        continue;
-      }
-
-      if (
-        currentInterval.state !== boundary.state ||
-        currentInterval.source !== StudyTransitionSource.SCHEDULE
-      ) {
-        currentInterval = await this.replaceCurrentInterval(
-          tx,
-          session,
-          currentInterval,
-          boundary.state,
-          StudyTransitionSource.SCHEDULE,
-          boundary.at,
-        );
-      }
-    }
-
-    return currentInterval;
   }
 
   private async transition(
@@ -1030,40 +935,6 @@ export class StudyTimeService {
     now: Date,
   ): Promise<{ endedAt: Date; membershipEnded: boolean }> {
     return await this.studyTimeAccess.accessClosureTime(tx, session, now);
-  }
-
-  private async replaceCurrentInterval(
-    tx: Prisma.TransactionClient,
-    session: ActiveStudySession,
-    currentInterval: ActiveStudyInterval,
-    nextState: StudyIntervalState,
-    source: StudyTransitionSource,
-    startedAt: Date,
-  ): Promise<ActiveStudyInterval> {
-    if (startedAt < currentInterval.startedAt) return currentInterval;
-
-    await tx.studyInterval.updateMany({
-      where: {
-        id: currentInterval.id,
-        endedAt: null,
-        openSessionKey: session.id,
-      },
-      data: {
-        endedAt: startedAt,
-        openSessionKey: null,
-      },
-    });
-
-    return await tx.studyInterval.create({
-      data: {
-        sessionId: session.id,
-        userId: session.userId,
-        state: nextState,
-        source,
-        startedAt,
-        openSessionKey: session.id,
-      },
-    });
   }
 
   private async findCurrentSession(
@@ -1414,19 +1285,7 @@ export class StudyTimeService {
     state: StudyIntervalState;
     source: StudyTransitionSource;
   }> {
-    const slots = await tx.timetable.findMany({
-      select: {
-        slot: true,
-        startTime: true,
-        endTime: true,
-        isBreak: true,
-      },
-    });
-
-    return {
-      state: defaultStudyStateAt(slots, now),
-      source: StudyTransitionSource.SCHEDULE,
-    };
+    return await this.studyScheduleState.initialScheduleState(tx, now);
   }
 
   private toStatus(
