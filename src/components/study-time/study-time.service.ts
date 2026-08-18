@@ -1089,52 +1089,13 @@ export class StudyTimeService {
     reason: StudySessionEndReason,
     slots?: TimetableWindow[],
   ): Promise<void> {
-    if (sessionIds.length === 0) return;
-
-    await this.reconcileOpenSessionsThrough(tx, sessionIds, now, slots);
-
-    const intervals = await tx.studyInterval.findMany({
-      where: {
-        sessionId: { in: sessionIds },
-        OR: [{ endedAt: null }, { openSessionKey: { not: null } }],
-      },
-      select: { id: true, sessionId: true, startedAt: true },
-    });
-    await this.closeIntervals(
+    await this.studyTimeSessionClosure.closeSessions(
       tx,
-      intervals.map((interval) => interval.id),
+      sessionIds,
       now,
+      reason,
+      slots,
     );
-
-    const sessions = await tx.studySession.findMany({
-      where: { id: { in: sessionIds } },
-      select: { id: true, startedAt: true },
-    });
-    for (const session of sessions) {
-      const latestIntervalStart = intervals
-        .filter((interval) => interval.sessionId === session.id)
-        .reduce(
-          (latest, interval) =>
-            interval.startedAt > latest ? interval.startedAt : latest,
-          session.startedAt,
-        );
-      const endedAt = latestIntervalStart > now ? latestIntervalStart : now;
-      await tx.studySession.updateMany({
-        where: { id: session.id, endedAt: null },
-        data: {
-          endedAt,
-          endReason: reason,
-          openUserKey: null,
-        },
-      });
-    }
-    await tx.studySession.updateMany({
-      where: {
-        id: { in: sessionIds },
-        openUserKey: { not: null },
-      },
-      data: { openUserKey: null },
-    });
   }
 
   private async closeSessionAtCameraEnd(
@@ -1143,53 +1104,12 @@ export class StudyTimeService {
     occurredAt: Date,
     reason: StudySessionEndReason,
   ): Promise<void> {
-    const endedAt =
-      occurredAt < session.startedAt ? session.startedAt : occurredAt;
-    await this.reconcileOpenSessionsThrough(tx, [session.id], endedAt);
-
-    const intervals = await tx.studyInterval.findMany({
-      where: {
-        sessionId: session.id,
-        OR: [
-          { endedAt: null },
-          { endedAt: { gt: endedAt } },
-          { startedAt: { gt: endedAt } },
-          { openSessionKey: { not: null } },
-        ],
-      },
-      select: {
-        id: true,
-        startedAt: true,
-        endedAt: true,
-      },
-    });
-
-    for (const interval of intervals) {
-      const startsAfterCameraEnd = interval.startedAt > endedAt;
-      const extendsAfterCameraEnd =
-        !interval.endedAt || interval.endedAt > endedAt;
-
-      await tx.studyInterval.update({
-        where: { id: interval.id },
-        data: {
-          ...(startsAfterCameraEnd ? { startedAt: endedAt } : {}),
-          ...(startsAfterCameraEnd || extendsAfterCameraEnd ? { endedAt } : {}),
-          openSessionKey: null,
-        },
-      });
-    }
-
-    await tx.studySession.updateMany({
-      where: {
-        id: session.id,
-        endedAt: null,
-      },
-      data: {
-        endedAt,
-        endReason: reason,
-        openUserKey: null,
-      },
-    });
+    await this.studyTimeSessionClosure.closeSessionAtCameraEnd(
+      tx,
+      session,
+      occurredAt,
+      reason,
+    );
   }
 
   private async reconcileOpenSessionsThrough(
@@ -1198,58 +1118,12 @@ export class StudyTimeService {
     occurredAt: Date,
     slots?: TimetableWindow[],
   ): Promise<void> {
-    if (sessionIds.length === 0) return;
-
-    const sessions = await tx.studySession.findMany({
-      where: {
-        id: { in: sessionIds },
-        endedAt: null,
-        openUserKey: { not: null },
-      },
-      include: {
-        intervals: {
-          where: {
-            endedAt: null,
-            openSessionKey: { not: null },
-          },
-          orderBy: { startedAt: 'desc' },
-        },
-      },
-    });
-    const candidates = sessions.flatMap((session) => {
-      if (
-        session.openUserKey !== session.userId ||
-        session.startedAt > occurredAt
-      ) {
-        return [];
-      }
-
-      const interval = this.currentInterval(session);
-      return interval && interval.startedAt <= occurredAt
-        ? [{ session, interval }]
-        : [];
-    });
-    if (candidates.length === 0) return;
-
-    const timetable =
-      slots ??
-      (await tx.timetable.findMany({
-        select: {
-          slot: true,
-          startTime: true,
-          endTime: true,
-          isBreak: true,
-        },
-      }));
-    for (const candidate of candidates) {
-      await this.reconcileCurrentIntervalForSchedule(
-        tx,
-        candidate.session,
-        candidate.interval,
-        timetable,
-        occurredAt,
-      );
-    }
+    await this.studyTimeSessionClosure.reconcileOpenSessionsThrough(
+      tx,
+      sessionIds,
+      occurredAt,
+      slots,
+    );
   }
 
   private async initialScheduleState(
