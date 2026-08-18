@@ -23,6 +23,7 @@ import {
   studyScheduleBoundariesBetween,
 } from './domain/study-schedule-policy';
 import { type TimetableWindow } from '../timetable/domain/timetable-window';
+import { StudyTimeStatusService } from './services/study-time-status.service';
 
 const SERIALIZABLE_ATTEMPTS = 3;
 const SCHEDULE_RECONCILIATION_CONCURRENCY = 5;
@@ -40,25 +41,13 @@ export class StudyTimeService {
   private readonly logger = new Logger(StudyTimeService.name);
   private scheduleReconciliationRunning = false;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly studyTimeStatus: StudyTimeStatusService,
+  ) {}
 
   public async getStatus(userId: string): Promise<StudyTimeStatusDto> {
-    const session = await this.prisma.studySession.findUnique({
-      where: { openUserKey: userId },
-      include: {
-        intervals: {
-          where: {
-            endedAt: null,
-            openSessionKey: { not: null },
-          },
-          orderBy: { startedAt: 'desc' },
-        },
-      },
-    });
-
-    return session && !session.endedAt
-      ? this.toStatus(session)
-      : this.inactiveStatus();
+    return await this.studyTimeStatus.getStatus(userId);
   }
 
   public async startForCamera(
@@ -1171,8 +1160,7 @@ export class StudyTimeService {
     tx: Prisma.TransactionClient,
     userId: string,
   ): Promise<StudyTimeStatusDto> {
-    const current = await this.findCurrentSession(tx, userId);
-    return current ? this.toStatus(current) : this.inactiveStatus();
+    return await this.studyTimeStatus.getStatusInTransaction(tx, userId);
   }
 
   private currentInterval(session: ActiveStudySession) {
@@ -1521,33 +1509,11 @@ export class StudyTimeService {
       startedAt: Date;
     },
   ): StudyTimeStatusDto {
-    const currentInterval =
-      interval ??
-      ('intervals' in session
-        ? session.intervals.find(
-            (candidate) =>
-              !candidate.endedAt && candidate.openSessionKey === session.id,
-          )
-        : undefined);
-    return {
-      active: true,
-      sessionId: session.id,
-      state: currentInterval?.state ?? null,
-      source: currentInterval?.source ?? null,
-      sessionStartedAt: session.startedAt,
-      stateStartedAt: currentInterval?.startedAt ?? null,
-    };
+    return this.studyTimeStatus.toStatus(session, interval);
   }
 
   private inactiveStatus(): StudyTimeStatusDto {
-    return {
-      active: false,
-      sessionId: null,
-      state: null,
-      source: null,
-      sessionStartedAt: null,
-      stateStartedAt: null,
-    };
+    return this.studyTimeStatus.inactiveStatus();
   }
 
   private now(): Date {
