@@ -6,16 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  MemberStatus,
   Prisma,
-  Role,
   StudyIntervalState,
   StudySessionEndReason,
   StudyTransitionSource,
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { StudyTimeStatusDto } from '../../libs/dto/study-time/study-time';
-import { startOfSeoulDay } from '../../libs/seoul-time';
 import {
   canMemberStartStudyAt,
   defaultStudyStateAt,
@@ -23,6 +20,7 @@ import {
   studyScheduleBoundariesBetween,
 } from './domain/study-schedule-policy';
 import { type TimetableWindow } from '../timetable/domain/timetable-window';
+import { StudyTimeAccessService } from './services/study-time-access.service';
 import { StudyTimeStatusService } from './services/study-time-status.service';
 
 const SERIALIZABLE_ATTEMPTS = 3;
@@ -43,6 +41,7 @@ export class StudyTimeService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly studyTimeAccess: StudyTimeAccessService,
     private readonly studyTimeStatus: StudyTimeStatusService,
   ) {}
 
@@ -1022,46 +1021,7 @@ export class StudyTimeService {
     userId: string,
     now: Date,
   ) {
-    const member = await tx.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        branchId: true,
-        isActive: true,
-        memberStatus: true,
-        role: true,
-        startDate: true,
-        membershipEnd: true,
-      },
-    });
-    if (!member) throw new NotFoundException('사용자를 찾을 수 없습니다.');
-    if (!member.isActive || member.role !== Role.MEMBER) {
-      throw new BadRequestException(
-        '활성 회원만 공부시간을 기록할 수 있습니다.',
-      );
-    }
-    if (member.memberStatus !== MemberStatus.ACTIVE) {
-      throw new BadRequestException(
-        '차단된 회원은 공부시간을 기록할 수 없습니다.',
-      );
-    }
-    const startDate = member.startDate
-      ? startOfSeoulDay(member.startDate)
-      : null;
-    const membershipEnd = member.membershipEnd
-      ? startOfSeoulDay(member.membershipEnd)
-      : null;
-    if (!startDate || startDate > now) {
-      throw new BadRequestException(
-        '이용 시작일부터 공부시간을 기록할 수 있습니다.',
-      );
-    }
-    if (!membershipEnd || membershipEnd <= now) {
-      throw new BadRequestException(
-        '이용권 기간에만 공부시간을 기록할 수 있습니다.',
-      );
-    }
-    return member;
+    return await this.studyTimeAccess.getMember(tx, userId, now);
   }
 
   private async accessClosureTime(
@@ -1069,37 +1029,7 @@ export class StudyTimeService {
     session: ActiveStudySession,
     now: Date,
   ): Promise<{ endedAt: Date; membershipEnded: boolean }> {
-    const user = await tx.user.findUnique({
-      where: { id: session.userId },
-      select: { membershipEnd: true },
-    });
-    const membershipEnd = user?.membershipEnd
-      ? startOfSeoulDay(user.membershipEnd)
-      : null;
-
-    if (!membershipEnd || membershipEnd > now) {
-      return { endedAt: now, membershipEnded: false };
-    }
-
-    const latestStart = session.intervals
-      .filter(
-        (interval) =>
-          !interval.endedAt && interval.openSessionKey === session.id,
-      )
-      .reduce(
-        (latest, interval) =>
-          interval.startedAt > latest ? interval.startedAt : latest,
-        session.startedAt,
-      );
-    return {
-      endedAt: new Date(
-        Math.min(
-          now.getTime(),
-          Math.max(membershipEnd.getTime(), latestStart.getTime()),
-        ),
-      ),
-      membershipEnded: true,
-    };
+    return await this.studyTimeAccess.accessClosureTime(tx, session, now);
   }
 
   private async replaceCurrentInterval(

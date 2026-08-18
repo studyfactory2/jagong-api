@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { StudyTimeController } from './study-time.controller';
 import { StudyTimeService } from './study-time.service';
+import { StudyTimeAccessService } from './services/study-time-access.service';
 import { StudyDurationAggregationService } from './services/study-duration-aggregation.service';
 import { StudyTimeStatusService } from './services/study-time-status.service';
 
@@ -10,6 +11,7 @@ import { StudyTimeStatusService } from './services/study-time-status.service';
   controllers: [StudyTimeController],
   providers: [
     StudyTimeService,
+    StudyTimeAccessService,
     StudyDurationAggregationService,
     StudyTimeStatusService,
   ],
