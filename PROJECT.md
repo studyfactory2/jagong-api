@@ -383,11 +383,14 @@ These are 대표님-decided — build to them:
   account, role, branch, status, and membership eligibility are revalidated; stale or malformed
   preview participants are revoked without creating camera sessions.
 - **Daily workday announcements are realtime bell payloads.** The existing 09:00
-  `periodStart` includes one structured `announcement` with deterministic daily ID and the exact
-  출근/동기부여/규칙 copy. Exactly 22:00 emits `workdayEnd` after schedule reconciliation,
-  with the exact 업무 종료/야간근무 안내 copy. The frontend renders `title`, `body[]`, and
-  `note` as one global member popup and deduplicates by `announcement.id`; older clients safely
-  ignore the additive payload. Socket events are not persisted, so offline replay is separate.
+  `periodStart` includes one structured `announcement` with a deterministic daily ID. Exactly
+  22:00 emits `workdayEnd` after schedule reconciliation with its own deterministic ID. The
+  frontend uses those IDs together with a Seoul 06:00 announcement-day boundary: a fresh eligible
+  app entry shows the appropriate morning/night action once per browser, the live 09:00 payload
+  keeps its schedule sound without stacking another modal, and the live 22:00 payload offers the
+  verified continue action. Popup clicks never create study time directly; camera binding and the
+  verified study-resume path remain authoritative. Socket payloads are not persisted, and exact
+  once-per-user behavior across devices would require a server-side claim contract.
 - **Leave** = 월차/오전반차/오후반차; weekly 3-unit budget. Members can apply for Seoul today
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
   Admin can add **외출/모의/스터디** to a member's calendar (#5).
