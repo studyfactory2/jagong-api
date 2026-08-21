@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { CamSessionModule } from '../cam-session/cam-session.module';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { StudyTimeModule } from '../study-time/study-time.module';
 import { StudyChallengeAdminController } from './study-challenge-admin.controller';
 import { StudyChallengeController } from './study-challenge.controller';
@@ -8,7 +10,7 @@ import { StudyChallengeAdminQueryService } from './services/study-challenge-admi
 import { StudyChallengeReconciliationService } from './services/study-challenge-reconciliation.service';
 
 @Module({
-  imports: [AuthModule, StudyTimeModule],
+  imports: [AuthModule, CamSessionModule, RealtimeModule, StudyTimeModule],
   controllers: [StudyChallengeController, StudyChallengeAdminController],
   providers: [
     StudyChallengeService,

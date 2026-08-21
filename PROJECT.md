@@ -395,6 +395,14 @@ These are 대표님-decided — build to them:
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
   Admin can add **외출/모의/스터디** to a member's calendar (#5).
 - **One global timetable**, all branches. Students see each other (intentional).
+- **4주 공부 도전:** 새 규칙(v2)은 매주 60시간을 각각 달성해야 한다. 주차 종료 후
+  2분의 기록 정산 시간을 둔 뒤 한 주라도 미달이면 도전은 즉시 FAILED로 종료되고,
+  이후 주차는 공부시간 0이 아닌 `SKIPPED(미진행)`으로 기록한다. 이때 해당 도전이
+  만든 `CHALLENGE_EXTENSION`만 취소하고 실제 결제/보상 이용권은 유지한다. 기존 v1
+  참여자는 동의 당시 규칙대로 4주 전체를 정산한다. 4주를 모두 달성하면 1개월
+  `CHALLENGE_REWARD`를 받고, 그 보상 이용권으로 다음 도전에 연속 참여할 수 있다.
+  배포는 `SKIPPED` 호환 DB/리더/화면을 먼저 배포한 뒤, 별도 릴리스에서 신규 참여
+  규칙 버전을 v2로 전환한다.
 - **종 설정 = 계정 저장** (UserPref): 소리/진동/무음 + 볼륨 + 다크모드 + 팝업 + 교시별 override.
 - **공지 = 전체(broadcast) / 알림 = 개인(targeted)**. 게시판 = 공지 + 1:1 문의(Chat).
 - **미리보기:** 로그인=가상, 대기장=실제 랜덤. **"현재 N명" = 가입자 수.**

@@ -128,7 +128,8 @@ export class StudyChallengeAdminQueryService {
         endsAtExclusive: week.endsAtExclusive,
         status: week.status,
         studySeconds:
-          week.status === StudyChallengeWeekStatus.PENDING
+          week.status === StudyChallengeWeekStatus.PENDING ||
+          week.status === StudyChallengeWeekStatus.SKIPPED
             ? null
             : week.studySeconds,
         finalizedAt: week.finalizedAt,
@@ -177,6 +178,9 @@ export class StudyChallengeAdminQueryService {
     const pending = challenge.weeks.filter(
       (week) => week.status === StudyChallengeWeekStatus.PENDING,
     );
+    const skipped = challenge.weeks.filter(
+      (week) => week.status === StudyChallengeWeekStatus.SKIPPED,
+    );
 
     return {
       id: challenge.id,
@@ -201,6 +205,7 @@ export class StudyChallengeAdminQueryService {
         passed: passed.length,
         failed: failed.length,
         pending: pending.length,
+        skipped: skipped.length,
         finalizedStudySeconds: [...passed, ...failed].reduce(
           (total, week) => total + week.studySeconds,
           0,

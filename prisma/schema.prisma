@@ -132,6 +132,7 @@ enum StudyChallengeWeekStatus {
   PENDING
   PASSED
   FAILED
+  SKIPPED
 }
 
 enum MembershipGrantType {

@@ -104,7 +104,7 @@ export class StudyChallengeService {
               startsAt: { lt: endsAtExclusive },
               endsAtExclusive: { gt: startsAt },
             },
-            select: { id: true },
+            select: { id: true, status: true },
           }),
         ]);
 
@@ -147,7 +147,10 @@ export class StudyChallengeService {
       } else if (existing?.status === StudyChallengeStatus.CANCELLED) {
         unavailableReason = '취소된 도전 기간에는 다시 참여할 수 없습니다.';
       } else if (overlapping) {
-        unavailableReason = '이미 진행 예정이거나 진행 중인 도전이 있습니다.';
+        unavailableReason =
+          overlapping.status === StudyChallengeStatus.FAILED
+            ? '이전 도전 기간이 끝난 후 다음 도전에 참여할 수 있습니다.'
+            : '이미 진행 예정이거나 진행 중인 도전이 있습니다.';
       }
 
       if (!unavailableReason) {
@@ -347,11 +350,13 @@ export class StudyChallengeService {
             startsAt: { lt: endsAtExclusive },
             endsAtExclusive: { gt: startsAt },
           },
-          select: { id: true },
+          select: { id: true, status: true },
         });
         if (overlapping) {
           throw new ConflictException(
-            '이미 진행 예정이거나 진행 중인 4주 도전이 있습니다.',
+            overlapping.status === StudyChallengeStatus.FAILED
+              ? '이전 도전의 4주 기간이 끝난 후 다음 도전에 참여할 수 있습니다.'
+              : '이미 진행 예정이거나 진행 중인 4주 도전이 있습니다.',
           );
         }
 
@@ -746,11 +751,13 @@ export class StudyChallengeService {
         endsAtExclusive: week.endsAtExclusive,
         status: week.status,
         studySeconds:
-          week.status === StudyChallengeWeekStatus.PENDING
-            ? liveProgress?.weekId === week.id
-              ? liveProgress.studySeconds
-              : null
-            : week.studySeconds,
+          week.status === StudyChallengeWeekStatus.SKIPPED
+            ? null
+            : week.status === StudyChallengeWeekStatus.PENDING
+              ? liveProgress?.weekId === week.id
+                ? liveProgress.studySeconds
+                : null
+              : week.studySeconds,
         finalizedAt: week.finalizedAt,
       })),
     };
