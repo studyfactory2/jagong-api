@@ -1,4 +1,11 @@
-import { Equals, IsBoolean, IsString, MaxLength } from 'class-validator';
+import {
+  Equals,
+  IsBoolean,
+  IsDateString,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class JoinStudyChallengeInput {
   @IsBoolean()
@@ -8,4 +15,14 @@ export class JoinStudyChallengeInput {
   @IsString()
   @MaxLength(40)
   rulesVersion: string;
+
+  @IsOptional()
+  @IsDateString()
+  @MaxLength(40)
+  startsAt?: string;
+
+  @IsOptional()
+  @IsDateString()
+  @MaxLength(40)
+  endsAtExclusive?: string;
 }
