@@ -1,11 +1,14 @@
 import {
+  IsInt,
   IsOptional,
   IsString,
   IsBoolean,
   IsUUID,
   Length,
   MaxLength,
+  Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 //Student
 export class UpdateMyProfileInput {
@@ -42,6 +45,12 @@ export class UpdateMyProfileInput {
 
 // Admin updates ANY user
 export class UpdateUserInput {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  age?: number | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(80)
