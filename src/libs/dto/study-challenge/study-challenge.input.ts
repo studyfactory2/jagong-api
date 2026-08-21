@@ -1,11 +1,15 @@
+import { StudyChallengeStatus } from '@prisma/client';
 import {
   Equals,
   IsBoolean,
   IsDateString,
+  IsEnum,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
 } from 'class-validator';
+import { PaginationQuery } from '../common/pagination';
 
 export class JoinStudyChallengeInput {
   @IsBoolean()
@@ -25,4 +29,19 @@ export class JoinStudyChallengeInput {
   @IsDateString()
   @MaxLength(40)
   endsAtExclusive?: string;
+}
+
+export class GetAdminStudyChallengesInput extends PaginationQuery {
+  @IsOptional()
+  @IsEnum(StudyChallengeStatus)
+  status?: StudyChallengeStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  text?: string;
+
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
 }
