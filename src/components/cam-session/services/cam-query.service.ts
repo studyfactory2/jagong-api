@@ -84,6 +84,7 @@ export class CamQueryService {
           select: {
             id: true,
             name: true,
+            examType: true,
             role: true,
             isActive: true,
             memberStatus: true,
@@ -131,6 +132,7 @@ export class CamQueryService {
         return {
           id: member.id,
           name: member.name,
+          examType: member.examType?.trim() || null,
           isWorking: Boolean(live),
           joinedAt: live?.joinedAt ?? null,
           todayStudy: {

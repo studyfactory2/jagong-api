@@ -37,6 +37,7 @@ export class WorkroomModeDto {
 export class CamRoomMemberDto {
   id: string;
   name: string;
+  examType?: string | null;
   isWorking: boolean;
   joinedAt?: Date | null;
   todayStudy: StudyDurationTotalDto;
