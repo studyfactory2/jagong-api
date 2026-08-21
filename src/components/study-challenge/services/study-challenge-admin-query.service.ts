@@ -49,6 +49,37 @@ type AdminChallenge = Prisma.StudyChallengeGetPayload<{
   select: typeof adminChallengeSelect;
 }>;
 
+const adminChallengeDetailSelect = {
+  ...adminChallengeSelect,
+  lifecycleEvents: {
+    orderBy: [{ occurredAt: 'asc' as const }, { id: 'asc' as const }],
+    select: {
+      id: true,
+      eventType: true,
+      source: true,
+      actorRole: true,
+      occurredAt: true,
+      requestId: true,
+      consentedAt: true,
+      consentMethod: true,
+      consentRulesVersion: true,
+      consentStartsAt: true,
+      consentEndsAtExclusive: true,
+      consentEvidence: true,
+      terminationKind: true,
+      reasonCode: true,
+      reasonNote: true,
+      relatedPaymentId: true,
+      actor: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.StudyChallengeSelect;
+
 @Injectable()
 export class StudyChallengeAdminQueryService {
   constructor(
@@ -101,7 +132,7 @@ export class StudyChallengeAdminQueryService {
         id: normalizedChallengeId,
         confirmedAt: { not: null },
       },
-      select: adminChallengeSelect,
+      select: adminChallengeDetailSelect,
     });
     if (!challenge) {
       throw new NotFoundException('공부 도전을 찾을 수 없습니다.');
@@ -142,6 +173,33 @@ export class StudyChallengeAdminQueryService {
               countedThroughAt: generatedAt,
             }
           : null,
+      lifecycleEvents: challenge.lifecycleEvents.map((event) => ({
+        id: event.id,
+        eventType: event.eventType,
+        source: event.source,
+        actor: event.actor,
+        actorRole: event.actorRole,
+        occurredAt: event.occurredAt,
+        requestId: event.requestId,
+        consent: event.consentedAt
+          ? {
+              consentedAt: event.consentedAt,
+              method: event.consentMethod,
+              rulesVersion: event.consentRulesVersion,
+              startsAt: event.consentStartsAt,
+              endsAtExclusive: event.consentEndsAtExclusive,
+              evidence: event.consentEvidence,
+            }
+          : null,
+        termination: event.terminationKind
+          ? {
+              kind: event.terminationKind,
+              reasonCode: event.reasonCode,
+              reasonNote: event.reasonNote,
+              relatedPaymentId: event.relatedPaymentId,
+            }
+          : null,
+      })),
       generatedAt,
     };
   }

@@ -4,12 +4,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import {
   MemberStatus,
   MembershipGrantType,
   PaymentStatus,
   Prisma,
   Role,
+  StudyChallengeConsentMethod,
+  StudyChallengeLifecycleEventType,
+  StudyChallengeLifecycleSource,
   StudyChallengeStatus,
   StudyChallengeWeekStatus,
 } from '@prisma/client';
@@ -234,6 +238,7 @@ export class StudyChallengeService {
     if (!userId.trim()) {
       throw new BadRequestException('회원 정보가 필요합니다.');
     }
+    const enrollmentRequestId = randomUUID();
 
     return await runSerializableTransaction(
       this.prisma,
@@ -383,6 +388,22 @@ export class StudyChallengeService {
             requiredWeeks: STUDY_CHALLENGE_WEEK_COUNT,
             weeklyTargetSeconds: STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
             weeks: { create: weeks },
+            lifecycleEvents: {
+              create: {
+                eventType:
+                  StudyChallengeLifecycleEventType.ENROLLMENT_CONFIRMED,
+                source: StudyChallengeLifecycleSource.MEMBER_SELF,
+                actorUserId: userId,
+                actorRole: Role.MEMBER,
+                occurredAt: confirmedAt,
+                requestId: enrollmentRequestId,
+                consentedAt: confirmedAt,
+                consentMethod: StudyChallengeConsentMethod.IN_APP,
+                consentRulesVersion: rulesVersion,
+                consentStartsAt: startsAt,
+                consentEndsAtExclusive: endsAtExclusive,
+              },
+            },
           },
           include: { weeks: { orderBy: { weekNumber: 'asc' } } },
         });

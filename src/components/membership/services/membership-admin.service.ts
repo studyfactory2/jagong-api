@@ -4,11 +4,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import {
   MembershipGrantType,
   Payment,
   Prisma,
+  Role,
+  StudyChallengeLifecycleEventType,
+  StudyChallengeLifecycleSource,
   StudyChallengeStatus,
+  StudyChallengeTerminationKind,
 } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
@@ -232,6 +237,7 @@ export class MembershipAdminService {
         '외부 환불 참조번호 또는 증빙을 입력해주세요.',
       );
     }
+    const refundRequestId = randomUUID();
 
     const payment = await runSerializableTransaction(
       this.prisma,
@@ -301,12 +307,42 @@ export class MembershipAdminService {
               data: { cancelledAt: refundedAt },
             });
 
-            await tx.studyChallenge.updateMany({
-              where: { id: { in: challengeIds } },
+            const cancelledChallenges = await tx.studyChallenge.updateMany({
+              where: {
+                id: { in: challengeIds },
+                eligibilityPaymentId: paymentId,
+                status: {
+                  in: [
+                    StudyChallengeStatus.SCHEDULED,
+                    StudyChallengeStatus.ACTIVE,
+                  ],
+                },
+              },
               data: {
                 status: StudyChallengeStatus.CANCELLED,
                 finalizedAt: refundedAt,
               },
+            });
+            if (cancelledChallenges.count !== challengeIds.length) {
+              throw new ConflictException(
+                '환불 대상 공부 도전이 동시에 변경되었습니다. 다시 시도해 주세요.',
+              );
+            }
+
+            await tx.studyChallengeLifecycleEvent.createMany({
+              data: challengeIds.map((challengeId) => ({
+                challengeId,
+                eventType: StudyChallengeLifecycleEventType.TERMINATED,
+                source: StudyChallengeLifecycleSource.PAYMENT_REFUND,
+                actorUserId: refundedById,
+                actorRole: Role.ADMIN,
+                occurredAt: refundedAt,
+                requestId: refundRequestId,
+                terminationKind: StudyChallengeTerminationKind.CANCELLED,
+                reasonCode: 'PAYMENT_REFUND',
+                reasonNote: refundMemo,
+                relatedPaymentId: paymentId,
+              })),
             });
           }
 

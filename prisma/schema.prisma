@@ -135,6 +135,30 @@ enum StudyChallengeWeekStatus {
   SKIPPED
 }
 
+enum StudyChallengeLifecycleEventType {
+  ENROLLMENT_CONFIRMED
+  TERMINATED
+}
+
+enum StudyChallengeLifecycleSource {
+  MEMBER_SELF
+  ADMIN_ASSISTED
+  ADMIN_ACTION
+  PAYMENT_REFUND
+}
+
+enum StudyChallengeConsentMethod {
+  IN_APP
+  PHONE
+  IN_PERSON
+  WRITTEN
+}
+
+enum StudyChallengeTerminationKind {
+  CANCELLED
+  WITHDRAWN
+}
+
 enum MembershipGrantType {
   TRIAL
   CHALLENGE_REWARD
@@ -197,6 +221,7 @@ model User {
   studySessions      StudySession[]
   studyIntervals     StudyInterval[]
   studyChallenges    StudyChallenge[]
+  challengeLifecycleEvents StudyChallengeLifecycleEvent[] @relation("StudyChallengeLifecycleActor")
   entryGrants        StudyRoomEntryGrant[] @relation("StudyRoomEntryGrantMember")
   grantedEntries     StudyRoomEntryGrant[] @relation("StudyRoomEntryGrantAdmin")
 
@@ -400,6 +425,7 @@ model StudyChallenge {
   eligibilityGrant   MembershipGrant?     @relation("StudyChallengeEligibilityGrant", fields: [eligibilityGrantId], references: [id], onDelete: Restrict)
   weeks              StudyChallengeWeek[]
   membershipGrants   MembershipGrant[]    @relation("StudyChallengeGeneratedGrants")
+  lifecycleEvents    StudyChallengeLifecycleEvent[]
 
   @@unique([userId, startsAt])
   @@index([userId, status])
@@ -407,6 +433,39 @@ model StudyChallenge {
   @@index([eligibilityGrantId])
   @@index([status, startsAt])
   @@index([status, endsAtExclusive])
+}
+
+model StudyChallengeLifecycleEvent {
+  id                     String                           @id @default(uuid())
+  challengeId            String
+  eventType              StudyChallengeLifecycleEventType
+  source                 StudyChallengeLifecycleSource
+  actorUserId            String
+  actorRole              Role
+  occurredAt             DateTime
+  requestId              String                           @db.Uuid
+  consentedAt            DateTime?
+  consentMethod          StudyChallengeConsentMethod?
+  consentRulesVersion    String?                          @db.VarChar(40)
+  consentStartsAt        DateTime?
+  consentEndsAtExclusive DateTime?
+  consentEvidence        String?                          @db.VarChar(500)
+  terminationKind        StudyChallengeTerminationKind?
+  reasonCode             String?                          @db.VarChar(40)
+  reasonNote             String?                          @db.VarChar(500)
+  relatedPaymentId       String?
+  createdAt              DateTime                         @default(now())
+
+  challenge      StudyChallenge @relation(fields: [challengeId], references: [id], onDelete: Restrict)
+  actor          User           @relation("StudyChallengeLifecycleActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  relatedPayment Payment?       @relation(fields: [relatedPaymentId], references: [id], onDelete: Restrict)
+
+  @@unique([challengeId, eventType])
+  @@index([challengeId, occurredAt])
+  @@index([eventType, occurredAt])
+  @@index([actorUserId, occurredAt])
+  @@index([requestId])
+  @@index([relatedPaymentId])
 }
 
 model StudyChallengeWeek {
@@ -673,6 +732,7 @@ model Payment {
   refundedBy      User?            @relation("PaymentRefundedBy", fields: [refundedById], references: [id], onDelete: Restrict)
   consultation    Consultation?    @relation(fields: [consultationId], references: [id])
   studyChallenges StudyChallenge[] @relation("StudyChallengeEligibilityPayment")
+  challengeLifecycleEvents StudyChallengeLifecycleEvent[]
   supersededBy    Payment?         @relation("PaymentSupersession", fields: [supersededById], references: [id], onDelete: SetNull)
   supersedes      Payment?         @relation("PaymentSupersession")
 
