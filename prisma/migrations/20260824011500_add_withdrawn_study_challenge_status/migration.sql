@@ -1,0 +1,1 @@
+ALTER TYPE "StudyChallengeStatus" ADD VALUE 'WITHDRAWN';

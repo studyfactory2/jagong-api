@@ -97,7 +97,12 @@ export class StudyChallengeService {
               userId,
               confirmedAt: { not: null },
               status: {
-                in: [StudyChallengeStatus.PASSED, StudyChallengeStatus.FAILED],
+                in: [
+                  StudyChallengeStatus.PASSED,
+                  StudyChallengeStatus.FAILED,
+                  StudyChallengeStatus.CANCELLED,
+                  StudyChallengeStatus.WITHDRAWN,
+                ],
               },
             },
             orderBy: { startsAt: 'desc' },

@@ -1,5 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, StudyChallengeWeekStatus } from '@prisma/client';
+import {
+  Prisma,
+  StudyChallengeStatus,
+  StudyChallengeWeekStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { paginated, pagination } from '../../../libs/dto/common/pagination';
 import { GetAdminStudyChallengesInput } from '../../../libs/dto/study-challenge/study-challenge.input';
@@ -287,6 +291,13 @@ export class StudyChallengeAdminQueryService {
   }
 
   private currentWeek(challenge: AdminChallenge, generatedAt: Date) {
+    if (
+      challenge.status !== StudyChallengeStatus.SCHEDULED &&
+      challenge.status !== StudyChallengeStatus.ACTIVE
+    ) {
+      return null;
+    }
+
     return (
       challenge.weeks.find(
         (week) =>

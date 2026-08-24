@@ -519,7 +519,8 @@ export class StudyChallengeReconciliationService {
     return (
       status === StudyChallengeStatus.PASSED ||
       status === StudyChallengeStatus.FAILED ||
-      status === StudyChallengeStatus.CANCELLED
+      status === StudyChallengeStatus.CANCELLED ||
+      status === StudyChallengeStatus.WITHDRAWN
     );
   }
 }

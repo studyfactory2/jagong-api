@@ -126,6 +126,7 @@ enum StudyChallengeStatus {
   PASSED
   FAILED
   CANCELLED
+  WITHDRAWN
 }
 
 enum StudyChallengeWeekStatus {
