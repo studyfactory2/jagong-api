@@ -8,6 +8,7 @@ import { StudyChallengeController } from './study-challenge.controller';
 import { StudyChallengeService } from './study-challenge.service';
 import { StudyChallengeAdminQueryService } from './services/study-challenge-admin-query.service';
 import { StudyChallengeReconciliationService } from './services/study-challenge-reconciliation.service';
+import { StudyChallengeTerminationService } from './services/study-challenge-termination.service';
 
 @Module({
   imports: [AuthModule, CamSessionModule, RealtimeModule, StudyTimeModule],
@@ -16,7 +17,8 @@ import { StudyChallengeReconciliationService } from './services/study-challenge-
     StudyChallengeService,
     StudyChallengeAdminQueryService,
     StudyChallengeReconciliationService,
+    StudyChallengeTerminationService,
   ],
-  exports: [StudyChallengeService],
+  exports: [StudyChallengeService, StudyChallengeTerminationService],
 })
 export class StudyChallengeModule {}
