@@ -1,9 +1,13 @@
-import { StudyChallengeStatus } from '@prisma/client';
+import {
+  StudyChallengeConsentMethod,
+  StudyChallengeStatus,
+} from '@prisma/client';
 import {
   Equals,
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
@@ -11,6 +15,9 @@ import {
   MaxLength,
 } from 'class-validator';
 import { PaginationQuery } from '../common/pagination';
+
+export const STUDY_CHALLENGE_CONSENTED_AT_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export class JoinStudyChallengeInput {
   @IsBoolean()
@@ -30,6 +37,50 @@ export class JoinStudyChallengeInput {
   @IsDateString()
   @MaxLength(40)
   endsAtExclusive?: string;
+}
+
+export class AdminEnrollStudyChallengeInput {
+  @IsBoolean({ message: '회원 동의 확인값이 올바르지 않습니다.' })
+  @Equals(true, {
+    message: '회원의 공부 도전 참여 동의를 확인해야 합니다.',
+  })
+  // `unknown` prevents implicit conversion from turning the string "false" into true.
+  confirmedMemberConsent: unknown;
+
+  @IsString()
+  @MaxLength(40)
+  rulesVersion: string;
+
+  @IsDateString()
+  @MaxLength(40)
+  startsAt: string;
+
+  @IsDateString()
+  @MaxLength(40)
+  endsAtExclusive: string;
+
+  @IsEnum(StudyChallengeConsentMethod)
+  @IsIn(
+    [
+      StudyChallengeConsentMethod.PHONE,
+      StudyChallengeConsentMethod.IN_PERSON,
+      StudyChallengeConsentMethod.WRITTEN,
+    ],
+    { message: '관리자 대리 등록 동의 방법이 올바르지 않습니다.' },
+  )
+  consentMethod: StudyChallengeConsentMethod;
+
+  @IsDateString({ strict: true, strictSeparator: true })
+  @Matches(STUDY_CHALLENGE_CONSENTED_AT_PATTERN, {
+    message: '회원 동의 시각에 시간대가 포함된 전체 시각을 입력해 주세요.',
+  })
+  @MaxLength(40)
+  consentedAt: string;
+
+  @Matches(/^(?=[\s\S]{1,500}$)(?=[\s\S]*\S)[\s\S]*$/, {
+    message: '회원 동의 근거를 500자 이내로 입력해 주세요.',
+  })
+  consentEvidence: unknown;
 }
 
 export class TerminateMyStudyChallengeInput {

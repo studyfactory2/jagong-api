@@ -3,12 +3,14 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { Role, StudyChallengeLifecycleSource } from '@prisma/client';
 import {
+  AdminEnrollStudyChallengeInput,
   GetAdminStudyChallengesInput,
   TerminateAdminStudyChallengeInput,
 } from '../../libs/dto/study-challenge/study-challenge.input';
@@ -17,11 +19,13 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { StudyChallengeAdminQueryService } from './services/study-challenge-admin-query.service';
 import { StudyChallengeTerminationService } from './services/study-challenge-termination.service';
+import { StudyChallengeService } from './study-challenge.service';
 
 @Controller('study-challenges/admin')
 export class StudyChallengeAdminController {
   constructor(
     private readonly adminQueryService: StudyChallengeAdminQueryService,
+    private readonly studyChallengeService: StudyChallengeService,
     private readonly terminationService: StudyChallengeTerminationService,
   ) {}
 
@@ -33,6 +37,32 @@ export class StudyChallengeAdminController {
   ) {
     console.log('GET: getStudyChallenges');
     return await this.adminQueryService.getChallenges(input);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Get('enrollments/:userId')
+  public async getStudyChallengeEnrollment(
+    @Param('userId', new ParseUUIDPipe({ version: '4' })) userId: string,
+  ) {
+    console.log('GET: getStudyChallengeEnrollment');
+    return await this.studyChallengeService.getMyChallengeStatus(userId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('enrollments/:userId')
+  public async enrollStudyChallenge(
+    @AuthUser('userId') adminUserId: string,
+    @Param('userId', new ParseUUIDPipe({ version: '4' })) userId: string,
+    @Body() input: AdminEnrollStudyChallengeInput,
+  ) {
+    console.log('POST: enrollStudyChallenge');
+    return await this.studyChallengeService.enrollChallengeForAdmin(
+      adminUserId,
+      userId,
+      input,
+    );
   }
 
   @Roles(Role.ADMIN)

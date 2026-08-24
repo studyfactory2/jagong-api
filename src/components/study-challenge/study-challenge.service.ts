@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import {
   StudyChallengeStatus,
   StudyChallengeWeekStatus,
 } from '@prisma/client';
+import { isISO8601 } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service';
 import { runSerializableTransaction } from '../../database/serializable-transaction';
 import {
@@ -24,7 +26,11 @@ import {
   firstSeoulMondayOnOrAfter,
   startOfSeoulDay,
 } from '../../libs/seoul-time';
-import { JoinStudyChallengeInput } from '../../libs/dto/study-challenge/study-challenge.input';
+import {
+  AdminEnrollStudyChallengeInput,
+  JoinStudyChallengeInput,
+  STUDY_CHALLENGE_CONSENTED_AT_PATTERN,
+} from '../../libs/dto/study-challenge/study-challenge.input';
 import {
   STUDY_CHALLENGE_RULES_VERSION,
   STUDY_CHALLENGE_WEEK_COUNT,
@@ -37,6 +43,7 @@ import { StudyChallengeReconciliationService } from './services/study-challenge-
 const DAYS_PER_WEEK = 7;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_CHALLENGE_EXTENSION_DAYS = 6;
+const CONSENT_EVIDENCE_MAX_LENGTH = 500;
 const CHALLENGE_EXTENSION_MEMO = '4주 공부 도전 이용기간 연장';
 
 type StudyChallengeWithWeeks = Prisma.StudyChallengeGetPayload<{
@@ -47,6 +54,24 @@ type EligibleAccess = {
   kind: 'PAYMENT' | 'REWARD';
   id: string;
   periodEnd: Date;
+};
+
+type ChallengeWindow = {
+  startsAt: Date;
+  endsAtExclusive: Date;
+};
+
+type StudyChallengeEnrollmentCommand = {
+  userId: string;
+  actorUserId: string;
+  source:
+    | typeof StudyChallengeLifecycleSource.MEMBER_SELF
+    | typeof StudyChallengeLifecycleSource.ADMIN_ASSISTED;
+  requestedWindow: ChallengeWindow | null;
+  rulesVersion: string;
+  consentedAt: Date | null;
+  consentMethod: StudyChallengeConsentMethod;
+  consentEvidence: string | null;
 };
 
 @Injectable()
@@ -222,12 +247,58 @@ export class StudyChallengeService {
     }
 
     const requestedWindow = this.parseRequestedWindow(input);
-
-    const challenge = await this.ensureFourWeekChallenge(
+    const challenge = await this.ensureFourWeekChallenge({
       userId,
+      actorUserId: userId,
+      source: StudyChallengeLifecycleSource.MEMBER_SELF,
       requestedWindow,
-      input.rulesVersion,
+      rulesVersion: input.rulesVersion,
+      consentedAt: null,
+      consentMethod: StudyChallengeConsentMethod.IN_APP,
+      consentEvidence: null,
+    });
+
+    return {
+      acceptedRules: this.rulesResponse(challenge),
+      challenge: this.challengeResponse(challenge),
+    };
+  }
+
+  public async enrollChallengeForAdmin(
+    adminUserId: string,
+    userId: string,
+    input: AdminEnrollStudyChallengeInput,
+  ) {
+    if (input.confirmedMemberConsent !== true) {
+      throw new BadRequestException(
+        '회원의 공부 도전 참여 동의를 확인해 주세요.',
+      );
+    }
+    const requestedWindow = this.parseRequestedWindow(input);
+    if (!requestedWindow) {
+      throw new BadRequestException(
+        '공부 도전 시작과 종료 기간을 함께 전송해 주세요.',
+      );
+    }
+    this.assertAdminConsentMethod(input.consentMethod);
+    const requestedAt = new Date();
+    const consentedAt = this.parseConsentedAt(input.consentedAt, requestedAt);
+    const consentEvidence = this.requiredText(
+      input.consentEvidence as string,
+      CONSENT_EVIDENCE_MAX_LENGTH,
+      '회원 동의 근거를 500자 이내로 입력해 주세요.',
     );
+
+    const challenge = await this.ensureFourWeekChallenge({
+      userId,
+      actorUserId: adminUserId,
+      source: StudyChallengeLifecycleSource.ADMIN_ASSISTED,
+      requestedWindow,
+      rulesVersion: input.rulesVersion,
+      consentedAt,
+      consentMethod: input.consentMethod,
+      consentEvidence,
+    });
 
     return {
       acceptedRules: this.rulesResponse(challenge),
@@ -236,27 +307,28 @@ export class StudyChallengeService {
   }
 
   private async ensureFourWeekChallenge(
-    userId: string,
-    requestedWindow: { startsAt: Date; endsAtExclusive: Date } | null,
-    rulesVersion: string,
+    command: StudyChallengeEnrollmentCommand,
   ): Promise<StudyChallengeWithWeeks> {
-    if (!userId.trim()) {
+    const userId = command.userId.trim();
+    if (!userId) {
       throw new BadRequestException('회원 정보가 필요합니다.');
     }
+    this.assertEnrollmentCommand(command, userId);
     const enrollmentRequestId = randomUUID();
 
     return await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        const actorRole = await this.enrollmentActorRole(tx, command);
         let referenceAt: Date;
-        let currentWindow: { startsAt: Date; endsAtExclusive: Date };
+        let currentWindow: ChallengeWindow;
 
-        if (requestedWindow) {
+        if (command.requestedWindow) {
           const existing = await tx.studyChallenge.findUnique({
             where: {
               userId_startsAt: {
                 userId,
-                startsAt: requestedWindow.startsAt,
+                startsAt: command.requestedWindow.startsAt,
               },
             },
             include: { weeks: { orderBy: { weekNumber: 'asc' } } },
@@ -264,15 +336,24 @@ export class StudyChallengeService {
           if (existing) {
             this.assertIdempotentChallenge(
               existing,
-              requestedWindow,
-              rulesVersion,
+              command.requestedWindow,
+              command.rulesVersion,
+            );
+            await this.assertIdempotentEnrollment(
+              tx,
+              existing,
+              command,
+              actorRole,
             );
             return existing;
           }
 
           referenceAt = new Date();
           currentWindow = this.nextChallengeWindow(referenceAt);
-          this.assertCurrentRequestedWindow(requestedWindow, currentWindow);
+          this.assertCurrentRequestedWindow(
+            command.requestedWindow,
+            currentWindow,
+          );
         } else {
           referenceAt = new Date();
           currentWindow = this.nextChallengeWindow(referenceAt);
@@ -289,13 +370,19 @@ export class StudyChallengeService {
             this.assertIdempotentChallenge(
               existing,
               currentWindow,
-              rulesVersion,
+              command.rulesVersion,
+            );
+            await this.assertIdempotentEnrollment(
+              tx,
+              existing,
+              command,
+              actorRole,
             );
             return existing;
           }
         }
 
-        if (rulesVersion !== STUDY_CHALLENGE_RULES_VERSION) {
+        if (command.rulesVersion !== STUDY_CHALLENGE_RULES_VERSION) {
           throw new BadRequestException(
             '공부 도전 규칙이 변경되었습니다. 다시 확인해 주세요.',
           );
@@ -381,12 +468,18 @@ export class StudyChallengeService {
         const confirmedAt = new Date();
         const confirmedWindow = this.nextChallengeWindow(confirmedAt);
         this.assertCurrentRequestedWindow(currentWindow, confirmedWindow);
+        const consentedAt = command.consentedAt ?? confirmedAt;
+        if (consentedAt > confirmedAt) {
+          throw new BadRequestException(
+            '회원 동의 시각은 관리자 처리 시각보다 늦을 수 없습니다.',
+          );
+        }
 
         const challenge = await tx.studyChallenge.create({
           data: {
             userId,
             ...this.eligibilityData(eligibleAccess),
-            rulesVersion,
+            rulesVersion: command.rulesVersion,
             confirmedAt,
             startsAt,
             endsAtExclusive,
@@ -397,16 +490,17 @@ export class StudyChallengeService {
               create: {
                 eventType:
                   StudyChallengeLifecycleEventType.ENROLLMENT_CONFIRMED,
-                source: StudyChallengeLifecycleSource.MEMBER_SELF,
-                actorUserId: userId,
-                actorRole: Role.MEMBER,
+                source: command.source,
+                actorUserId: command.actorUserId.trim(),
+                actorRole,
                 occurredAt: confirmedAt,
                 requestId: enrollmentRequestId,
-                consentedAt: confirmedAt,
-                consentMethod: StudyChallengeConsentMethod.IN_APP,
-                consentRulesVersion: rulesVersion,
+                consentedAt,
+                consentMethod: command.consentMethod,
+                consentRulesVersion: command.rulesVersion,
                 consentStartsAt: startsAt,
                 consentEndsAtExclusive: endsAtExclusive,
+                consentEvidence: command.consentEvidence,
               },
             },
           },
@@ -427,6 +521,127 @@ export class StudyChallengeService {
       '공부 도전이 동시에 변경되었습니다. 다시 시도해 주세요.',
       ['P2002', 'P2034'],
     );
+  }
+
+  private assertEnrollmentCommand(
+    command: StudyChallengeEnrollmentCommand,
+    userId: string,
+  ): void {
+    const actorUserId = command.actorUserId.trim();
+    if (!actorUserId) {
+      throw new BadRequestException('도전 참여 처리자 정보가 필요합니다.');
+    }
+
+    if (command.source === StudyChallengeLifecycleSource.MEMBER_SELF) {
+      if (
+        actorUserId !== userId ||
+        command.consentMethod !== StudyChallengeConsentMethod.IN_APP ||
+        command.consentedAt !== null ||
+        command.consentEvidence !== null
+      ) {
+        throw new BadRequestException(
+          '회원 직접 도전 참여 동의 정보가 올바르지 않습니다.',
+        );
+      }
+      return;
+    }
+
+    if (command.source === StudyChallengeLifecycleSource.ADMIN_ASSISTED) {
+      if (
+        command.consentMethod === StudyChallengeConsentMethod.IN_APP ||
+        command.consentedAt === null ||
+        command.consentEvidence === null
+      ) {
+        throw new BadRequestException(
+          '관리자 대리 등록 동의 정보가 올바르지 않습니다.',
+        );
+      }
+      return;
+    }
+
+    throw new BadRequestException('도전 참여 처리 경로가 올바르지 않습니다.');
+  }
+
+  private async enrollmentActorRole(
+    tx: Prisma.TransactionClient,
+    command: StudyChallengeEnrollmentCommand,
+  ): Promise<Role> {
+    if (command.source === StudyChallengeLifecycleSource.MEMBER_SELF) {
+      return Role.MEMBER;
+    }
+
+    const actor = await tx.user.findUnique({
+      where: { id: command.actorUserId.trim() },
+      select: { role: true },
+    });
+    if (!actor) {
+      throw new NotFoundException('도전 참여 처리자를 찾을 수 없습니다.');
+    }
+    if (actor.role !== Role.ADMIN) {
+      throw new ForbiddenException(
+        '관리자만 회원의 공부 도전을 대신 등록할 수 있습니다.',
+      );
+    }
+    return actor.role;
+  }
+
+  private async assertIdempotentEnrollment(
+    tx: Prisma.TransactionClient,
+    challenge: StudyChallengeWithWeeks,
+    command: StudyChallengeEnrollmentCommand,
+    actorRole: Role,
+  ): Promise<void> {
+    const enrollmentEvent = await tx.studyChallengeLifecycleEvent.findUnique({
+      where: {
+        challengeId_eventType: {
+          challengeId: challenge.id,
+          eventType: StudyChallengeLifecycleEventType.ENROLLMENT_CONFIRMED,
+        },
+      },
+      select: {
+        source: true,
+        actorUserId: true,
+        actorRole: true,
+        consentedAt: true,
+        consentMethod: true,
+        consentRulesVersion: true,
+        consentStartsAt: true,
+        consentEndsAtExclusive: true,
+        consentEvidence: true,
+      },
+    });
+    if (
+      !enrollmentEvent &&
+      command.source === StudyChallengeLifecycleSource.MEMBER_SELF
+    ) {
+      return;
+    }
+    const consentSnapshotMatches =
+      enrollmentEvent?.consentedAt !== null &&
+      enrollmentEvent?.consentMethod === command.consentMethod &&
+      enrollmentEvent?.consentRulesVersion === challenge.rulesVersion &&
+      enrollmentEvent?.consentStartsAt?.getTime() ===
+        challenge.startsAt.getTime() &&
+      enrollmentEvent?.consentEndsAtExclusive?.getTime() ===
+        challenge.endsAtExclusive.getTime();
+    const sourceConsentMatches =
+      command.source === StudyChallengeLifecycleSource.MEMBER_SELF
+        ? enrollmentEvent?.consentEvidence === null
+        : enrollmentEvent?.consentedAt?.getTime() ===
+            command.consentedAt?.getTime() &&
+          enrollmentEvent?.consentEvidence === command.consentEvidence;
+    const matchesExistingEnrollment =
+      enrollmentEvent?.source === command.source &&
+      enrollmentEvent?.actorUserId === command.actorUserId.trim() &&
+      enrollmentEvent?.actorRole === actorRole &&
+      consentSnapshotMatches &&
+      sourceConsentMatches;
+
+    if (!matchesExistingEnrollment) {
+      throw new ConflictException(
+        '이미 다른 참여 경로 또는 동의 정보로 확정된 공부 도전입니다. 최신 상태를 확인해 주세요.',
+      );
+    }
   }
 
   private async findEligibleAccess(
@@ -663,9 +878,56 @@ export class StudyChallengeService {
     };
   }
 
-  private parseRequestedWindow(
-    input: Pick<JoinStudyChallengeInput, 'startsAt' | 'endsAtExclusive'>,
-  ): { startsAt: Date; endsAtExclusive: Date } | null {
+  private assertAdminConsentMethod(method: StudyChallengeConsentMethod): void {
+    if (
+      method !== StudyChallengeConsentMethod.PHONE &&
+      method !== StudyChallengeConsentMethod.IN_PERSON &&
+      method !== StudyChallengeConsentMethod.WRITTEN
+    ) {
+      throw new BadRequestException(
+        '관리자 대리 등록 동의 방법이 올바르지 않습니다.',
+      );
+    }
+  }
+
+  private parseConsentedAt(value: string, requestedAt: Date): Date {
+    if (
+      typeof value !== 'string' ||
+      !STUDY_CHALLENGE_CONSENTED_AT_PATTERN.test(value) ||
+      !isISO8601(value, { strict: true, strictSeparator: true })
+    ) {
+      throw new BadRequestException(
+        '회원 동의 시각에 시간대가 포함된 전체 시각을 입력해 주세요.',
+      );
+    }
+    const consentedAt = new Date(value);
+    if (!Number.isFinite(consentedAt.getTime())) {
+      throw new BadRequestException('회원 동의 시각이 올바르지 않습니다.');
+    }
+    if (consentedAt > requestedAt) {
+      throw new BadRequestException(
+        '회원 동의 시각은 관리자 처리 시각보다 늦을 수 없습니다.',
+      );
+    }
+    return consentedAt;
+  }
+
+  private requiredText(
+    value: string,
+    maxLength: number,
+    message: string,
+  ): string {
+    const normalized = value?.trim();
+    if (!normalized || normalized.length > maxLength) {
+      throw new BadRequestException(message);
+    }
+    return normalized;
+  }
+
+  private parseRequestedWindow(input: {
+    startsAt?: string;
+    endsAtExclusive?: string;
+  }): ChallengeWindow | null {
     const startsAtValue = input.startsAt;
     const endsAtExclusiveValue = input.endsAtExclusive;
     const hasStartsAt = startsAtValue !== undefined;
