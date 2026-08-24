@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
 } from 'class-validator';
 import { PaginationQuery } from '../common/pagination';
@@ -43,6 +44,19 @@ export class TerminateMyStudyChallengeInput {
   @IsString()
   @MaxLength(500)
   reasonNote?: string;
+}
+
+export class TerminateAdminStudyChallengeInput {
+  @IsBoolean({ message: '공부 도전 종료 확인값이 올바르지 않습니다.' })
+  @Equals(true, {
+    message: '공부 도전 종료 내용을 확인해야 합니다.',
+  })
+  confirmedTermination: unknown;
+
+  @Matches(/^(?=[\s\S]{1,500}$)(?=[\s\S]*\S)[\s\S]*$/, {
+    message: '관리자 종료 사유를 500자 이내로 입력해 주세요.',
+  })
+  reasonNote: unknown;
 }
 
 export class GetAdminStudyChallengesInput extends PaginationQuery {
