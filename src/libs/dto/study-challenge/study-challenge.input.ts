@@ -31,6 +31,20 @@ export class JoinStudyChallengeInput {
   endsAtExclusive?: string;
 }
 
+export class TerminateMyStudyChallengeInput {
+  @IsBoolean()
+  @Equals(true, {
+    message: '공부 도전 종료 내용을 확인해야 합니다.',
+  })
+  // `unknown` prevents implicit conversion from turning the string "false" into true.
+  confirmedTermination: unknown;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reasonNote?: string;
+}
+
 export class GetAdminStudyChallengesInput extends PaginationQuery {
   @IsOptional()
   @IsEnum(StudyChallengeStatus)
