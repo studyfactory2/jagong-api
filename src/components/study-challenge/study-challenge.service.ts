@@ -20,11 +20,7 @@ import {
 import { isISO8601 } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service';
 import { runSerializableTransaction } from '../../database/serializable-transaction';
-import {
-  addSeoulDays,
-  firstSeoulMondayOnOrAfter,
-  startOfSeoulDay,
-} from '../../libs/seoul-time';
+import { startOfSeoulDay } from '../../libs/seoul-time';
 import {
   AdminEnrollStudyChallengeInput,
   JoinStudyChallengeInput,
@@ -37,23 +33,24 @@ import {
 } from '../../libs/study-challenge-rules';
 import { extendMembershipEnd } from '../membership/domain/membership-window';
 import { StudyDurationAggregationService } from '../study-time/services/study-duration-aggregation.service';
+import {
+  studyChallengeResponse,
+  studyChallengeRulesResponse,
+  type StudyChallengeWithWeeks,
+} from './domain/study-challenge-response';
+import {
+  addStudyChallengeDays,
+  nextStudyChallengeWindow,
+  STUDY_CHALLENGE_DAYS_PER_WEEK,
+  type StudyChallengeWindow,
+} from './domain/study-challenge-window';
 import { StudyChallengeEligibilityService } from './services/study-challenge-eligibility.service';
 import { StudyChallengeReconciliationService } from './services/study-challenge-reconciliation.service';
 
-const DAYS_PER_WEEK = 7;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_CHALLENGE_EXTENSION_DAYS = 6;
 const CONSENT_EVIDENCE_MAX_LENGTH = 500;
 const CHALLENGE_EXTENSION_MEMO = '4주 공부 도전 이용기간 연장';
-
-type StudyChallengeWithWeeks = Prisma.StudyChallengeGetPayload<{
-  include: { weeks: true };
-}>;
-
-type ChallengeWindow = {
-  startsAt: Date;
-  endsAtExclusive: Date;
-};
 
 type StudyChallengeEnrollmentCommand = {
   userId: string;
@@ -61,7 +58,7 @@ type StudyChallengeEnrollmentCommand = {
   source:
     | typeof StudyChallengeLifecycleSource.MEMBER_SELF
     | typeof StudyChallengeLifecycleSource.ADMIN_ASSISTED;
-  requestedWindow: ChallengeWindow | null;
+  requestedWindow: StudyChallengeWindow | null;
   rulesVersion: string;
   consentedAt: Date | null;
   consentMethod: StudyChallengeConsentMethod;
@@ -80,7 +77,7 @@ export class StudyChallengeService {
   public async getMyChallengeStatus(userId: string) {
     const referenceAt = new Date();
     await this.reconciliation.reconcileForUser(userId, referenceAt);
-    const { startsAt, endsAtExclusive } = this.nextChallengeWindow(referenceAt);
+    const { startsAt, endsAtExclusive } = nextStudyChallengeWindow(referenceAt);
 
     return await this.prisma.$transaction(async (tx) => {
       const [member, existing, currentChallenge, latestResult, overlapping] =
@@ -204,10 +201,10 @@ export class StudyChallengeService {
 
       return {
         joinContractVersion: 2,
-        joinRules: this.rulesResponse(),
+        joinRules: studyChallengeRulesResponse(),
         acceptedRules:
           currentChallenge?.confirmedAt && currentChallenge.rulesVersion
-            ? this.rulesResponse(currentChallenge)
+            ? studyChallengeRulesResponse(currentChallenge)
             : null,
         nextChallenge: {
           startsAt,
@@ -217,7 +214,7 @@ export class StudyChallengeService {
         canJoin: unavailableReason === null,
         unavailableReason,
         currentChallenge: currentChallenge
-          ? this.challengeResponse(
+          ? studyChallengeResponse(
               currentChallenge,
               currentWeek && currentWeekProgress
                 ? {
@@ -228,7 +225,7 @@ export class StudyChallengeService {
             )
           : null,
         latestResult: latestResult
-          ? this.challengeResponse(latestResult)
+          ? studyChallengeResponse(latestResult)
           : null,
       };
     });
@@ -254,8 +251,8 @@ export class StudyChallengeService {
     });
 
     return {
-      acceptedRules: this.rulesResponse(challenge),
-      challenge: this.challengeResponse(challenge),
+      acceptedRules: studyChallengeRulesResponse(challenge),
+      challenge: studyChallengeResponse(challenge),
     };
   }
 
@@ -296,8 +293,8 @@ export class StudyChallengeService {
     });
 
     return {
-      acceptedRules: this.rulesResponse(challenge),
-      challenge: this.challengeResponse(challenge),
+      acceptedRules: studyChallengeRulesResponse(challenge),
+      challenge: studyChallengeResponse(challenge),
     };
   }
 
@@ -316,7 +313,7 @@ export class StudyChallengeService {
       async (tx) => {
         const actorRole = await this.enrollmentActorRole(tx, command);
         let referenceAt: Date;
-        let currentWindow: ChallengeWindow;
+        let currentWindow: StudyChallengeWindow;
 
         if (command.requestedWindow) {
           const existing = await tx.studyChallenge.findUnique({
@@ -344,14 +341,14 @@ export class StudyChallengeService {
           }
 
           referenceAt = new Date();
-          currentWindow = this.nextChallengeWindow(referenceAt);
+          currentWindow = nextStudyChallengeWindow(referenceAt);
           this.assertCurrentRequestedWindow(
             command.requestedWindow,
             currentWindow,
           );
         } else {
           referenceAt = new Date();
-          currentWindow = this.nextChallengeWindow(referenceAt);
+          currentWindow = nextStudyChallengeWindow(referenceAt);
           const existing = await tx.studyChallenge.findUnique({
             where: {
               userId_startsAt: {
@@ -387,11 +384,17 @@ export class StudyChallengeService {
         const weeks = Array.from(
           { length: STUDY_CHALLENGE_WEEK_COUNT },
           (_, index) => {
-            const weekStartsAt = this.addDays(startsAt, index * DAYS_PER_WEEK);
+            const weekStartsAt = addStudyChallengeDays(
+              startsAt,
+              index * STUDY_CHALLENGE_DAYS_PER_WEEK,
+            );
             return {
               weekNumber: index + 1,
               startsAt: weekStartsAt,
-              endsAtExclusive: this.addDays(weekStartsAt, DAYS_PER_WEEK),
+              endsAtExclusive: addStudyChallengeDays(
+                weekStartsAt,
+                STUDY_CHALLENGE_DAYS_PER_WEEK,
+              ),
             };
           },
         );
@@ -461,7 +464,7 @@ export class StudyChallengeService {
         }
 
         const confirmedAt = new Date();
-        const confirmedWindow = this.nextChallengeWindow(confirmedAt);
+        const confirmedWindow = nextStudyChallengeWindow(confirmedAt);
         this.assertCurrentRequestedWindow(currentWindow, confirmedWindow);
         const consentedAt = command.consentedAt ?? confirmedAt;
         if (consentedAt > confirmedAt) {
@@ -698,24 +701,6 @@ export class StudyChallengeService {
     await extendMembershipEnd(tx, userId, effectiveMembershipEnd);
   }
 
-  private addDays(date: Date, days: number): Date {
-    return new Date(date.getTime() + days * MILLISECONDS_PER_DAY);
-  }
-
-  private nextChallengeWindow(referenceAt: Date): {
-    startsAt: Date;
-    endsAtExclusive: Date;
-  } {
-    const startsAt = firstSeoulMondayOnOrAfter(addSeoulDays(referenceAt, 1));
-    return {
-      startsAt,
-      endsAtExclusive: this.addDays(
-        startsAt,
-        STUDY_CHALLENGE_WEEK_COUNT * DAYS_PER_WEEK,
-      ),
-    };
-  }
-
   private assertAdminConsentMethod(method: StudyChallengeConsentMethod): void {
     if (
       method !== StudyChallengeConsentMethod.PHONE &&
@@ -765,7 +750,7 @@ export class StudyChallengeService {
   private parseRequestedWindow(input: {
     startsAt?: string;
     endsAtExclusive?: string;
-  }): ChallengeWindow | null {
+  }): StudyChallengeWindow | null {
     const startsAtValue = input.startsAt;
     const endsAtExclusiveValue = input.endsAtExclusive;
     const hasStartsAt = startsAtValue !== undefined;
@@ -824,7 +809,10 @@ export class StudyChallengeService {
       challenge.weeklyTargetSeconds > 0 &&
       challenge.weeks.length === challenge.requiredWeeks &&
       challenge.weeks.every((week, index) => {
-        const expectedWeekEnd = this.addDays(nextWeekStartsAt, DAYS_PER_WEEK);
+        const expectedWeekEnd = addStudyChallengeDays(
+          nextWeekStartsAt,
+          STUDY_CHALLENGE_DAYS_PER_WEEK,
+        );
         const complete =
           week.weekNumber === index + 1 &&
           week.startsAt.getTime() === nextWeekStartsAt.getTime() &&
@@ -850,50 +838,5 @@ export class StudyChallengeService {
         '기존 공부 도전의 확인 또는 주차 정보가 올바르지 않습니다.',
       );
     }
-  }
-
-  private rulesResponse(challenge?: StudyChallengeWithWeeks) {
-    return {
-      version:
-        challenge?.confirmedAt && challenge.rulesVersion
-          ? challenge.rulesVersion
-          : STUDY_CHALLENGE_RULES_VERSION,
-      requiredWeeks: challenge?.requiredWeeks ?? STUDY_CHALLENGE_WEEK_COUNT,
-      weeklyTargetSeconds:
-        challenge?.weeklyTargetSeconds ?? STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
-      startsOn: 'NEXT_MONDAY',
-    };
-  }
-
-  private challengeResponse(
-    challenge: StudyChallengeWithWeeks,
-    liveProgress?: { weekId: string; studySeconds: number },
-  ) {
-    return {
-      id: challenge.id,
-      rulesVersion: challenge.confirmedAt ? challenge.rulesVersion : null,
-      status: challenge.status,
-      confirmedAt: challenge.confirmedAt,
-      startsAt: challenge.startsAt,
-      endsAtExclusive: challenge.endsAtExclusive,
-      requiredWeeks: challenge.requiredWeeks,
-      weeklyTargetSeconds: challenge.weeklyTargetSeconds,
-      finalizedAt: challenge.finalizedAt,
-      weeks: challenge.weeks.map((week) => ({
-        weekNumber: week.weekNumber,
-        startsAt: week.startsAt,
-        endsAtExclusive: week.endsAtExclusive,
-        status: week.status,
-        studySeconds:
-          week.status === StudyChallengeWeekStatus.SKIPPED
-            ? null
-            : week.status === StudyChallengeWeekStatus.PENDING
-              ? liveProgress?.weekId === week.id
-                ? liveProgress.studySeconds
-                : null
-              : week.studySeconds,
-        finalizedAt: week.finalizedAt,
-      })),
-    };
   }
 }
