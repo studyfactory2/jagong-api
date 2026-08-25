@@ -4,7 +4,7 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
-import { DayOfWeek, LeaveStatus, LeaveType, Prisma } from '@prisma/client';
+import { LeaveStatus, LeaveType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
   CreateFixedLeaveExceptionInput,
@@ -25,6 +25,16 @@ import {
 } from '../auth/branch-scope';
 import { EventsGateway } from '../realtime/events.gateway';
 import { VerifiedAttendanceService } from '../attendance/services/verified-attendance.service';
+import { expandFixedLeaves, fixedLeaveAppliesOn } from './domain/fixed-leave';
+import {
+  assertLeaveMonth,
+  leaveDateKey,
+  leaveDayOfWeek,
+  leaveMonthRange,
+  leaveWeekRange,
+  parseLeaveDate,
+  todayInSeoul,
+} from './domain/leave-date';
 
 @Injectable()
 export class LeaveService {
@@ -40,8 +50,8 @@ export class LeaveService {
     input: CreateLeaveInput,
   ): Promise<LeaveDto> {
     const { date, leaveType, reason } = input;
-    const target = this.parseDateOnly(date);
-    if (target < this.todayInKorea()) {
+    const target = parseLeaveDate(date);
+    if (target < todayInSeoul()) {
       throw new BadRequestException('지난 날짜에는 휴가를 신청할 수 없습니다.');
     }
 
@@ -54,7 +64,7 @@ export class LeaveService {
     const leave = await this.runSerializable(async (tx) => {
       // The read and write live in one serializable transaction, so two rapid
       // taps cannot both pass the weekly limit or create duplicate leave rows.
-      const { weekStart, weekEnd } = this.getWeekRange(target);
+      const { weekStart, weekEnd } = leaveWeekRange(target);
       const existingThisWeek = await tx.leaveRequest.findMany({
         where: {
           userId,
@@ -102,20 +112,6 @@ export class LeaveService {
     return leave;
   }
 
-  // Monday 00:00 (inclusive) → next Monday 00:00 (exclusive) for the given date.
-  // Change `diffToMonday` if the business wants weeks to start on Sunday.
-  private getWeekRange(date: Date): { weekStart: Date; weekEnd: Date } {
-    const d = new Date(date);
-    d.setUTCHours(0, 0, 0, 0);
-    const day = d.getUTCDay(); // 0 = Sun … 6 = Sat
-    const diffToMonday = (day + 6) % 7; // days since Monday
-    const weekStart = new Date(d);
-    weekStart.setUTCDate(d.getUTCDate() - diffToMonday);
-    const weekEnd = new Date(weekStart);
-    weekEnd.setUTCDate(weekStart.getUTCDate() + 7);
-    return { weekStart, weekEnd };
-  }
-
   public async getMyLeaves(userId: string): Promise<LeaveDto[]> {
     return await this.prisma.leaveRequest.findMany({
       where: { userId },
@@ -124,8 +120,8 @@ export class LeaveService {
   }
 
   public async getCalendar(userId: string, month: string) {
-    this.assertMonth(month);
-    const { start, end } = this.getMonthRange(month);
+    assertLeaveMonth(month);
+    const { start, end } = leaveMonthRange(month);
 
     const [leaves, specialLeaves, fixedLeaves] = await this.prisma.$transaction(
       [
@@ -160,7 +156,7 @@ export class LeaveService {
         }),
       ],
     );
-    const fixedItems = this.expandFixedLeaves(fixedLeaves, start, end);
+    const fixedItems = expandFixedLeaves(fixedLeaves, start, end);
 
     return {
       month,
@@ -199,7 +195,7 @@ export class LeaveService {
     }
     if (leave.status === LeaveStatus.CANCELLED) return leave;
 
-    const today = this.todayInKorea();
+    const today = todayInSeoul();
     if (leave.date < today) {
       throw new BadRequestException('지난 휴가는 취소할 수 없습니다.');
     }
@@ -225,7 +221,7 @@ export class LeaveService {
       action: 'LEAVE_CANCELLED',
       source: 'LEAVE_REQUEST',
       sourceId: id,
-      date: this.toDateKey(leave.date),
+      date: leaveDateKey(leave.date),
     });
     return cancelled;
   }
@@ -238,7 +234,7 @@ export class LeaveService {
 
     const where: Prisma.LeaveRequestWhereInput = {};
     if (status) where.status = status;
-    if (date) where.date = this.parseDateOnly(date);
+    if (date) where.date = parseLeaveDate(date);
     if (branchId) {
       where.AND = [
         ...(Array.isArray(where.AND) ? where.AND : []),
@@ -312,7 +308,7 @@ export class LeaveService {
       action: 'LEAVE_CANCELLED',
       source: 'LEAVE_REQUEST',
       sourceId: id,
-      date: this.toDateKey(leave.date),
+      date: leaveDateKey(leave.date),
     });
     return cancelled;
   }
@@ -328,15 +324,13 @@ export class LeaveService {
     if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, user.branchId);
 
-    const startDate = input.startDate
-      ? this.parseDateOnly(input.startDate)
-      : null;
-    const endDate = input.endDate ? this.parseDateOnly(input.endDate) : null;
+    const startDate = input.startDate ? parseLeaveDate(input.startDate) : null;
+    const endDate = input.endDate ? parseLeaveDate(input.endDate) : null;
     if (startDate && endDate && endDate < startDate) {
       throw new BadRequestException('종료일은 시작일보다 빠를 수 없습니다.');
     }
 
-    const today = this.todayInKorea();
+    const today = todayInSeoul();
     const fixedLeave = await this.runSerializable(async (tx) => {
       const created = await tx.fixedLeave.create({
         data: {
@@ -349,7 +343,7 @@ export class LeaveService {
           endDate,
         },
       });
-      if (this.fixedLeaveAppliesOn(created, today)) {
+      if (fixedLeaveAppliesOn(created, today)) {
         await this.reconcileAttendanceForLeaveChangeInTransaction(
           tx,
           user.id,
@@ -403,13 +397,13 @@ export class LeaveService {
       throw new NotFoundException('고정 휴무를 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, fixedLeave.user.branchId);
 
-    const today = this.todayInKorea();
+    const today = todayInSeoul();
     const cancelled = await this.runSerializable(async (tx) => {
       const updated = await tx.fixedLeave.update({
         where: { id },
         data: { isActive: false },
       });
-      if (this.fixedLeaveAppliesOn(fixedLeave, today)) {
+      if (fixedLeaveAppliesOn(fixedLeave, today)) {
         await this.reconcileAttendanceForLeaveChangeInTransaction(
           tx,
           fixedLeave.userId,
@@ -440,8 +434,8 @@ export class LeaveService {
       throw new NotFoundException('고정 휴무를 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, fixedLeave.user.branchId);
 
-    const date = this.parseDateOnly(input.date);
-    if (!this.fixedLeaveAppliesOn(fixedLeave, date)) {
+    const date = parseLeaveDate(input.date);
+    if (!fixedLeaveAppliesOn(fixedLeave, date)) {
       throw new BadRequestException(
         '해당 날짜에는 적용되는 고정 휴무가 없습니다.',
       );
@@ -474,7 +468,7 @@ export class LeaveService {
     input: GetLeaveAttendanceCoverageInput,
     authUser: JwtPayload,
   ) {
-    const date = this.parseDateOnly(input.date);
+    const date = parseLeaveDate(input.date);
     const branchId = managerBranchScope(authUser, input.branchId);
     const userScope: Prisma.UserWhereInput = {};
     if (branchId) userScope.branchId = branchId;
@@ -491,7 +485,7 @@ export class LeaveService {
       this.prisma.fixedLeave.findMany({
         where: {
           isActive: true,
-          dayOfWeek: this.dayOfWeek(date),
+          dayOfWeek: leaveDayOfWeek(date),
           user: userScope,
           AND: [
             { OR: [{ startDate: null }, { startDate: { lte: date } }] },
@@ -563,7 +557,7 @@ export class LeaveService {
     if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다');
     assertManagerCanAccessBranch(authUser, user.branchId);
 
-    const date = this.parseDateOnly(input.date);
+    const date = parseLeaveDate(input.date);
     const specialLeave = await this.runSerializable(async (tx) => {
       const created = await tx.specialLeave.create({
         data: {
@@ -604,8 +598,8 @@ export class LeaveService {
     if (input.userId) where.userId = input.userId;
     if (branchId) where.user = { branchId };
     if (input.month) {
-      this.assertMonth(input.month);
-      const { start, end } = this.getMonthRange(input.month);
+      assertLeaveMonth(input.month);
+      const { start, end } = leaveMonthRange(input.month);
       where.date = { gte: start, lt: end };
     }
 
@@ -643,141 +637,9 @@ export class LeaveService {
       action: 'SPECIAL_LEAVE_CANCELLED',
       source: 'SPECIAL_LEAVE',
       sourceId: id,
-      date: this.toDateKey(leave.date),
+      date: leaveDateKey(leave.date),
     });
     return cancelled;
-  }
-
-  private assertMonth(month: string): void {
-    const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
-    if (!match) {
-      throw new BadRequestException('월은 YYYY-MM 형식이어야 합니다.');
-    }
-
-    const year = Number(match[1]);
-    const monthNumber = Number(match[2]);
-    const date = new Date(Date.UTC(year, monthNumber - 1, 1));
-    if (
-      date.getUTCFullYear() !== year ||
-      date.getUTCMonth() !== monthNumber - 1
-    ) {
-      throw new BadRequestException('월이 올바르지 않습니다.');
-    }
-  }
-
-  private getMonthRange(month: string): { start: Date; end: Date } {
-    const [year, monthNumber] = month.split('-').map(Number);
-    return {
-      start: new Date(Date.UTC(year, monthNumber - 1, 1)),
-      end: new Date(Date.UTC(year, monthNumber, 1)),
-    };
-  }
-
-  private parseDateOnly(value: string): Date {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    if (!match) {
-      throw new BadRequestException('날짜는 YYYY-MM-DD 형식이어야 합니다.');
-    }
-
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    if (
-      Number.isNaN(date.getTime()) ||
-      date.getUTCFullYear() !== year ||
-      date.getUTCMonth() !== month - 1 ||
-      date.getUTCDate() !== day
-    ) {
-      throw new BadRequestException('날짜가 올바르지 않습니다.');
-    }
-    return date;
-  }
-
-  private dayOfWeek(date: Date): DayOfWeek {
-    return [
-      DayOfWeek.SUN,
-      DayOfWeek.MON,
-      DayOfWeek.TUE,
-      DayOfWeek.WED,
-      DayOfWeek.THU,
-      DayOfWeek.FRI,
-      DayOfWeek.SAT,
-    ][date.getUTCDay()];
-  }
-
-  private fixedLeaveAppliesOn(
-    fixedLeave: {
-      dayOfWeek: DayOfWeek;
-      startDate: Date | null;
-      endDate: Date | null;
-    },
-    date: Date,
-  ): boolean {
-    return (
-      fixedLeave.dayOfWeek === this.dayOfWeek(date) &&
-      (!fixedLeave.startDate || fixedLeave.startDate <= date) &&
-      (!fixedLeave.endDate || fixedLeave.endDate >= date)
-    );
-  }
-
-  private expandFixedLeaves(
-    fixedLeaves: Array<{
-      id: string;
-      dayOfWeek: DayOfWeek;
-      slots: number[];
-      reason: string;
-      startDate: Date | null;
-      endDate: Date | null;
-      exceptions: Array<{ date: Date }>;
-    }>,
-    start: Date,
-    end: Date,
-  ) {
-    const items: Array<{
-      source: 'FIXED';
-      id: string;
-      date: Date;
-      type: 'FIXED';
-      status: 'ACTIVE';
-      reason: string;
-      slots: number[];
-    }> = [];
-
-    for (const fixedLeave of fixedLeaves) {
-      const exceptionDates = new Set(
-        fixedLeave.exceptions.map((exception) =>
-          this.toDateKey(exception.date),
-        ),
-      );
-      for (
-        const date = new Date(start);
-        date < end;
-        date.setUTCDate(date.getUTCDate() + 1)
-      ) {
-        const occurrence = new Date(date);
-        if (
-          this.fixedLeaveAppliesOn(fixedLeave, occurrence) &&
-          !exceptionDates.has(this.toDateKey(occurrence))
-        ) {
-          items.push({
-            source: 'FIXED',
-            id: fixedLeave.id,
-            date: occurrence,
-            type: 'FIXED',
-            status: 'ACTIVE',
-            reason: fixedLeave.reason,
-            slots: fixedLeave.slots,
-          });
-        }
-      }
-    }
-
-    return items;
-  }
-
-  private toDateKey(date: Date): string {
-    return date.toISOString().slice(0, 10);
   }
 
   private emitLeaveUpdated(
@@ -788,21 +650,6 @@ export class LeaveService {
     const event = { userId, ...payload };
     this.events.emitToManagers('leave:updated', event, branchId);
     this.events.emitToUser(userId, 'leave:updated', event);
-  }
-
-  private todayInKorea(): Date {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Seoul',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date());
-    const values = Object.fromEntries(
-      parts
-        .filter((part) => part.type !== 'literal')
-        .map((part) => [part.type, part.value]),
-    );
-    return this.parseDateOnly(`${values.year}-${values.month}-${values.day}`);
   }
 
   private async updateLeaveStatus(
@@ -835,7 +682,7 @@ export class LeaveService {
         status === LeaveStatus.REJECTED ? 'LEAVE_REJECTED' : 'LEAVE_APPROVED',
       source: 'LEAVE_REQUEST',
       sourceId: id,
-      date: this.toDateKey(leave.date),
+      date: leaveDateKey(leave.date),
     });
     return updated;
   }
