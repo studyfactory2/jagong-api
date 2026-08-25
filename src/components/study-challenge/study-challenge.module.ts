@@ -8,6 +8,7 @@ import { StudyChallengeController } from './study-challenge.controller';
 import { StudyChallengeService } from './study-challenge.service';
 import { StudyChallengeAdminQueryService } from './services/study-challenge-admin-query.service';
 import { StudyChallengeEligibilityService } from './services/study-challenge-eligibility.service';
+import { StudyChallengeEnrollmentService } from './services/study-challenge-enrollment.service';
 import { StudyChallengeMemberQueryService } from './services/study-challenge-member-query.service';
 import { StudyChallengeReconciliationService } from './services/study-challenge-reconciliation.service';
 import { StudyChallengeTerminationService } from './services/study-challenge-termination.service';
@@ -19,6 +20,7 @@ import { StudyChallengeTerminationService } from './services/study-challenge-ter
     StudyChallengeService,
     StudyChallengeAdminQueryService,
     StudyChallengeEligibilityService,
+    StudyChallengeEnrollmentService,
     StudyChallengeMemberQueryService,
     StudyChallengeReconciliationService,
     StudyChallengeTerminationService,
