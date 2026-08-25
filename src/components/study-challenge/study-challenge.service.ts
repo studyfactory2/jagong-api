@@ -9,7 +9,6 @@ import { randomUUID } from 'node:crypto';
 import {
   MemberStatus,
   MembershipGrantType,
-  PaymentStatus,
   Prisma,
   Role,
   StudyChallengeConsentMethod,
@@ -38,6 +37,7 @@ import {
 } from '../../libs/study-challenge-rules';
 import { extendMembershipEnd } from '../membership/domain/membership-window';
 import { StudyDurationAggregationService } from '../study-time/services/study-duration-aggregation.service';
+import { StudyChallengeEligibilityService } from './services/study-challenge-eligibility.service';
 import { StudyChallengeReconciliationService } from './services/study-challenge-reconciliation.service';
 
 const DAYS_PER_WEEK = 7;
@@ -49,12 +49,6 @@ const CHALLENGE_EXTENSION_MEMO = '4주 공부 도전 이용기간 연장';
 type StudyChallengeWithWeeks = Prisma.StudyChallengeGetPayload<{
   include: { weeks: true };
 }>;
-
-type EligibleAccess = {
-  kind: 'PAYMENT' | 'REWARD';
-  id: string;
-  periodEnd: Date;
-};
 
 type ChallengeWindow = {
   startsAt: Date;
@@ -80,6 +74,7 @@ export class StudyChallengeService {
     private readonly prisma: PrismaService,
     private readonly reconciliation: StudyChallengeReconciliationService,
     private readonly studyDuration: StudyDurationAggregationService,
+    private readonly eligibility: StudyChallengeEligibilityService,
   ) {}
 
   public async getMyChallengeStatus(userId: string) {
@@ -195,7 +190,7 @@ export class StudyChallengeService {
       }
 
       if (!unavailableReason) {
-        const eligibleAccess = await this.findEligibleAccess(
+        const eligibleAccess = await this.eligibility.findEligibleAccess(
           tx,
           userId,
           startsAt,
@@ -435,7 +430,7 @@ export class StudyChallengeService {
           );
         }
 
-        const eligibleAccess = await this.findEligibleAccess(
+        const eligibleAccess = await this.eligibility.findEligibleAccess(
           tx,
           userId,
           startsAt,
@@ -478,7 +473,7 @@ export class StudyChallengeService {
         const challenge = await tx.studyChallenge.create({
           data: {
             userId,
-            ...this.eligibilityData(eligibleAccess),
+            ...this.eligibility.eligibilityData(eligibleAccess),
             rulesVersion: command.rulesVersion,
             confirmedAt,
             startsAt,
@@ -642,163 +637,6 @@ export class StudyChallengeService {
         '이미 다른 참여 경로 또는 동의 정보로 확정된 공부 도전입니다. 최신 상태를 확인해 주세요.',
       );
     }
-  }
-
-  private async findEligibleAccess(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    startsAt: Date,
-    existing: StudyChallengeWithWeeks | null,
-  ): Promise<EligibleAccess | null> {
-    if (existing?.eligibilityPaymentId && existing.eligibilityGrantId) {
-      throw new ConflictException(
-        '공부 도전의 이용권 출처 정보가 올바르지 않습니다.',
-      );
-    }
-
-    if (existing?.eligibilityPaymentId) {
-      const payment = await tx.payment.findFirst({
-        where: {
-          id: existing.eligibilityPaymentId,
-          userId,
-          status: PaymentStatus.PAID,
-          periodStart: { not: null },
-          periodEnd: { not: null },
-        },
-        select: { id: true, periodStart: true, periodEnd: true },
-      });
-      if (payment?.periodStart && payment.periodEnd) {
-        return this.toEligibleAccess(
-          'PAYMENT',
-          payment.id,
-          payment.periodStart,
-          payment.periodEnd,
-          startsAt,
-        );
-      }
-      return null;
-    }
-
-    if (existing?.eligibilityGrantId) {
-      const grant = await tx.membershipGrant.findFirst({
-        where: {
-          id: existing.eligibilityGrantId,
-          userId,
-          type: MembershipGrantType.CHALLENGE_REWARD,
-          cancelledAt: null,
-        },
-        select: { id: true, periodStart: true, periodEnd: true },
-      });
-      if (grant) {
-        return this.toEligibleAccess(
-          'REWARD',
-          grant.id,
-          grant.periodStart,
-          grant.periodEnd,
-          startsAt,
-        );
-      }
-      return null;
-    }
-
-    if (existing) {
-      throw new ConflictException('공부 도전의 이용권 출처 정보가 없습니다.');
-    }
-
-    const [payments, rewards] = await Promise.all([
-      tx.payment.findMany({
-        where: {
-          userId,
-          status: PaymentStatus.PAID,
-          periodStart: { not: null },
-          periodEnd: { not: null },
-        },
-        select: {
-          id: true,
-          planMonths: true,
-          periodStart: true,
-          periodEnd: true,
-          _count: {
-            select: {
-              studyChallenges: {
-                where: { confirmedAt: { not: null } },
-              },
-            },
-          },
-        },
-      }),
-      tx.membershipGrant.findMany({
-        where: {
-          userId,
-          type: MembershipGrantType.CHALLENGE_REWARD,
-          cancelledAt: null,
-          eligibleStudyChallenge: null,
-        },
-        select: { id: true, periodStart: true, periodEnd: true },
-      }),
-    ]);
-
-    const paid = payments
-      .flatMap((payment) => {
-        if (!payment.periodStart || !payment.periodEnd) return [];
-        if (payment._count.studyChallenges >= payment.planMonths) return [];
-        const access = this.toEligibleAccess(
-          'PAYMENT',
-          payment.id,
-          payment.periodStart,
-          payment.periodEnd,
-          startsAt,
-        );
-        return access ? [access] : [];
-      })
-      .sort((a, b) => b.periodEnd.getTime() - a.periodEnd.getTime())[0];
-    if (paid) {
-      return { kind: 'PAYMENT', id: paid.id, periodEnd: paid.periodEnd };
-    }
-
-    const reward = rewards
-      .flatMap((grant) => {
-        const access = this.toEligibleAccess(
-          'REWARD',
-          grant.id,
-          grant.periodStart,
-          grant.periodEnd,
-          startsAt,
-        );
-        return access ? [access] : [];
-      })
-      .sort((a, b) => b.periodEnd.getTime() - a.periodEnd.getTime())[0];
-    if (!reward) return null;
-
-    return { kind: 'REWARD', id: reward.id, periodEnd: reward.periodEnd };
-  }
-
-  private toEligibleAccess(
-    kind: EligibleAccess['kind'],
-    id: string,
-    periodStartValue: Date,
-    periodEndValue: Date,
-    startsAt: Date,
-  ): EligibleAccess | null {
-    const periodStart = startOfSeoulDay(periodStartValue);
-    const periodEnd = startOfSeoulDay(periodEndValue);
-    if (periodStart > startsAt || startsAt >= periodEnd) return null;
-    return { kind, id, periodEnd };
-  }
-
-  private eligibilityData(eligibleAccess: EligibleAccess): {
-    eligibilityPaymentId: string | null;
-    eligibilityGrantId: string | null;
-  } {
-    return eligibleAccess.kind === 'PAYMENT'
-      ? {
-          eligibilityPaymentId: eligibleAccess.id,
-          eligibilityGrantId: null,
-        }
-      : {
-          eligibilityPaymentId: null,
-          eligibilityGrantId: eligibleAccess.id,
-        };
   }
 
   private async ensureChallengeCoverage(
