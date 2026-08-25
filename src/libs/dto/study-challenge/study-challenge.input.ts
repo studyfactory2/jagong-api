@@ -22,7 +22,7 @@ export const STUDY_CHALLENGE_CONSENTED_AT_PATTERN =
 export class JoinStudyChallengeInput {
   @IsBoolean()
   @Equals(true, { message: '공부 도전 규칙에 동의해야 참여할 수 있습니다.' })
-  acceptedRules: boolean;
+  acceptedRules: unknown;
 
   @IsString()
   @MaxLength(40)
@@ -77,7 +77,13 @@ export class AdminEnrollStudyChallengeInput {
   @MaxLength(40)
   consentedAt: string;
 
-  @Matches(/^(?=[\s\S]{1,500}$)(?=[\s\S]*\S)[\s\S]*$/, {
+  @IsString({
+    message: '회원 동의 근거를 500자 이내로 입력해 주세요.',
+  })
+  @MaxLength(500, {
+    message: '회원 동의 근거를 500자 이내로 입력해 주세요.',
+  })
+  @Matches(/\S/, {
     message: '회원 동의 근거를 500자 이내로 입력해 주세요.',
   })
   consentEvidence: unknown;
@@ -88,7 +94,6 @@ export class TerminateMyStudyChallengeInput {
   @Equals(true, {
     message: '공부 도전 종료 내용을 확인해야 합니다.',
   })
-  // `unknown` prevents implicit conversion from turning the string "false" into true.
   confirmedTermination: unknown;
 
   @IsOptional()
@@ -104,7 +109,13 @@ export class TerminateAdminStudyChallengeInput {
   })
   confirmedTermination: unknown;
 
-  @Matches(/^(?=[\s\S]{1,500}$)(?=[\s\S]*\S)[\s\S]*$/, {
+  @IsString({
+    message: '관리자 종료 사유를 500자 이내로 입력해 주세요.',
+  })
+  @MaxLength(500, {
+    message: '관리자 종료 사유를 500자 이내로 입력해 주세요.',
+  })
+  @Matches(/\S/, {
     message: '관리자 종료 사유를 500자 이내로 입력해 주세요.',
   })
   reasonNote: unknown;
