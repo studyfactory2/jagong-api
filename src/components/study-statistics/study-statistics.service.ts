@@ -14,11 +14,13 @@ import {
   StudyLeaderboardMemberDto,
   StudyStatisticsDto,
 } from '../../libs/dto/study-statistics/study-statistics';
+import type { JwtPayload } from '../../libs/dto/user/user';
 import {
   addSeoulMonths,
   parseSeoulDateOnly,
   seoulDateOnly,
 } from '../../libs/seoul-time';
+import { assertManagerCanAccessBranch } from '../auth/branch-scope';
 import {
   StudyDurationAggregationService,
   StudyDurationWindow,
@@ -81,6 +83,23 @@ export class StudyStatisticsService {
         ),
       };
     });
+  }
+
+  public async getMemberStatistics(
+    userId: string,
+    authUser: JwtPayload,
+    generatedAt: Date = new Date(),
+  ): Promise<StudyStatisticsDto> {
+    const member = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, role: true, branchId: true },
+    });
+    if (!member || member.role !== Role.MEMBER) {
+      throw new NotFoundException('회원을 찾을 수 없습니다.');
+    }
+    assertManagerCanAccessBranch(authUser, member.branchId);
+
+    return await this.getMyStatistics(member.id, generatedAt);
   }
 
   public async getWeeklyLeaderboard(

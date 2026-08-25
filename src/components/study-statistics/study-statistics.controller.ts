@@ -1,9 +1,17 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { Role } from '@prisma/client';
 import {
   GetMonthlyStudyReportInput,
   GetOvernightVoluntaryStudyInput,
 } from '../../libs/dto/study-statistics/study-statistics.input';
+import type { JwtPayload } from '../../libs/dto/user/user';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { MembershipGuard } from '../auth/guards/membership.guard';
@@ -40,6 +48,17 @@ export class StudyStatisticsController {
   public async getWeeklyLeaderboard(@AuthUser('userId') userId: string) {
     console.log('GET: getWeeklyStudyLeaderboard');
     return await this.studyStatistics.getWeeklyLeaderboard(userId);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('members/:id')
+  public async getMemberStatistics(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) userId: string,
+  ) {
+    console.log('GET: getMemberStudyStatistics');
+    return await this.studyStatistics.getMemberStatistics(userId, authUser);
   }
 
   @Roles(Role.ADMIN)
