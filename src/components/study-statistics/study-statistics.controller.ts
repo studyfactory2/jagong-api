@@ -52,6 +52,14 @@ export class StudyStatisticsController {
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
+  @Get('camera/weekly')
+  public async getAdminCameraWeeklyStudy(@AuthUser() authUser: JwtPayload) {
+    console.log('GET: getAdminCameraWeeklyStudy');
+    return await this.studyStatistics.getAdminCameraWeeklyStudy(authUser);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
   @Get('members/:id')
   public async getMemberStatistics(
     @AuthUser() authUser: JwtPayload,

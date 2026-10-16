@@ -14,6 +14,17 @@ export class StudyStatisticsDto {
   currentMonth: StudyDurationTotalDto;
 }
 
+export class AdminCameraWeeklyStudyMemberDto {
+  userId: string;
+  studySeconds: number;
+}
+
+export class AdminCameraWeeklyStudyDto {
+  generatedAt: Date;
+  window: StudyStatisticsWindowDto;
+  members: AdminCameraWeeklyStudyMemberDto[];
+}
+
 export class MonthlyStudyDayDto {
   date: string;
   studySeconds: number;
