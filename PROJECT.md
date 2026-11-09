@@ -260,6 +260,37 @@ uses PRESENT/LATE/ABSENT/EXCUSED; one global timetable remains authoritative.
 > Weekly rule (대표님): **3 half-day units / Mon–Sun** — 월차(FULL)=2, 반차=1 → 월차1+반차1 또는 반차3.
 > #5 TODO: `POST /api/leaves/cancel/:id` (미래만), `GET /api/leaves?month=`, admin 외출/모의/스터디 등록.
 
+#### Fixed-leave cancellation: preserved history
+
+`POST /api/leaves/fixed/cancel/:id` keeps its existing ADMIN/STAFF branch
+authorization and returns the fixed rule. The first successful cancellation stores
+`cancelledFromDate` (first Seoul calendar date no longer covered), `cancelledAt`
+(the server timestamp), and `cancelledBy` (authenticated actor), and sets
+`isActive=false`. The original start/end dates, periods, reason, and exceptions
+are not rewritten. Repeated/concurrent requests keep the first result and do not
+reconcile attendance or emit another `leave:updated` event.
+
+The active-rule list excludes cancelled rules. Member calendars, manager date
+coverage, and verified-attendance coverage still include a cancelled rule for
+dates strictly before its recorded cutoff, honoring its original range and
+exceptions. Cancellation only reconciles affected ended automatic periods on the
+captured Seoul date when the rule covered that date; earlier dates are not
+recomputed. Existing manual attendance decisions and verified study facts keep
+their normal authority. Today's automatic leave-based status may change when
+coverage is removed, and overlapping leave is reevaluated by the existing engine.
+The whole-date exception endpoint uses the same effective rule inside its
+transaction: dates before the cutoff remain eligible, dates on/after it do not.
+
+The nullable-column migration does not backfill legacy inactive rules. Rows with
+`isActive=false` and no recorded cutoff remain hidden; `updatedAt` is not reliable
+cancellation history and must not be used to reconstruct them. Apply the additive
+migration before deploying the matching calendar/attendance readers and regenerate
+the Prisma Client locally. Older code remains fail-closed for future coverage,
+but cannot show this preserved history until the new readers are running.
+
+This slice does not change one-off/special leave, add per-period cancellation,
+alter fixed-rule creation, or expose new frontend actions.
+
 ### Consultation — `/api/consultations` ✅ (expanded)
 
 ```

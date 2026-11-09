@@ -306,7 +306,10 @@ export class LeaveService {
   ) {
     const { page, limit, skip } = pagination(input);
     const branchId = managerBranchScope(authUser, input.branchId);
-    const where: Prisma.FixedLeaveWhereInput = { isActive: true };
+    const where: Prisma.FixedLeaveWhereInput = {
+      isActive: true,
+      cancelledFromDate: null,
+    };
     if (input.userId) where.userId = input.userId;
     if (branchId) where.user = { branchId };
 
@@ -328,36 +331,60 @@ export class LeaveService {
   }
 
   public async cancelFixedLeave(id: string, authUser: JwtPayload) {
-    const fixedLeave = await this.prisma.fixedLeave.findUnique({
-      where: { id },
-      include: { user: { select: { id: true, branchId: true } } },
-    });
-    if (!fixedLeave)
-      throw new NotFoundException('고정 휴무를 찾을 수 없습니다');
-    assertManagerCanAccessBranch(authUser, fixedLeave.user.branchId);
+    // One clock snapshot keeps retries crossing Seoul midnight on the same date.
+    const cancelledAt = new Date();
+    const cancelledFromDate = todayInSeoul(cancelledAt);
+    const result = await this.runSerializable(async (tx) => {
+      const fixedLeave = await tx.fixedLeave.findUnique({
+        where: { id },
+        include: { user: { select: { id: true, branchId: true } } },
+      });
+      if (!fixedLeave)
+        throw new NotFoundException('고정 휴무를 찾을 수 없습니다');
+      const { user, ...rule } = fixedLeave;
+      assertManagerCanAccessBranch(authUser, user.branchId);
 
-    const today = todayInSeoul();
-    const cancelled = await this.runSerializable(async (tx) => {
+      // First cancellation wins, including its actor and date. Do not infer a
+      // cutoff for legacy inactive rules or modify them on a later-day retry.
+      if (!rule.isActive || rule.cancelledFromDate) {
+        return { rule, branchId: user.branchId, changed: false };
+      }
+      const appliesToday = fixedLeaveAppliesOn(rule, cancelledFromDate);
+      const exception = appliesToday
+        ? await tx.fixedLeaveException.findUnique({
+            where: {
+              fixedLeaveId_date: { fixedLeaveId: id, date: cancelledFromDate },
+            },
+          })
+        : null;
       const updated = await tx.fixedLeave.update({
         where: { id },
-        data: { isActive: false },
+        data: {
+          isActive: false,
+          cancelledFromDate,
+          cancelledAt,
+          cancelledBy: authUser.userId,
+        },
       });
-      if (fixedLeaveAppliesOn(fixedLeave, today)) {
+      if (appliesToday && !exception) {
         await this.reconcileAttendanceForLeaveChangeInTransaction(
           tx,
-          fixedLeave.userId,
-          today,
-          fixedLeave.slots,
+          rule.userId,
+          cancelledFromDate,
+          rule.slots,
+          cancelledAt,
         );
       }
-      return updated;
+      return { rule: updated, branchId: user.branchId, changed: true };
     });
-    this.emitLeaveUpdated(fixedLeave.userId, fixedLeave.user.branchId, {
-      action: 'FIXED_LEAVE_CANCELLED',
-      source: 'FIXED_LEAVE',
-      sourceId: id,
-    });
-    return cancelled;
+    if (result.changed) {
+      this.emitLeaveUpdated(result.rule.userId, result.branchId, {
+        action: 'FIXED_LEAVE_CANCELLED',
+        source: 'FIXED_LEAVE',
+        sourceId: id,
+      });
+    }
+    return result.rule;
   }
 
   public async cancelFixedLeaveOccurrence(
@@ -365,22 +392,22 @@ export class LeaveService {
     input: CreateFixedLeaveExceptionInput,
     authUser: JwtPayload,
   ) {
-    const fixedLeave = await this.prisma.fixedLeave.findUnique({
-      where: { id },
-      include: { user: { select: { id: true, branchId: true } } },
-    });
-    if (!fixedLeave)
-      throw new NotFoundException('고정 휴무를 찾을 수 없습니다');
-    assertManagerCanAccessBranch(authUser, fixedLeave.user.branchId);
-
     const date = parseLeaveDate(input.date);
-    if (!fixedLeaveAppliesOn(fixedLeave, date)) {
-      throw new BadRequestException(
-        '해당 날짜에는 적용되는 고정 휴무가 없습니다.',
-      );
-    }
-
-    const exception = await this.runSerializable(async (tx) => {
+    const result = await this.runSerializable(async (tx) => {
+      // Read the cutoff in this transaction so a concurrent rule cancellation
+      // cannot leave an exception on a date the rule no longer covers.
+      const fixedLeave = await tx.fixedLeave.findUnique({
+        where: { id },
+        include: { user: { select: { id: true, branchId: true } } },
+      });
+      if (!fixedLeave)
+        throw new NotFoundException('고정 휴무를 찾을 수 없습니다');
+      assertManagerCanAccessBranch(authUser, fixedLeave.user.branchId);
+      if (!fixedLeaveAppliesOn(fixedLeave, date)) {
+        throw new BadRequestException(
+          '해당 날짜에는 적용되는 고정 휴무가 없습니다.',
+        );
+      }
       const updated = await tx.fixedLeaveException.upsert({
         where: { fixedLeaveId_date: { fixedLeaveId: id, date } },
         update: { createdBy: authUser.userId },
@@ -392,15 +419,19 @@ export class LeaveService {
         date,
         fixedLeave.slots,
       );
-      return updated;
+      return {
+        exception: updated,
+        userId: fixedLeave.userId,
+        branchId: fixedLeave.user.branchId,
+      };
     });
-    this.emitLeaveUpdated(fixedLeave.userId, fixedLeave.user.branchId, {
+    this.emitLeaveUpdated(result.userId, result.branchId, {
       action: 'FIXED_LEAVE_OCCURRENCE_CANCELLED',
       source: 'FIXED_LEAVE',
       sourceId: id,
       date: input.date,
     });
-    return exception;
+    return result.exception;
   }
 
   public async getAttendanceCoverage(
@@ -423,7 +454,10 @@ export class LeaveService {
       }),
       this.prisma.fixedLeave.findMany({
         where: {
-          isActive: true,
+          OR: [
+            { isActive: true, cancelledFromDate: null },
+            { cancelledFromDate: { gt: date } },
+          ],
           dayOfWeek: leaveDayOfWeek(date),
           user: userScope,
           AND: [
@@ -631,12 +665,13 @@ export class LeaveService {
     userId: string,
     date: Date,
     affectedPeriods: LeaveType | readonly number[],
+    referenceAt: Date = new Date(),
   ): Promise<void> {
     await this.verifiedAttendance.reconcileEndedMemberDateInTransaction(
       tx,
       userId,
       date,
-      new Date(),
+      referenceAt,
       affectedPeriods,
     );
   }

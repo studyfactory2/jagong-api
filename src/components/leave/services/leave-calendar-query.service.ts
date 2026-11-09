@@ -33,7 +33,10 @@ export class LeaveCalendarQueryService {
         this.prisma.fixedLeave.findMany({
           where: {
             userId,
-            isActive: true,
+            OR: [
+              { isActive: true, cancelledFromDate: null },
+              { cancelledFromDate: { gt: start } },
+            ],
             AND: [
               { OR: [{ startDate: null }, { startDate: { lt: end } }] },
               { OR: [{ endDate: null }, { endDate: { gte: start } }] },

@@ -78,13 +78,13 @@ export function leaveDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-export function todayInSeoul(): Date {
+export function todayInSeoul(referenceAt: Date = new Date()): Date {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Seoul',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(referenceAt);
   const values = Object.fromEntries(
     parts
       .filter((part) => part.type !== 'literal')

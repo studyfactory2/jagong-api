@@ -3,8 +3,10 @@ import { leaveDateKey, leaveDayOfWeek } from './leave-date';
 
 type FixedLeavePeriod = {
   dayOfWeek: DayOfWeek;
+  isActive: boolean;
   startDate: Date | null;
   endDate: Date | null;
+  cancelledFromDate: Date | null;
 };
 
 type FixedLeaveCalendarSource = FixedLeavePeriod & {
@@ -29,6 +31,11 @@ export function fixedLeaveAppliesOn(
   date: Date,
 ): boolean {
   return (
+    // A recorded cutoff preserves earlier occurrences. Legacy inactive rules
+    // have no trustworthy cutoff and must never be reconstructed from updatedAt.
+    (fixedLeave.cancelledFromDate
+      ? date < fixedLeave.cancelledFromDate
+      : fixedLeave.isActive) &&
     fixedLeave.dayOfWeek === leaveDayOfWeek(date) &&
     (!fixedLeave.startDate || fixedLeave.startDate <= date) &&
     (!fixedLeave.endDate || fixedLeave.endDate >= date)

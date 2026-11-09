@@ -795,7 +795,10 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
       tx.fixedLeave.findFirst({
         where: {
           userId,
-          isActive: true,
+          OR: [
+            { isActive: true, cancelledFromDate: null },
+            { cancelledFromDate: { gt: date } },
+          ],
           dayOfWeek: this.dayOfWeekForDate(date),
           slots: { has: slot },
           AND: [
