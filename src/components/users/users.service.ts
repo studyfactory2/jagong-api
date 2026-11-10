@@ -594,6 +594,7 @@ export class UsersService {
     pendingLeaves: number;
     unanswered: number;
     unreadChatRooms: number;
+    unreadConsultations?: number;
     working: number;
   }> {
     const branchId = authUser ? managerBranchScope(authUser) : undefined;
@@ -681,6 +682,11 @@ export class UsersService {
       }),
     ]);
 
+    const unreadConsultations =
+      authUser?.role === Role.ADMIN
+        ? await this.prisma.consultation.count({ where: { needsReview: true } })
+        : undefined;
+
     return {
       activeMembers,
       totalMembers,
@@ -689,6 +695,7 @@ export class UsersService {
       pendingLeaves,
       unanswered,
       unreadChatRooms,
+      ...(unreadConsultations !== undefined ? { unreadConsultations } : {}),
       working: workingRows.length,
     };
   }

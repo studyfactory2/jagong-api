@@ -597,6 +597,9 @@ model Consultation {
   scheduledAt    DateTime?
   consultType    ConsultationType      @default(PHONE)
   status         ConsultationStatus    @default(PENDING)
+  needsReview    Boolean               @default(true)
+  reviewedAt     DateTime?
+  reviewedById   String?
   userId         String?
   adminNotes     String?
   agoraRoomId    String?

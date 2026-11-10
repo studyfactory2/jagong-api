@@ -15,8 +15,20 @@ export class ConsultationDto {
   scheduledAt?: Date | null;
   consultType: ConsultationType;
   status: ConsultationStatus;
+  needsReview: boolean;
+  reviewedAt?: Date | null;
+  reviewedById?: string | null;
   adminNotes?: string | null;
   agoraRoomId?: string | null; // reused as the meeting link
   createdAt: Date;
   updatedAt: Date;
+}
+
+export class ConsultationReadResultDto {
+  ok: true;
+  id: string;
+  needsReview: boolean;
+  reviewedAt?: Date | null;
+  reviewedById?: string | null;
+  updatedCount: number;
 }

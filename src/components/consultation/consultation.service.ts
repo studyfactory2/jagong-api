@@ -1,9 +1,11 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { AlimtalkService } from '../notify/alimtalk.service';
 import { PolicyService } from '../policy/policy.service';
@@ -15,13 +17,19 @@ import {
   UpdateConsultationInput,
 } from '../../libs/dto/consultation/consultation.input';
 import { paginated, pagination } from '../../libs/dto/common/pagination';
+import { EventsGateway } from '../realtime/events.gateway';
+import type { JwtPayload } from '../../libs/dto/user/user';
+import { ConsultationReadResultDto } from '../../libs/dto/consultation/consultation';
 
 @Injectable()
 export class ConsultationService {
+  private readonly logger = new Logger(ConsultationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly alimtalk: AlimtalkService,
     private readonly policyService: PolicyService,
+    private readonly events: EventsGateway,
   ) {}
 
   // ════════════ PUBLIC ════════════
@@ -93,9 +101,10 @@ export class ConsultationService {
       desiredDate: input.date ?? null,
       timeSlot: input.timeSlot ?? null,
       consultType,
+      needsReview: true,
     };
 
-    return await this.prisma.$transaction(async (tx) => {
+    const consultation = await this.prisma.$transaction(async (tx) => {
       const consultation = await tx.consultation.create({ data });
       await this.policyService.recordConsultationConsent(
         tx,
@@ -105,6 +114,16 @@ export class ConsultationService {
       );
       return consultation;
     });
+
+    this.emitReviewEvent('consultation:created', consultation.id);
+    // Keep the existing public response free of internal review metadata.
+    const {
+      needsReview: _needsReview,
+      reviewedAt: _reviewedAt,
+      reviewedById: _reviewedById,
+      ...publicConsultation
+    } = consultation;
+    return publicConsultation;
   }
 
   // 예약가능/예약완료 표시용: 해당 날짜에 이미 잡힌 시간대 목록
@@ -162,6 +181,47 @@ export class ConsultationService {
   }
 
   // ════════════ ADMIN / STAFF ════════════
+
+  public async markConsultationRead(
+    id: string,
+    authUser: JwtPayload,
+  ): Promise<ConsultationReadResultDto> {
+    if (authUser?.role !== Role.ADMIN || !authUser.userId) {
+      throw new ForbiddenException('관리자만 상담 확인을 처리할 수 있습니다.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Only the first reader changes the row; legacy and repeated reads are no-ops.
+      const updated = await tx.consultation.updateMany({
+        where: { id, needsReview: true },
+        data: {
+          needsReview: false,
+          reviewedAt: new Date(),
+          reviewedById: authUser.userId,
+        },
+      });
+      const consultation = await tx.consultation.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          needsReview: true,
+          reviewedAt: true,
+          reviewedById: true,
+        },
+      });
+      if (!consultation) {
+        throw new NotFoundException('상담 예약을 찾을 수 없습니다.');
+      }
+      return {
+        ok: true as const,
+        ...consultation,
+        updatedCount: updated.count,
+      };
+    });
+
+    if (result.updatedCount > 0) this.emitReviewEvent('consultation:read', id);
+    return result;
+  }
 
   public async getConsultations(input: GetConsultationsInput) {
     console.log('get consultations');
@@ -304,6 +364,20 @@ export class ConsultationService {
     }
 
     return updated;
+  }
+
+  private emitReviewEvent(
+    event: 'consultation:created' | 'consultation:read',
+    id: string,
+  ): void {
+    try {
+      this.events.emitToAdmins(event, { id });
+    } catch {
+      // A socket failure must not turn an already-committed submission into a retry.
+      this.logger.warn(
+        `Failed to emit ${event}; clients must refetch review counts.`,
+      );
+    }
   }
 
   private consultationDateText(

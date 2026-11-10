@@ -4,9 +4,10 @@ import { ConsultationService } from './consultation.service';
 import { AuthModule } from '../auth/auth.module';
 import { NotifyModule } from '../notify/notify.module';
 import { PolicyModule } from '../policy/policy.module';
+import { RealtimeModule } from '../realtime/realtime.module';
 
 @Module({
-  imports: [AuthModule, NotifyModule, PolicyModule],
+  imports: [AuthModule, NotifyModule, PolicyModule, RealtimeModule],
   controllers: [ConsultationController],
   providers: [ConsultationService],
 })

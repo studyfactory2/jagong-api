@@ -303,6 +303,49 @@ alter fixed-rule creation, or expose new frontend actions.
 
 > `status=CONFIRMED` (전화/화상) → **알림톡 자동 발송** (`AlimtalkService`). `meetingLink` → `agoraRoomId`.
 
+#### Shared admin application-unread tracking
+
+`Consultation.needsReview` is separate from appointment/payment status. New
+applications default to `true`. The additive migration excludes existing rows
+with `false`, leaving `reviewedAt` and `reviewedById` null: this means legacy
+records were excluded at rollout, not that someone historically read them.
+No existing application fields, status, or timestamps are rewritten. The
+migration switches the insert default to `true` in the same transaction, so
+inserts from the previous backend after migration also enter the unread queue.
+
+ADMIN-only `GET /api/consultations` includes `needsReview`, `reviewedAt`, and
+`reviewedById`. Fetching/listing never acknowledges an application. Public create
+responses retain their old shape without these internal review fields, and public
+create/normal update inputs cannot set them.
+
+ADMIN-only `POST /api/consultations/:id/read` acknowledges that exact UUID-v4
+application. It takes no body; actor and time come from the authenticated admin
+and server. Response: `{ ok: true, id, needsReview, reviewedAt, reviewedById,
+updatedCount }`. Only `needsReview=true` rows change. First acknowledgment wins;
+repeated/concurrent acknowledgments and excluded legacy rows are successful
+no-ops without replacing audit values. Unknown IDs return 404. This does not
+confirm an appointment, send Alimtalk, create payment links, or alter membership.
+
+`GET /api/users/admin-stats` adds `unreadConsultations` only for ADMIN. It counts
+all `needsReview=true` applications regardless of status, search, or pagination,
+including applicants without linked users/branches. STAFF receives no new field
+and performs no global unread-application query. Existing `pendingConsultations`
+and chat totals keep their original meanings.
+
+After consent + application creation commits, `consultation:created { id }` is
+sent to ADMINs only. A successful first acknowledgment emits
+`consultation:read { id }` after commit. Failed writes, retries, and legacy no-ops
+emit nothing. Socket delivery is best-effort; it cannot turn a committed write
+into an HTTP failure. Frontend consumers must refetch authoritative counts on
+these events and on login/reconnect/focus, and acknowledge only a visibly opened
+application. Existing frontend consumers are unchanged in this backend slice.
+
+Apply the Prisma-generated migration before deploying this backend, then generate
+the Prisma Client. A rolled-back older backend still creates unread rows through
+the DB default but cannot acknowledge or emit review events; catch up by refetching
+after upgrading again. Do not reset/drop the added columns during rollback.
+Payment/design cleanup and badge rendering remain separate frontend work.
+
 ### Chat — `/api/chat` ✅ · CamSession — `/api/cam` ✅
 
 (Q&A board reused as 게시판 1:1 문의; cam data layer uses LiveKit lifecycle reconciliation and manual warnings only.)

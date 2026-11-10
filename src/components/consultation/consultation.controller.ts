@@ -4,12 +4,15 @@ import {
   Get,
   Body,
   Param,
+  ParseUUIDPipe,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { ConsultationService } from './consultation.service';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { AuthUser } from '../auth/decorators/auth-user.decorator';
+import type { JwtPayload } from '../../libs/dto/user/user';
 import { Role } from '@prisma/client';
 import {
   CreateConsultationFeedbackInput,
@@ -67,6 +70,17 @@ export class ConsultationController {
   public async getFeedbacks() {
     console.log('GET: getFeedbacks');
     return await this.consultationService.getFeedbacks();
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post(':id/read')
+  public async markConsultationRead(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    console.log('POST: markConsultationRead');
+    return await this.consultationService.markConsultationRead(id, authUser);
   }
 
   @Roles(Role.ADMIN)
