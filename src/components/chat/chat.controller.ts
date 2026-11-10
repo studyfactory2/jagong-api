@@ -25,6 +25,7 @@ import {
   GetMessagesInput,
   SendRoomMessageInput,
   GetChatRoomsInput,
+  MarkChatRoomReadInput,
 } from '../../libs/dto/chat/chat.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
 
@@ -166,9 +167,10 @@ export class ChatController {
   public async markRoomRead(
     @AuthUser() authUser: JwtPayload,
     @Param('userId') userId: string,
+    @Body() input: MarkChatRoomReadInput,
   ) {
     console.log('POST: markRoomRead');
-    return await this.chatService.markRoomRead(userId, authUser);
+    return await this.chatService.markRoomRead(userId, authUser, input);
   }
 
   @Roles(Role.ADMIN, Role.STAFF)

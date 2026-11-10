@@ -1,4 +1,15 @@
-import { IsString, IsOptional, IsEnum, MaxLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsString,
+  IsOptional,
+  IsEnum,
+  IsUUID,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 import { ChatStatus } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
 
@@ -71,4 +82,15 @@ export class GetChatRoomsInput extends PaginationQuery {
   @IsString()
   @MaxLength(80)
   text?: string;
+}
+
+export class MarkChatRoomReadInput {
+  // Only an omitted field enables the legacy bodyless acknowledgment.
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  messageIds?: string[];
 }

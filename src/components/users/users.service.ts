@@ -593,6 +593,7 @@ export class UsersService {
     paid: number;
     pendingLeaves: number;
     unanswered: number;
+    unreadChatRooms: number;
     working: number;
   }> {
     const branchId = authUser ? managerBranchScope(authUser) : undefined;
@@ -634,6 +635,7 @@ export class UsersService {
       paid,
       pendingLeaves,
       unanswered,
+      unreadChatRooms,
       workingRows,
     ] = await this.prisma.$transaction([
       this.prisma.user.count({
@@ -658,6 +660,12 @@ export class UsersService {
       this.prisma.chatRoomMessage.count({
         where: unreadWhere,
       }),
+      this.prisma.chatRoom.count({
+        where: {
+          ...(branchId ? { user: { branchId } } : {}),
+          messages: { some: { isRead: false, sender: { role: Role.MEMBER } } },
+        },
+      }),
       this.prisma.camSession.findMany({
         where: {
           ...workingWhere,
@@ -680,6 +688,7 @@ export class UsersService {
       paid,
       pendingLeaves,
       unanswered,
+      unreadChatRooms,
       working: workingRows.length,
     };
   }

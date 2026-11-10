@@ -307,6 +307,38 @@ alter fixed-rule creation, or expose new frontend actions.
 
 (Q&A board reused as 게시판 1:1 문의; cam data layer uses LiveKit lifecycle reconciliation and manual warnings only.)
 
+#### Admin chat unread conversations and acknowledgment
+
+`GET /api/users/admin-stats` adds `unreadChatRooms`: the number of authorized
+rooms with at least one unread MEMBER-authored message, independent of list
+pagination/search. ADMIN counts all branches; STAFF counts only its own branch.
+Existing `unanswered` still counts unread member messages; `pendingConsultations`
+still counts PENDING applications, not unseen applications.
+
+`GET /api/chat/rooms/:userId` no longer marks messages read. It retains the
+existing authorized get-or-create room behavior. An ADMIN/STAFF explicitly uses
+`POST /api/chat/rooms/:userId/read` with `{ messageIds: string[] }`: 1–200 unique
+UUID-v4 IDs of MEMBER messages actually displayed from that exact room. All IDs
+are validated before any read update; invalid/foreign/manager-message IDs reject
+the entire request. Already-read IDs are accepted for safe retries. Only these
+IDs become read, so unrelated or newly arriving messages remain unread. Response:
+`{ ok: true, updatedCount: number }`. Acknowledgment is shared among managers, not
+per-admin; manager replies retain their member-facing read state.
+
+For the current frontend, omitting `messageIds` (including a bodyless request)
+temporarily preserves legacy acknowledgment of the unread member-message snapshot
+at POST time. Explicit null/empty/invalid arrays never fall back to legacy mode.
+This legacy mode cannot prove that messages were displayed; the frontend must
+still stop acknowledging hidden threads and adopt explicit IDs in its next slice.
+
+After a successful read change, `chat:room-read { roomId, userId }` is emitted
+only to ADMINs and the affected branch's STAFF. No event is emitted on no-op or
+failed acknowledgments. This is a count/list invalidation: clients refetch scoped
+totals rather than decrementing locally or triggering a read/reload loop. Existing
+`chat:room-updated` send events, member read behavior, and legacy ticket APIs stay
+unchanged. Reconnect/focus refresh and badge rendering are frontend follow-up work.
+No schema migration, consultation read tracking, or payment changes in this slice.
+
 ```
 🔵 POST /api/study-time/resume      verify the exact unmuted LiveKit camera, then resume study
 ```

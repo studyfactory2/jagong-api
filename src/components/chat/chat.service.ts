@@ -14,11 +14,13 @@ import {
   GetMessagesInput,
   SendRoomMessageInput,
   GetChatRoomsInput,
+  MarkChatRoomReadInput,
 } from '../../libs/dto/chat/chat.input';
 import {
   ChatMessageDto,
   ChatRoomDto,
   ChatRoomMessageDto,
+  ChatRoomReadResultDto,
 } from '../../libs/dto/chat/chat';
 import { EventsGateway } from '../realtime/events.gateway';
 import { StorageService } from '../storage/storage.service';
@@ -182,7 +184,6 @@ export class ChatService {
   ): Promise<ChatRoomDto> {
     await this.assertCanManageUser(authUser, userId);
     const room = await this.getOrCreateRoom(userId);
-    await this.markMessagesRead(room.id, authUser.userId);
     return await this.getRoomById(room.id);
   }
 
@@ -229,11 +230,79 @@ export class ChatService {
   public async markRoomRead(
     userId: string,
     authUser: JwtPayload,
-  ): Promise<{ ok: true }> {
-    await this.assertCanManageUser(authUser, userId);
-    const room = await this.getOrCreateRoom(userId);
-    await this.markMessagesRead(room.id, authUser.userId);
-    return { ok: true };
+    input: MarkChatRoomReadInput = {},
+  ): Promise<ChatRoomReadResultDto> {
+    const messageIds = input.messageIds;
+    if (
+      messageIds !== undefined &&
+      (!Array.isArray(messageIds) ||
+        messageIds.length === 0 ||
+        messageIds.length > 200 ||
+        new Set(messageIds).size !== messageIds.length)
+    ) {
+      throw new BadRequestException('읽음 처리할 메시지를 확인해 주세요.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const branchId = await this.assertCanManageUser(authUser, userId, tx);
+      const room = await tx.chatRoom.findUnique({
+        where: { userId },
+        select: { id: true },
+      });
+
+      if (!room) {
+        if (messageIds !== undefined) {
+          throw new BadRequestException(
+            '현재 대화의 회원 메시지만 읽음 처리할 수 있습니다.',
+          );
+        }
+        return { roomId: null, branchId, updatedCount: 0 };
+      }
+
+      // Validate all explicit IDs, including already-read ones, before any update.
+      // Legacy callers acknowledge a snapshot taken now, not messages proven viewed.
+      const messages = await tx.chatRoomMessage.findMany({
+        where: {
+          roomId: room.id,
+          sender: { role: Role.MEMBER },
+          ...(messageIds !== undefined
+            ? { id: { in: messageIds } }
+            : { isRead: false }),
+        },
+        select: { id: true },
+      });
+      if (messageIds !== undefined && messages.length !== messageIds.length) {
+        throw new BadRequestException(
+          '현재 대화의 회원 메시지만 읽음 처리할 수 있습니다.',
+        );
+      }
+      if (!messages.length)
+        return { roomId: room.id, branchId, updatedCount: 0 };
+
+      const scopedBranchId = managerBranchScope(authUser);
+      const updated = await tx.chatRoomMessage.updateMany({
+        where: {
+          roomId: room.id,
+          id: { in: messages.map((message) => message.id) },
+          isRead: false,
+          sender: { role: Role.MEMBER },
+          ...(scopedBranchId
+            ? { room: { user: { branchId: scopedBranchId } } }
+            : {}),
+        },
+        data: { isRead: true },
+      });
+      return { roomId: room.id, branchId, updatedCount: updated.count };
+    });
+
+    if (result.updatedCount > 0) {
+      this.events.emitToManagers(
+        'chat:room-read',
+        { roomId: result.roomId, userId },
+        result.branchId,
+      );
+    }
+    return { ok: true, updatedCount: result.updatedCount };
   }
 
   // ════════════ USER (student) ════════════
@@ -351,8 +420,9 @@ export class ChatService {
   private async assertCanManageUser(
     authUser: JwtPayload,
     userId: string,
+    client: Prisma.TransactionClient = this.prisma,
   ): Promise<string | null> {
-    const user = await this.prisma.user.findUnique({
+    const user = await client.user.findUnique({
       where: { id: userId },
       select: { branchId: true },
     });

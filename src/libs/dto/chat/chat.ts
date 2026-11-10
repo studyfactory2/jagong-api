@@ -59,3 +59,8 @@ export class ChatRoomDto {
   latestMessage?: ChatRoomMessageDto | null;
   unreadCount?: number;
 }
+
+export class ChatRoomReadResultDto {
+  ok: true;
+  updatedCount: number;
+}
