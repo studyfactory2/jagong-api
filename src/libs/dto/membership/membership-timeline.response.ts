@@ -26,7 +26,8 @@ type MembershipTimelineEntryBase = {
   recordedPeriod: { startAt: string | null; endAtExclusive: string | null };
   effectivePeriod: MembershipTimelinePeriod | null;
   originalPeriod: MembershipTimelinePeriod | null;
-  originalPeriodStatus: 'NOT_CAPTURED';
+  originalPeriodStatus: 'CAPTURED' | 'NOT_CAPTURED';
+  originalPeriodCapturedAt: string | null;
   periodStatus: 'VALID' | 'MISSING' | 'INVALID';
   temporalStatus: 'CURRENT' | 'SCHEDULED' | 'ENDED' | 'UNKNOWN';
   // Financial/grant validity, independent of time and account eligibility.

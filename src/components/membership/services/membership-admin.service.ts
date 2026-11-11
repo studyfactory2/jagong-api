@@ -157,6 +157,9 @@ export class MembershipAdminService {
             receiptUrl: input.receiptUrl ?? null,
             periodStart,
             periodEnd,
+            originalPeriodStart: periodStart,
+            originalPeriodEnd: periodEnd,
+            originalPeriodCapturedAt: new Date(),
           },
         });
 

@@ -486,11 +486,14 @@ not a paid-first scheduling/reflow operation.
 
 Each entry includes the exact source ID, raw `recordedPeriod`, Seoul-normalized
 `effectivePeriod` with `endAtExclusive` and inclusive display dates, and
-`periodStatus` (`VALID/MISSING/INVALID`). `originalPeriod` is null and
-`originalPeriodStatus` is `NOT_CAPTURED`: existing schema has no independent
-original snapshot or service-period adjustment audit. Never reconstruct originals
-from plan months, creation time, or grant days. Missing/invalid periods remain
-unknown, not repaired. Original snapshots/history belong to the next slice.
+`periodStatus` (`VALID/MISSING/INVALID`). Payment `originalPeriod` comes only from
+its independently stored original dates, with `originalPeriodStatus: CAPTURED`
+and `originalPeriodCapturedAt` when the complete snapshot is valid. Its timestamps
+retain the exact stored values; display dates use Seoul and an inclusive end.
+Legacy payments, grants, and incomplete/invalid snapshots return null originals,
+`NOT_CAPTURED`, and a null capture timestamp. Never reconstruct originals from
+effective dates, plan months, creation time, or grant days. Unknown dates are not
+repaired by this GET.
 
 `temporalStatus` (`CURRENT/SCHEDULED/ENDED/UNKNOWN`) only describes the recorded
 range at `generatedAt`. `isEntitlement` additionally requires a PAID payment or an
@@ -508,8 +511,51 @@ These flags do not grant edit permission or prove unused time. Related challenge
 status is read as stored: this endpoint never invokes challenge reconciliation.
 It never confirms payments, calculates/applies refunds, updates dates, creates
 grants, emits sockets, or signs receipt URLs. Existing payment detail APIs retain
-receipt/refund evidence. No schema/migration, scheduling, frontend, or existing
-endpoint behavior changes are included in this slice.
+receipt/refund evidence. Reading the timeline never changes scheduling or access.
+
+#### Paid-period original snapshots and adjustment audit foundation
+
+`Payment.periodStart` / `periodEnd` remain the effective service dates. The nullable
+`originalPeriodStart`, `originalPeriodEnd` (exclusive), and
+`originalPeriodCapturedAt` are captured atomically on the first successful PAID
+creation/transition: manual payment, verified member payment, or verified
+consultation payment. Capture time is server time, not the financial `paidAt`.
+Consultation confirmation uses that exact checkout link's retained dates, including
+late successful payments of replaced/cancelled links. A missing, invalid, or
+non-positive Seoul-day range still follows existing financial reconciliation but
+does not receive a fabricated snapshot.
+
+Already-PAID retries never fill or replace originals. Pending checkout creation,
+replacement, pre-registration linking, receipt updates, refunds, and review-flag
+updates do not capture/backfill them. Existing rows remain null without changing
+their dates or timestamps. Existing ADMIN payment responses that return Payment
+scalars also include these additive fields; member/public response mappers remain
+unchanged. Grant originals and challenge benefits are outside this foundation.
+
+`MembershipPeriodAdjustment` and `MembershipPeriodAdjustmentItem` provide empty
+storage for the later controlled paid-period adjustment flow. A header records the
+exact member, target payment, actor and role, reason, occurrence time, unique request
+UUID, and server-generated canonical-request fingerprint. Items record each paid
+period's before/after exclusive dates and DIRECT/REFLOW kind, unique per operation
+and payment. Restrictive foreign keys preserve referenced history. These tables
+have no write/update/delete endpoints yet; they are not database-enforced append-only
+storage against privileged SQL. Future transactional apply must validate member
+ownership, exactly one matching DIRECT item, valid ranges, fingerprint-safe replay,
+stale previews, and challenge/refund restrictions before writing dates or audit rows.
+
+Apply Prisma-generated `20261111053457_add_membership_period_audit` before this
+backend and regenerate Prisma Client. It only adds three nullable Payment columns,
+an enum, and empty audit tables/indexes/foreign keys. There is no legacy backfill or
+data rewrite. Payments finalized by old code during rollout legitimately remain
+`NOT_CAPTURED`; never infer their originals afterward. Application rollback can
+leave the additive storage in place; do not drop it once snapshots/history exist.
+
+This foundation does not add preview/apply endpoints, reflow paid/free periods,
+alter pricing/refunds/challenge eligibility, or independently update User access
+caches. Existing payment-success cache updates retain their behavior. Before future
+effective-date edits, revisit manual/consultation replay comparisons that currently
+depend on effective dates. Payment-date anchoring and free-credit priority remain
+separate scheduling work.
 
 ### Realtime — Socket.IO (`EventsGateway`) ✅ NEW (built)
 

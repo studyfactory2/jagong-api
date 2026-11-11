@@ -66,6 +66,9 @@ export class MembershipTimelineService {
               createdAt: true,
               periodStart: true,
               periodEnd: true,
+              originalPeriodStart: true,
+              originalPeriodEnd: true,
+              originalPeriodCapturedAt: true,
               status: true,
               paidAt: true,
               amount: true,
@@ -117,6 +120,7 @@ export class MembershipTimelineService {
                 referenceAt,
                 payment.status === PaymentStatus.PAID,
               ),
+              ...this.originalPeriodDetails(payment),
               sourceType: 'PAYMENT',
               sourceId: id,
               createdAt: createdAt.toISOString(),
@@ -227,6 +231,7 @@ export class MembershipTimelineService {
     | 'effectivePeriod'
     | 'originalPeriod'
     | 'originalPeriodStatus'
+    | 'originalPeriodCapturedAt'
     | 'periodStatus'
     | 'temporalStatus'
     | 'isEntitlement'
@@ -267,10 +272,49 @@ export class MembershipTimelineService {
         : null,
       originalPeriod: null,
       originalPeriodStatus: 'NOT_CAPTURED',
+      originalPeriodCapturedAt: null,
       periodStatus,
       temporalStatus,
       isEntitlement,
       coversReferenceTime: isEntitlement && temporalStatus === 'CURRENT',
+    };
+  }
+
+  private originalPeriodDetails(payment: {
+    originalPeriodStart: Date | null;
+    originalPeriodEnd: Date | null;
+    originalPeriodCapturedAt: Date | null;
+  }): Pick<
+    MembershipTimelinePayment,
+    'originalPeriod' | 'originalPeriodStatus' | 'originalPeriodCapturedAt'
+  > {
+    const capturedAt = this.iso(payment.originalPeriodCapturedAt);
+    const period = capturedAt
+      ? this.periodDetails(
+          payment.originalPeriodStart,
+          payment.originalPeriodEnd,
+          payment.originalPeriodCapturedAt,
+          false,
+        ).effectivePeriod
+      : null;
+
+    if (!period) {
+      return {
+        originalPeriod: null,
+        originalPeriodStatus: 'NOT_CAPTURED',
+        originalPeriodCapturedAt: null,
+      };
+    }
+
+    return {
+      originalPeriod: {
+        ...period,
+        // Preserve the exact snapshot timestamps; only display dates use Seoul.
+        startAt: this.iso(payment.originalPeriodStart),
+        endAtExclusive: this.iso(payment.originalPeriodEnd),
+      },
+      originalPeriodStatus: 'CAPTURED',
+      originalPeriodCapturedAt: capturedAt,
     };
   }
 

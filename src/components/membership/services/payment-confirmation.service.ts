@@ -12,6 +12,7 @@ import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { PortOneWebhookInput } from '../../../libs/dto/membership/membership.input';
 import { PLANS } from '../../../libs/dto/membership/plans';
+import { startOfSeoulDay } from '../../../libs/seoul-time';
 import {
   computePaidMembershipPeriod,
   setMembershipWindow,
@@ -204,6 +205,9 @@ export class PaymentConfirmationService {
               receiptUrl: verified.receiptUrl ?? current.receiptUrl ?? null,
               periodStart,
               periodEnd,
+              originalPeriodStart: periodStart,
+              originalPeriodEnd: periodEnd,
+              originalPeriodCapturedAt: new Date(),
             },
           });
 
@@ -302,6 +306,16 @@ export class PaymentConfirmationService {
           }
 
           const reconciledAt = new Date();
+          // Preserve financial reconciliation for malformed legacy checkouts,
+          // but never invent an original service period for them.
+          const canCaptureOriginal = Boolean(
+            current.periodStart &&
+            current.periodEnd &&
+            Number.isFinite(current.periodStart.getTime()) &&
+            Number.isFinite(current.periodEnd.getTime()) &&
+            startOfSeoulDay(current.periodStart) <
+              startOfSeoulDay(current.periodEnd),
+          );
           const paymentResultExpiresAt = new Date(
             reconciledAt.getTime() + PAID_SUCCESS_VISIBILITY_MS,
           );
@@ -323,6 +337,13 @@ export class PaymentConfirmationService {
               status: 'PAID',
               method: verified.method ?? current.method ?? 'CARD',
               pgTxId: paymentKey,
+              ...(canCaptureOriginal
+                ? {
+                    originalPeriodStart: current.periodStart,
+                    originalPeriodEnd: current.periodEnd,
+                    originalPeriodCapturedAt: reconciledAt,
+                  }
+                : {}),
               paidAt: verified.approvedAt
                 ? new Date(verified.approvedAt)
                 : reconciledAt,

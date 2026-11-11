@@ -87,6 +87,11 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum MembershipPeriodAdjustmentKind {
+  DIRECT
+  REFLOW
+}
+
 enum CamAlertStatus {
   OPEN
   RETURNED
@@ -215,6 +220,8 @@ model User {
   membershipEnd      DateTime?
   payments           Payment[]         @relation("PaymentMember")
   refundsProcessed   Payment[]         @relation("PaymentRefundedBy")
+  membershipPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentMember")
+  performedMembershipPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentActor")
   monthlyGoals       MonthlyGoal[]
   weeklyPlans        WeeklyPlan[]
   policyConsents     PolicyConsent[]
@@ -715,6 +722,10 @@ model Payment {
   receiptUrl              String?
   periodStart             DateTime?
   periodEnd               DateTime?
+  // Captured only on the first successful PAID transition; never backfilled.
+  originalPeriodStart      DateTime?
+  originalPeriodEnd        DateTime? // exclusive, like periodEnd
+  originalPeriodCapturedAt DateTime?
   pgTxId                  String?       @unique
   depositorName           String?
   paidAt                  DateTime?
@@ -743,10 +754,51 @@ model Payment {
   challengeLifecycleEvents StudyChallengeLifecycleEvent[]
   supersededBy    Payment?         @relation("PaymentSupersession", fields: [supersededById], references: [id], onDelete: SetNull)
   supersedes      Payment?         @relation("PaymentSupersession")
+  targetedPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentTarget")
+  periodAdjustmentItems MembershipPeriodAdjustmentItem[] @relation("MembershipPeriodAdjustmentItemPayment")
 
   @@index([userId])
   @@index([consultationId])
   @@index([refundedById])
+}
+
+// Storage foundation only: the controlled preview/apply flow is a later slice.
+model MembershipPeriodAdjustment {
+  id                 String   @id @default(uuid())
+  userId             String
+  targetPaymentId    String
+  actorUserId        String
+  actorRole          Role
+  reason             String   @db.VarChar(500)
+  occurredAt         DateTime @default(now())
+  requestId          String   @unique @db.Uuid
+  requestFingerprint String   @db.VarChar(64)
+
+  member        User    @relation("MembershipPeriodAdjustmentMember", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor         User    @relation("MembershipPeriodAdjustmentActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  targetPayment Payment @relation("MembershipPeriodAdjustmentTarget", fields: [targetPaymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  items         MembershipPeriodAdjustmentItem[]
+
+  @@index([userId, occurredAt])
+  @@index([actorUserId, occurredAt])
+  @@index([targetPaymentId, occurredAt])
+}
+
+model MembershipPeriodAdjustmentItem {
+  id                   String                         @id @default(uuid())
+  adjustmentId         String
+  paymentId            String
+  kind                 MembershipPeriodAdjustmentKind
+  beforeStartAt        DateTime
+  beforeEndAtExclusive DateTime
+  afterStartAt         DateTime
+  afterEndAtExclusive  DateTime
+
+  adjustment MembershipPeriodAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payment    Payment @relation("MembershipPeriodAdjustmentItemPayment", fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([adjustmentId, paymentId])
+  @@index([paymentId])
 }
 
 model MembershipGrant {
