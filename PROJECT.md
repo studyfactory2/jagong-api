@@ -468,6 +468,49 @@ No schema migration, consultation read tracking, or payment changes in this slic
 
 > 기간=일수(30/60/90). 연장=max(오늘, 현재 만료일)부터. 만료 cron: 매일 09:00 D-5/3/1/0 → 회원 알림.
 
+#### Read-only admin membership timeline
+
+ADMIN-only `GET /api/memberships/members/:userId/timeline` accepts one UUID-v4
+MEMBER ID. Inactive/blocked members remain inspectable. Unknown/non-member targets
+return a Korean 404; malformed IDs return a Korean 400. Existing RolesGuard auth
+and ADMIN access across branches remain unchanged. STAFF/MEMBER cannot use it.
+
+The response is `{ userId, generatedAt, timeZone: 'Asia/Seoul', readOnly: true,
+member, accessCache, entries }`. It reads all directly linked payments (including
+pending/refunded/cancelled history) and all membership grants for that exact member
+in one PostgreSQL read-only, repeatable-read transaction. Unlinked consultation
+payments are not guessed by phone/name. There is no payment-list pagination or
+silent truncation. Entries sort by effective/recorded start (unknown last), then
+creation timestamp, source type, and source ID. This is chronological display,
+not a paid-first scheduling/reflow operation.
+
+Each entry includes the exact source ID, raw `recordedPeriod`, Seoul-normalized
+`effectivePeriod` with `endAtExclusive` and inclusive display dates, and
+`periodStatus` (`VALID/MISSING/INVALID`). `originalPeriod` is null and
+`originalPeriodStatus` is `NOT_CAPTURED`: existing schema has no independent
+original snapshot or service-period adjustment audit. Never reconstruct originals
+from plan months, creation time, or grant days. Missing/invalid periods remain
+unknown, not repaired. Original snapshots/history belong to the next slice.
+
+`temporalStatus` (`CURRENT/SCHEDULED/ENDED/UNKNOWN`) only describes the recorded
+range at `generatedAt`. `isEntitlement` additionally requires a PAID payment or an
+uncancelled grant with a valid period; `coversReferenceTime` requires both that
+valid source and CURRENT timing. Neither flag authorizes access: inactive/blocked
+account checks and existing room/membership guards remain authoritative. Payment
+financial status/snapshots and grant cancellation/type remain separate fields.
+The stored `accessCache` is reported as-is, never rebuilt or repaired by this GET.
+
+Payment entries include same-member `eligibilityChallenges`. Grant entries
+distinguish generating `sourceChallenge` from consuming `eligibilityChallenge`.
+Both challenge grant types have `CHALLENGE_BENEFIT` protection even if legacy
+provenance is missing; linked paid records have `CHALLENGE_LINKED_PAYMENT`.
+These flags do not grant edit permission or prove unused time. Related challenge
+status is read as stored: this endpoint never invokes challenge reconciliation.
+It never confirms payments, calculates/applies refunds, updates dates, creates
+grants, emits sockets, or signs receipt URLs. Existing payment detail APIs retain
+receipt/refund evidence. No schema/migration, scheduling, frontend, or existing
+endpoint behavior changes are included in this slice.
+
 ### Realtime — Socket.IO (`EventsGateway`) ✅ NEW (built)
 
 - Handshake JWT auth → rooms `user:<id>` + `admins`. Helpers: `emitToUser`, `emitToAdmins`,

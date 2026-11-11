@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -127,6 +128,24 @@ export class MembershipController {
   }
 
   // ════════════ ADMIN / STAFF ════════════
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Get('members/:userId/timeline')
+  public async getMemberTimeline(
+    @Param(
+      'userId',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('회원 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    userId: string,
+  ) {
+    console.log('GET: getMemberTimeline');
+    return await this.membershipService.getMemberTimeline(userId);
+  }
 
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)

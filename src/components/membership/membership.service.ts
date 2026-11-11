@@ -14,6 +14,7 @@ import { MemberMembershipService } from './services/member-membership.service';
 import { MembershipAdminService } from './services/membership-admin.service';
 import { MembershipExpirationService } from './services/membership-expiration.service';
 import { PaymentConfirmationService } from './services/payment-confirmation.service';
+import { MembershipTimelineService } from './services/membership-timeline.service';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
@@ -25,6 +26,7 @@ export class MembershipService {
     private readonly membershipAdmin: MembershipAdminService,
     private readonly membershipExpiration: MembershipExpirationService,
     private readonly paymentConfirmation: PaymentConfirmationService,
+    private readonly membershipTimeline: MembershipTimelineService,
   ) {}
 
   public async getPlans() {
@@ -100,6 +102,10 @@ export class MembershipService {
 
   public async getPayments(input: GetPaymentsInput) {
     return await this.membershipAdmin.getPayments(input);
+  }
+
+  public async getMemberTimeline(userId: string) {
+    return await this.membershipTimeline.getMemberTimeline(userId);
   }
 
   public async recordManualPayment(

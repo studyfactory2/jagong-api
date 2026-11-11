@@ -12,6 +12,7 @@ import { MemberMembershipService } from './services/member-membership.service';
 import { MembershipAdminService } from './services/membership-admin.service';
 import { MembershipExpirationService } from './services/membership-expiration.service';
 import { CamSessionModule } from '../cam-session/cam-session.module';
+import { MembershipTimelineService } from './services/membership-timeline.service';
 
 @Module({
   imports: [AuthModule, RealtimeModule, StorageModule, CamSessionModule],
@@ -21,6 +22,7 @@ import { CamSessionModule } from '../cam-session/cam-session.module';
     MemberMembershipService,
     ConsultationCheckoutService,
     MembershipAdminService,
+    MembershipTimelineService,
     MembershipExpirationService,
     FreeTrialService,
     PaymentConfirmationService,
