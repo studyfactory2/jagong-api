@@ -16,6 +16,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { MembershipService } from './membership.service';
+import { MembershipPeriodPreviewInput } from '../../libs/dto/membership/membership-period-preview.input';
 import { FreeTrialService } from './services/free-trial.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -145,6 +146,25 @@ export class MembershipController {
   ) {
     console.log('GET: getMemberTimeline');
     return await this.membershipService.getMemberTimeline(userId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post(':id/period-preview')
+  public async previewPeriod(
+    @Param(
+      'id',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('결제 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    paymentId: string,
+    @Body() input: MembershipPeriodPreviewInput,
+  ) {
+    console.log('POST: previewPeriod');
+    return await this.membershipService.previewPeriod(paymentId, input);
   }
 
   @Roles(Role.ADMIN)

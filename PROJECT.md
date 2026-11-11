@@ -557,6 +557,63 @@ effective-date edits, revisit manual/consultation replay comparisons that curren
 depend on effective dates. Payment-date anchoring and free-credit priority remain
 separate scheduling work.
 
+#### Read-only paid service-period adjustment preview
+
+ADMIN-only `POST /api/memberships/:id/period-preview` previews one exact UUID-v4
+payment. Body: `{ startDate: 'YYYY-MM-DD', endDateInclusive?: 'YYYY-MM-DD', reason }`.
+Dates are strict date-only strings; reason is required, trimmed, and at most 500
+characters. Omitting the end preserves the target's existing calendar-day duration
+(not a fresh plan-month calculation). Explicit null is invalid. For example, moving
+a stored November 11–December 10 period to November 21 proposes December 20 as its
+inclusive end, without creating a free grant or altering the payment date/amount.
+
+The endpoint uses one enforced PostgreSQL read-only, repeatable-read transaction.
+Unknown IDs return Korean 404 errors and malformed inputs return Korean 400 errors.
+Business restrictions return `status: BLOCKED` with typed Korean `blockers` and no
+partial change list. A safe proposal returns `READY`, and an unchanged eligible
+request returns `NO_CHANGE`. Every response includes `readOnly: true`,
+`applySupported: false`, `requiresRevalidation: true`, `generatedAt`, Seoul timezone,
+resolved requested dates/reason, and DIRECT/REFLOW before/after periods with day
+counts. Display end dates are inclusive; timestamps explicitly use exclusive ends.
+READY is advisory, not authorization or a promise that a later apply will succeed.
+
+Only a linked MEMBER's current/future PAID period is considered. Non-paid/refunded
+payments, unresolved payment/refund review markers, any challenge-source linkage,
+and missing/invalid/non-midnight active entitlement boundaries block the proposal.
+Legacy original snapshots are not required and are never inferred or backfilled.
+The existing financial records and original snapshots remain untouched.
+
+Changing a start is limited to periods beginning Seoul today or later, with a
+proposed start today/later and no workroom/session/positive-attendance evidence in
+either the old or proposed period. Zero study seconds alone does not prove unused:
+CamSession, StudySession, and StudyInterval rows (including BREAK or corrected
+zero-length rows) count, as do PRESENT/LATE attendance or non-null firstStudyAt.
+ABSENT/EXCUSED alone do not count. Waiting-room previews create no workroom rows.
+Open temporal records are considered only through the captured reference time;
+they do not by themselves imply usage in next month's scheduled period.
+
+A period beginning before today must retain its start even if usage rows are
+missing. Its end can change while retaining all elapsed dates, with an exclusive
+end at least tomorrow's Seoul midnight. End-only extensions do not erase prior
+usage; shortenings also check that removed dates contain no usage evidence. This
+does not calculate or revise refund policy. Past-history corrections and any
+broader historical late-start exceptions need a separately approved workflow.
+
+Reflow follows the stored timeline's exact adjacency: each next paid period must
+start at the previous period's old exclusive end. Only that connected chain moves,
+preserving every later period's existing day count. Shortening can pull the unused
+chain earlier; gaps stop the chain and separately scheduled periods stay fixed.
+Duplicate/overlapping affected paid periods or proposed collisions with unchanged
+paid periods block. Overlap with an uncancelled TRIAL or challenge grant in either
+the old or proposed affected range also blocks; no grant is moved, consumed, or
+cancelled by this preview. Cancelled grants are not active collision obstacles.
+
+The preview never writes dates, access caches, audit rows, attendance, study data,
+or grants; it does not call reconciliation, gateways, sockets, or receipt signing.
+No schema migration or frontend control is added here. Future transactional apply
+must revalidate the full relevant timeline and usage, handle stale/concurrent
+requests, preserve immutable financial facts, and append the approved audit history.
+
 ### Realtime — Socket.IO (`EventsGateway`) ✅ NEW (built)
 
 - Handshake JWT auth → rooms `user:<id>` + `admins`. Helpers: `emitToUser`, `emitToAdmins`,
