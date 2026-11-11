@@ -704,6 +704,20 @@ export class UsersService {
     userId: string,
     input: UpdateUserInput,
   ): Promise<UserDto> {
+    if (input.displayOrder !== undefined) {
+      const member = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { role: true },
+      });
+
+      if (!member) {
+        throw new NotFoundException('회원을 찾을 수 없습니다.');
+      }
+      if (member.role !== Role.MEMBER) {
+        throw new BadRequestException('회원의 순번만 변경할 수 있습니다.');
+      }
+    }
+
     const data: Omit<UpdateUserInput, 'phone'> & { phone?: string | null } = {
       ...input,
     };
@@ -713,11 +727,25 @@ export class UsersService {
       data.phone = this.cleanPhone(input.phone);
     }
 
-    const response = await this.prisma.user.update({
-      where: { id: userId },
-      data,
-      include: { branch: true },
-    });
+    const response = await this.prisma.user
+      .update({
+        where: { id: userId },
+        data,
+        include: { branch: true },
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002' &&
+          Array.isArray(error.meta?.target) &&
+          error.meta.target.includes('displayOrder')
+        ) {
+          throw new BadRequestException(
+            '이미 사용 중인 순번입니다. 다른 순번을 입력해주세요.',
+          );
+        }
+        throw error;
+      });
 
     if (input.isActive !== undefined || input.branchId !== undefined) {
       await Promise.all([

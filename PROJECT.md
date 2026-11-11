@@ -241,6 +241,38 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔴 POST /api/users/delete/:id       soft delete
 ```
 
+#### Shared member display number (backend foundation)
+
+ADMIN-only `POST /api/users/update/:id` accepts `displayOrder` for an exact
+MEMBER account. Send a JSON integer from `1` through `2147483647` to assign it,
+`null` to clear it, or omit the field to preserve it. Numeric strings, booleans,
+fractions, and out-of-range values are rejected with Korean validation messages.
+Including this field for an ADMIN/STAFF target is rejected; their existing profile
+updates without the field still work. Self-profile, registration, and staff-create
+inputs do not accept the field.
+
+`User.displayOrder` is nullable and globally unique across branches, not an
+auto-incrementing rank. The database unique index arbitrates concurrent writes;
+an occupied number returns a Korean 400 error without changing either member.
+Keeping the same number is allowed. Clearing releases it for another member.
+No other members are shifted or renumbered. Inactive/blocked accounts retain and
+reserve their numbers until an admin explicitly clears or changes them.
+
+Existing password-stripped user responses (including `/users`,
+`/users/members/all`, the update result, and own-account responses) expose the
+nullable field; it is admin-writable, not a secret admin-only read field. JWTs,
+branch authorization, list ordering/pagination, membership/access rules, camera
+presence, and socket behavior are unchanged. This backend-only slice does not
+yet render numbers or reorder camera/attendance screens; frontend consumption
+is a separate slice.
+
+The Prisma-generated additive migration adds only the nullable column and unique
+index. Existing accounts start unassigned (`null`); no backfill or timestamp/data
+rewrite is performed. Apply the migration before deploying the matching backend
+and generate the Prisma Client locally. Deploy the backend before a frontend
+that sends `displayOrder`; the older API rejects this unknown input field. Do not
+drop the column/index when rolling back application code.
+
 ### Attendance — `/api/attendance` ✅ · Branch — `/api/branches` ✅ · Timetable — `/api/timetable` ✅
 
 `GET /api/attendance/me` accepts either one `date=YYYY-MM-DD` or an inclusive

@@ -188,6 +188,7 @@ model User {
   age           Int?
   examType      String?
   prepDuration  String?
+  displayOrder  Int?      @unique
   residenceArea String?
   phone         String?
   notes         String?

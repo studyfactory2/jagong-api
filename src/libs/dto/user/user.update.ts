@@ -5,10 +5,11 @@ import {
   IsBoolean,
   IsUUID,
   Length,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 //Student
 export class UpdateMyProfileInput {
@@ -45,6 +46,17 @@ export class UpdateMyProfileInput {
 
 // Admin updates ANY user
 export class UpdateUserInput {
+  @IsOptional()
+  // Preserve the JSON value despite the global implicit-conversion setting.
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
+  @IsInt({ message: '순번은 정수로 입력해주세요.' })
+  @Min(1, { message: '순번은 1 이상이어야 합니다.' })
+  @Max(2147483647, { message: '순번은 2147483647 이하여야 합니다.' })
+  displayOrder?: number | null;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()
