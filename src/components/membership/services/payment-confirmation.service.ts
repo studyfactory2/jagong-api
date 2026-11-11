@@ -274,7 +274,15 @@ export class PaymentConfirmationService {
             current.discountAmount !== payment.discountAmount ||
             current.discountReason !== payment.discountReason ||
             current.discountedById !== payment.discountedById ||
-            current.refundMonthlyBase !== payment.refundMonthlyBase ||
+            current.refundMonthlyBase !== payment.refundMonthlyBase
+          ) {
+            throw new ConflictException(
+              '결제 조건이 변경되었습니다. 결제 내역을 다시 확인해주세요.',
+            );
+          }
+          // Effective dates may have been audited and adjusted after settlement.
+          if (current.status === 'PAID') return current;
+          if (
             current.periodStart?.getTime() !== payment.periodStart?.getTime() ||
             current.periodEnd?.getTime() !== payment.periodEnd?.getTime()
           ) {
@@ -282,8 +290,6 @@ export class PaymentConfirmationService {
               '결제 조건이 변경되었습니다. 결제 내역을 다시 확인해주세요.',
             );
           }
-          if (current.status === 'PAID') return current;
-
           const reconcilable =
             current.status === 'PENDING' ||
             current.status === 'SUPERSEDED' ||

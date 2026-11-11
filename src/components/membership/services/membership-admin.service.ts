@@ -38,6 +38,7 @@ import {
   setMembershipWindow,
 } from '../domain/membership-window';
 import { CamSessionService } from '../../cam-session/cam-session.service';
+import { resolvePaymentReplayPeriod } from '../domain/payment-period-replay';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
@@ -122,16 +123,21 @@ export class MembershipAdminService {
           where: { manualRequestId },
         });
         if (existing) {
-          this.assertManualPaymentReplayMatches(existing, {
-            userId: input.userId,
-            planMonths: plan.months,
-            depositorName,
-            paidAt,
-            selectedStart,
-            discountAmount: pricing.discountAmount,
-            discountReason: pricing.discountReason,
-            adminMemo,
-          });
+          const replayPeriod = await resolvePaymentReplayPeriod(tx, existing);
+          this.assertManualPaymentReplayMatches(
+            existing,
+            {
+              userId: input.userId,
+              planMonths: plan.months,
+              depositorName,
+              paidAt,
+              selectedStart,
+              discountAmount: pricing.discountAmount,
+              discountReason: pricing.discountReason,
+              adminMemo,
+            },
+            replayPeriod.periodStart,
+          );
           return existing;
         }
 
@@ -405,12 +411,12 @@ export class MembershipAdminService {
       discountReason: string | null;
       adminMemo: string | null;
     }>,
+    replayStart: Date,
   ): void {
     const paidAtMatches =
       payment.paidAt?.getTime() === expected.paidAt.getTime();
     const selectedStartIsCompatible = Boolean(
-      payment.periodStart &&
-      expected.selectedStart.getTime() <= payment.periodStart.getTime(),
+      replayStart && expected.selectedStart.getTime() <= replayStart.getTime(),
     );
     const matches =
       payment.method === 'TRANSFER' &&

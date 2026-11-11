@@ -37,6 +37,8 @@ export type MembershipPeriodPreviewResponse = {
   applySupported: false;
   requiresRevalidation: true;
   generatedAt: string;
+  previewToken: string | null;
+  previewExpiresAt: string | null;
   timeZone: 'Asia/Seoul';
   userId: string | null;
   targetPaymentId: string;

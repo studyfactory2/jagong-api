@@ -560,7 +560,8 @@ separate scheduling work.
 #### Read-only paid service-period adjustment preview
 
 ADMIN-only `POST /api/memberships/:id/period-preview` previews one exact UUID-v4
-payment. Body: `{ startDate: 'YYYY-MM-DD', endDateInclusive?: 'YYYY-MM-DD', reason }`.
+payment. Body: `{ startDate: 'YYYY-MM-DD', endDateInclusive?: 'YYYY-MM-DD', reason,
+previewToken?: string }`.
 Dates are strict date-only strings; reason is required, trimmed, and at most 500
 characters. Omitting the end preserves the target's existing calendar-day duration
 (not a fresh plan-month calculation). Explicit null is invalid. For example, moving
@@ -576,6 +577,23 @@ request returns `NO_CHANGE`. Every response includes `readOnly: true`,
 resolved requested dates/reason, and DIRECT/REFLOW before/after periods with day
 counts. Display end dates are inclusive; timestamps explicitly use exclusive ends.
 READY is advisory, not authorization or a promise that a later apply will succeed.
+
+READY responses also include a signed `previewToken` and `previewExpiresAt`.
+BLOCKED/NO_CHANGE responses return null for both. Receipts last at most five minutes,
+capped at the next Seoul midnight. To recheck a proposal, send the same original
+request (including whether the end was omitted) plus its token to this same
+read-only endpoint. The authenticated admin, member, payment, normalized request,
+full linked payment/grant state, source-challenge links, and resulting proposal
+must still match. New relevant room/study/positive-attendance evidence is checked
+again. Pending/refunded payments and cancelled grants participate in freshness,
+but remain excluded from the existing active-period collision planner.
+
+Expired, changed, or wrong-context receipts return Korean 409 errors requiring a
+fresh preview; malformed token input returns 400. A valid recheck returns a fresh
+receipt, not a reservation or permission to save. Receipts use a purpose-derived
+HMAC key from the existing JWT_SECRET and a non-JWT `mpp1` envelope; they cannot be
+used as login/access tokens. No token, reason, or raw financial evidence is persisted
+or logged by this flow. Missing signing configuration fails closed (503).
 
 Only a linked MEMBER's current/future PAID period is considered. Non-paid/refunded
 payments, unresolved payment/refund review markers, any challenge-source linkage,
@@ -609,10 +627,36 @@ the old or proposed affected range also blocks; no grant is moved, consumed, or
 cancelled by this preview. Cancelled grants are not active collision obstacles.
 
 The preview never writes dates, access caches, audit rows, attendance, study data,
-or grants; it does not call reconciliation, gateways, sockets, or receipt signing.
+or grants; it does not call reconciliation, gateways, sockets, or payment-receipt
+URL signing.
 No schema migration or frontend control is added here. Future transactional apply
 must revalidate the full relevant timeline and usage, handle stale/concurrent
 requests, preserve immutable financial facts, and append the approved audit history.
+
+#### Paid retry safeguards before service-period apply
+
+Manual-payment and already-paid replacement-checkout retries compare their date
+terms against captured original periods, not mutable effective service dates.
+Legacy payments with no original snapshot can use the validated earliest audit
+before-period; ambiguous or inconsistent audit evidence fails closed. Without any
+audit, the legacy current-period fallback is retained. This never backfills original
+snapshots. Manual requests did not persist the originally requested start, so their
+existing compatible-start (`requested <= baseline start`) rule remains; exact
+original-request reconstruction is not claimed. Existing current-plan pricing
+validation before retry lookup is unchanged.
+
+Already-paid consultation confirmations still validate ownership and financial
+terms, then return the settled payment without rejecting an audited effective-date
+change. First reconciliation retains date/financial checks and existing late-payment
+and duplicate-gateway-key protections. New replacement links still enforce the
+start-date gate; replaying an existing replacement does not create a new link.
+
+Actual period apply remains unavailable. Required follow-ups include the agreed
+refund basis and shared transactional coordination across authorized LiveKit
+binding, study creation, manual attendance, and period apply. Ineligible-participant
+tracking for eviction must remain separate from authorized room admission. A
+read-only preview receipt alone does not close those concurrency races, revoke
+issued LiveKit tokens, or reserve the membership timeline.
 
 ### Realtime — Socket.IO (`EventsGateway`) ✅ NEW (built)
 

@@ -152,6 +152,7 @@ export class MembershipController {
   @UseGuards(RolesGuard)
   @Post(':id/period-preview')
   public async previewPeriod(
+    @AuthUser('userId') adminId: string,
     @Param(
       'id',
       new ParseUUIDPipe({
@@ -164,7 +165,11 @@ export class MembershipController {
     @Body() input: MembershipPeriodPreviewInput,
   ) {
     console.log('POST: previewPeriod');
-    return await this.membershipService.previewPeriod(paymentId, input);
+    return await this.membershipService.previewPeriod(
+      adminId,
+      paymentId,
+      input,
+    );
   }
 
   @Roles(Role.ADMIN)

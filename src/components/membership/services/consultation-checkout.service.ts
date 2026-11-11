@@ -24,6 +24,7 @@ import {
 } from '../domain/membership-checkout.constants';
 import { parseMembershipDateOnly } from '../domain/membership-date';
 import { createPaymentPricing } from '../domain/membership-pricing';
+import { resolvePaymentReplayPeriod } from '../domain/payment-period-replay';
 import { PaymentConfirmationService } from './payment-confirmation.service';
 import { PaymentGatewayService } from '../payments-gateway.service';
 
@@ -283,7 +284,6 @@ export class ConsultationCheckoutService {
     }
 
     const periodStart = parseMembershipDateOnly(input.startDate);
-    this.assertCheckoutStartDateAllowed(periodStart);
     const periodEnd = addSeoulMonths(periodStart, plan.months);
     const checkoutIssuedAt = new Date();
     const checkoutExpiresAt = new Date(
@@ -313,7 +313,17 @@ export class ConsultationCheckoutService {
               '이미 다른 결제링크로 교체되었습니다. 결제 내역을 다시 확인해주세요.',
             );
           }
-          this.assertSameConsultationCheckoutTerms(existingReplacement, {
+          const replayTerms =
+            existingReplacement.status === 'PAID'
+              ? {
+                  ...existingReplacement,
+                  ...(await resolvePaymentReplayPeriod(
+                    tx,
+                    existingReplacement,
+                  )),
+                }
+              : existingReplacement;
+          this.assertSameConsultationCheckoutTerms(replayTerms, {
             planMonths: plan.months,
             ...pricing,
             periodStart,
@@ -361,6 +371,8 @@ export class ConsultationCheckoutService {
           );
         }
 
+        // A replay above returns the existing link; only a new link needs this gate.
+        this.assertCheckoutStartDateAllowed(periodStart);
         const replacement = await tx.payment.create({
           data: {
             consultationId,

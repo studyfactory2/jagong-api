@@ -112,10 +112,15 @@ export class MembershipService {
   }
 
   public async previewPeriod(
+    adminId: string,
     paymentId: string,
     input: MembershipPeriodPreviewInput,
   ) {
-    return await this.membershipPeriodPreview.preview(paymentId, input);
+    return await this.membershipPeriodPreview.preview(
+      adminId,
+      paymentId,
+      input,
+    );
   }
 
   public async recordManualPayment(
