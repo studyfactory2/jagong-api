@@ -12,6 +12,7 @@ import {
   StudyIntervalState,
 } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { fenceMemberActivity } from '../../../database/member-activity-fence';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import {
   addSeoulDays,
@@ -95,6 +96,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
     await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        await fenceMemberActivity(tx, userId);
         await this.syncCurrentStudyPeriodInTransaction(
           tx,
           userId,
@@ -115,6 +117,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
     await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        await fenceMemberActivity(tx, userId);
         await this.syncCurrentStudyPeriodInTransaction(
           tx,
           userId,
@@ -379,6 +382,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
     await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        await fenceMemberActivity(tx, userId);
         await this.reconcileEndedMemberDateInTransaction(
           tx,
           userId,
@@ -391,6 +395,8 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
     );
   }
 
+  // Leave transactions also call this after their own writes. Attendance is
+  // derived from existing STUDY evidence; this path never admits new room use.
   public async reconcileEndedMemberDateInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -438,6 +444,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
     await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        await fenceMemberActivity(tx, userId);
         await this.finalizeMemberStudyPeriodInTransaction(
           tx,
           userId,
@@ -598,6 +605,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
     });
   }
 
+  // Camera callers hold the member fence; standalone wrappers acquire it first.
   public async syncCurrentStudyPeriodInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,

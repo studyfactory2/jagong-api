@@ -11,6 +11,8 @@ import {
   StudyTransitionSource,
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { fenceMemberActivity } from '../../database/member-activity-fence';
+import { isSerializableTransactionRetryable } from '../../database/serializable-transaction';
 import { StudyTimeStatusDto } from '../../libs/dto/study-time/study-time';
 import {
   canMemberStartStudyAt,
@@ -63,6 +65,7 @@ export class StudyTimeService {
     const now = this.validTime(occurredAt);
 
     return await this.runSerializable(async (tx) => {
+      await fenceMemberActivity(tx, userId);
       const member = await this.getMember(tx, userId, now);
       const existing = await tx.studySession.findUnique({
         where: { liveKitCameraTrackSid: trackSid },
@@ -174,20 +177,21 @@ export class StudyTimeService {
     reason: StudySessionEndReason,
     occurredAt: Date = this.now(),
   ): Promise<StudyTimeStatusDto> {
-    return await this.runSerializable(
-      async (tx) =>
-        await this.endForCameraInTransaction(
-          tx,
-          userId,
-          roomSid,
-          participantSid,
-          trackSid,
-          reason,
-          occurredAt,
-        ),
-    );
+    return await this.runSerializable(async (tx) => {
+      await fenceMemberActivity(tx, userId);
+      return await this.endForCameraInTransaction(
+        tx,
+        userId,
+        roomSid,
+        participantSid,
+        trackSid,
+        reason,
+        occurredAt,
+      );
+    });
   }
 
+  // The outer per-member writer must hold the member activity fence.
   public async endForCameraInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -236,6 +240,7 @@ export class StudyTimeService {
     return await this.statusForCurrent(tx, userId);
   }
 
+  // The outer per-member writer must hold the member activity fence.
   public async endCurrentForCameraInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -277,19 +282,20 @@ export class StudyTimeService {
     trackSid: string,
     occurredAt: Date = this.now(),
   ): Promise<StudyTimeStatusDto> {
-    return await this.runSerializable(
-      async (tx) =>
-        await this.pauseForVerifiedCameraInTransaction(
-          tx,
-          userId,
-          roomSid,
-          participantSid,
-          trackSid,
-          occurredAt,
-        ),
-    );
+    return await this.runSerializable(async (tx) => {
+      await fenceMemberActivity(tx, userId);
+      return await this.pauseForVerifiedCameraInTransaction(
+        tx,
+        userId,
+        roomSid,
+        participantSid,
+        trackSid,
+        occurredAt,
+      );
+    });
   }
 
+  // The outer per-member writer must hold the member activity fence.
   public async pauseForVerifiedCameraInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -398,19 +404,20 @@ export class StudyTimeService {
     trackSid: string,
     occurredAt: Date = this.now(),
   ): Promise<StudyTimeStatusDto> {
-    return await this.runSerializable(
-      async (tx) =>
-        await this.resumeForVerifiedCameraInTransaction(
-          tx,
-          userId,
-          roomSid,
-          participantSid,
-          trackSid,
-          occurredAt,
-        ),
-    );
+    return await this.runSerializable(async (tx) => {
+      await fenceMemberActivity(tx, userId);
+      return await this.resumeForVerifiedCameraInTransaction(
+        tx,
+        userId,
+        roomSid,
+        participantSid,
+        trackSid,
+        occurredAt,
+      );
+    });
   }
 
+  // The outer per-member writer must hold the member activity fence.
   public async resumeForVerifiedCameraInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -604,6 +611,7 @@ export class StudyTimeService {
     return this.toStatus(createdSession, createdInterval);
   }
 
+  // The outer per-member writer must hold the member activity fence.
   public async resumeMemberStudyForVerifiedCameraInTransaction(
     tx: Prisma.TransactionClient,
     userId: string,
@@ -743,6 +751,7 @@ export class StudyTimeService {
     const now = this.validTime(occurredAt);
 
     return await this.runSerializable(async (tx) => {
+      await fenceMemberActivity(tx, userId);
       const session = await this.findCurrentSession(tx, userId);
       if (!session) {
         throw new BadRequestException(
@@ -1088,9 +1097,10 @@ export class StudyTimeService {
           isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         });
       } catch (error) {
-        const retryable =
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          (error.code === 'P2002' || error.code === 'P2034');
+        const retryable = isSerializableTransactionRetryable(error, [
+          'P2002',
+          'P2034',
+        ]);
         if (!retryable || attempt === SERIALIZABLE_ATTEMPTS - 1) {
           if (retryable) {
             throw new ConflictException(

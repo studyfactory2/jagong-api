@@ -10,6 +10,7 @@ import {
   StudyTransitionSource,
 } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { fenceMemberActivity } from '../../../database/member-activity-fence';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { CamSessionDto } from '../../../libs/dto/cam-session/cam-session';
 import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
@@ -19,6 +20,8 @@ import { LIVEKIT_RECONCILIATION_ALERT_PREFIX } from '../domain/livekit-reconcili
 import { LiveKitCameraPresenceService } from './livekit-camera-presence.service';
 
 const DAILY_WORK_ROOM_SLOT = 0;
+
+type ParticipantBindingResult = 'BOUND' | 'STALE' | 'INELIGIBLE';
 
 class CameraBindingChangedError extends Error {}
 
@@ -164,9 +167,71 @@ export class LiveKitCameraBindingService {
     roomSid: string,
     participantSid: string,
     boundAt: Date,
+    expectedBranchId: string,
+  ): Promise<ParticipantBindingResult> {
+    return await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        await fenceMemberActivity(tx, userId);
+        if (
+          !expectedBranchId ||
+          !(await this.isEligibleMemberAt(
+            tx,
+            userId,
+            boundAt,
+            expectedBranchId,
+            true,
+          ))
+        )
+          return 'INELIGIBLE';
+
+        return (await this.bindParticipantInTransaction(
+          tx,
+          userId,
+          roomSid,
+          participantSid,
+          boundAt,
+        ))
+          ? 'BOUND'
+          : 'STALE';
+      },
+      '작업장 입장 상태가 동시에 변경되었습니다. 다시 시도해주세요.',
+    );
+  }
+
+  // Cleanup must retain an ineligible participant for reconciliation retries.
+  // This is tracking only: it does not activate a camera or create study time.
+  public async trackParticipantForEviction(
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    boundAt: Date,
+  ): Promise<boolean> {
+    return await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        await fenceMemberActivity(tx, userId);
+        return await this.bindParticipantInTransaction(
+          tx,
+          userId,
+          roomSid,
+          participantSid,
+          boundAt,
+        );
+      },
+      '작업장 퇴장 연결 상태가 동시에 변경되었습니다. 다시 확인해주세요.',
+    );
+  }
+
+  private async bindParticipantInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    roomSid: string,
+    participantSid: string,
+    boundAt: Date,
   ): Promise<boolean> {
     const date = this.today();
-    const session = await this.prisma.camSession.upsert({
+    const session = await tx.camSession.upsert({
       where: {
         userId_date_slot: {
           userId,
@@ -206,7 +271,7 @@ export class LiveKitCameraBindingService {
       return false;
     }
 
-    const bound = await this.prisma.camSession.updateMany({
+    const bound = await tx.camSession.updateMany({
       where: {
         id: session.id,
         liveKitRoomSid: null,
@@ -242,6 +307,7 @@ export class LiveKitCameraBindingService {
       const pausedByThisCall = await runSerializableTransaction(
         this.prisma,
         async (tx) => {
+          await fenceMemberActivity(tx, input.userId);
           const current = await tx.camSession.findUnique({
             where: { id: input.sessionId },
             select: {
@@ -367,6 +433,7 @@ export class LiveKitCameraBindingService {
       const result = await runSerializableTransaction(
         this.prisma,
         async (tx) => {
+          await fenceMemberActivity(tx, input.userId);
           const current = await tx.camSession.findUnique({
             where: { id: input.sessionId },
             select: {
@@ -479,6 +546,7 @@ export class LiveKitCameraBindingService {
       return await runSerializableTransaction(
         this.prisma,
         async (tx) => {
+          await fenceMemberActivity(tx, input.userId);
           const current = await tx.camSession.findUnique({
             where: { id: input.sessionId },
             select: {
@@ -770,6 +838,7 @@ export class LiveKitCameraBindingService {
       const result = await runSerializableTransaction(
         this.prisma,
         async (tx) => {
+          await fenceMemberActivity(tx, input.userId);
           const current = await tx.camSession.findUnique({
             where: { id: input.sessionId },
             select: {
@@ -805,9 +874,26 @@ export class LiveKitCameraBindingService {
             tx,
             input.userId,
             input.occurredAt,
-            input.resumeMemberStudy ? input.branchId : undefined,
+            input.branchId,
+            true,
           );
           if (!eligible) {
+            const closedAt = new Date();
+            // A delayed event can be outside today's allowed period even when
+            // the member is eligible now. Do not rewrite current activity for it.
+            if (
+              await this.isEligibleMemberAt(
+                tx,
+                input.userId,
+                closedAt,
+                input.branchId,
+                true,
+              )
+            )
+              throw new CameraBindingChangedError();
+
+            // Access loss is observed now, not at the replayed event timestamp.
+            // StudyTime caps this at membershipEnd without erasing valid time.
             const deactivated = await tx.camSession.updateMany({
               where: {
                 id: current.id,
@@ -820,7 +906,7 @@ export class LiveKitCameraBindingService {
                 liveKitBindingAt: input.expectedBindingAt,
               },
               data: {
-                leftAt: current.leftAt ?? input.occurredAt,
+                leftAt: current.leftAt ?? closedAt,
                 liveKitCameraTrackSid: null,
                 liveKitBindingAt: input.occurredAt,
               },
@@ -832,12 +918,12 @@ export class LiveKitCameraBindingService {
               tx,
               input.userId,
               StudySessionEndReason.DISCONNECTED,
-              input.occurredAt,
+              closedAt,
             );
             await this.resolveReconciliationAlertsInTransaction(
               tx,
               current.id,
-              input.occurredAt,
+              closedAt,
             );
             return {
               session: null,
@@ -883,7 +969,8 @@ export class LiveKitCameraBindingService {
               tx,
               input.userId,
               effectiveOccurredAt,
-              input.resumeMemberStudy ? input.branchId : undefined,
+              input.branchId,
+              true,
             ))
           ) {
             throw new CameraBindingChangedError();
@@ -1024,6 +1111,7 @@ export class LiveKitCameraBindingService {
       const wasActive = await runSerializableTransaction(
         this.prisma,
         async (tx) => {
+          await fenceMemberActivity(tx, input.userId);
           const current = await tx.camSession.findUnique({
             where: { liveKitCameraTrackSid: input.trackSid },
             select: {
@@ -1179,6 +1267,7 @@ export class LiveKitCameraBindingService {
     userId: string,
     occurredAt: Date,
     expectedBranchId?: string | null,
+    requireCurrentAccess = false,
   ): Promise<boolean> {
     const member = await tx.user.findUnique({
       where: { id: userId },
@@ -1197,6 +1286,7 @@ export class LiveKitCameraBindingService {
     const membershipEnd = member?.membershipEnd
       ? startOfSeoulDay(member.membershipEnd)
       : null;
+    const checkedAt = new Date();
 
     return Boolean(
       member?.role === Role.MEMBER &&
@@ -1207,7 +1297,12 @@ export class LiveKitCameraBindingService {
       startDate &&
       startDate <= occurredAt &&
       membershipEnd &&
-      membershipEnd > occurredAt,
+      membershipEnd > occurredAt &&
+      (!requireCurrentAccess ||
+        (expectedBranchId &&
+          member.branchId === expectedBranchId &&
+          startDate <= checkedAt &&
+          membershipEnd > checkedAt)),
     );
   }
 }

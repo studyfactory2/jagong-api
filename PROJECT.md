@@ -652,11 +652,62 @@ and duplicate-gateway-key protections. New replacement links still enforce the
 start-date gate; replaying an existing replacement does not create a new link.
 
 Actual period apply remains unavailable. Required follow-ups include the agreed
-refund basis and shared transactional coordination across authorized LiveKit
-binding, study creation, manual attendance, and period apply. Ineligible-participant
-tracking for eviction must remain separate from authorized room admission. A
-read-only preview receipt alone does not close those concurrency races, revoke
-issued LiveKit tokens, or reserve the membership timeline.
+refund basis and a transactional apply consumer using the member coordination
+protocol below. A read-only preview receipt alone does not close concurrency races,
+revoke issued LiveKit tokens, or reserve the membership timeline.
+
+#### Member activity coordination before service-period apply
+
+`fenceMemberActivity(tx, userId)` must be the first data statement in an outer
+SERIALIZABLE writer transaction, before reading member eligibility, dates, or usage.
+It performs a parameterized no-value-change User update. This is a physical
+row-version write, not a read-only lock; all User values, including `updatedAt`,
+remain unchanged. A conflicting transaction retries its entire callback with a
+fresh snapshot. Shared retries recognize Prisma P2034 and raw-SQL P2010 with
+PostgreSQL 40001/40P01; unrelated errors are not retried. Existing bounded attempt
+counts and Korean conflict responses remain in place. No schema or migration is
+needed. Normal activity now incurs this extra database write/lock per transaction.
+
+The protocol is used by authorized camera-off participant binding, camera
+activation/recovery/switch/resume, camera pause/closure and blocked-member study
+closure, standalone study writers, per-member schedule reconciliation, manual
+attendance, and standalone per-member verified-attendance reconciliation. Nested
+study methods reuse their outer caller's fence. Read-only study status and global
+attendance cursor work do not acquire it. Leave-triggered nested attendance remains
+unchanged: positive automatic attendance derives from existing STUDY evidence,
+not independent admission or first-use creation. Future independent usage writers
+must acquire the same fence before their reads, rather than adding a late lock in
+a nested helper.
+
+Authorized LiveKit binding rechecks role, activation/block status, expected branch,
+and membership access both at the incoming event time and fresh server time under
+the fence. Activation applies that same branch/current-access check on every path.
+LiveKit generation timestamps and compare-and-set checks are preserved; waiting-room
+previews are unchanged. Webhooks distinguish ineligible admission from stale
+bindings and recheck current ineligibility before eviction. An old event alone must
+not evict a currently eligible newer participant or rewrite their current study.
+Access loss observed during activation closes study using fresh server time, capped
+by the existing membership-expiry logic, not the delayed publication timestamp.
+LiveKit binding-generation timestamps remain separate and retain the event time.
+
+`trackParticipantForEviction` is separately fenced but deliberately permits tracking
+an ineligible member. It never activates a camera or starts study. Existing cleanup
+behavior is preserved: unauthorized-entry removal requires successful exact binding;
+currently ineligible removal is still attempted if tracking fails. LiveKit network
+calls and presence notifications stay outside database transactions.
+
+Manual attendance keeps its existing manager branch authorization inside the
+transaction and still permits historical corrections, even for inactive/blocked
+members. Attendance/timetable/break policies are not changed. Activity that commits
+before a future fenced apply must be visible to that apply's fresh usage check;
+admission after apply must recheck the newly committed access dates. Manual
+corrections remain deliberate manager actions rather than room admission.
+
+The actual apply endpoint is not implemented or enabled by this foundation. Its
+future transaction must use this fence first, revalidate the full timeline/receipt
+and usage, preserve financial facts, write audit history, and rebuild access caches.
+Post-commit access reconciliation is still required: previously issued LiveKit
+tokens are not revoked merely by taking a database fence.
 
 ### Realtime — Socket.IO (`EventsGateway`) ✅ NEW (built)
 

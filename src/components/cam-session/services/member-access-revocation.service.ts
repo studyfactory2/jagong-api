@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { MemberStatus, Role, StudySessionEndReason } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { fenceMemberActivity } from '../../../database/member-activity-fence';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { StudyTimeService } from '../../study-time/study-time.service';
 import { LiveKitReconciliationService } from './livekit-reconciliation.service';
@@ -57,6 +58,7 @@ export class MemberAccessRevocationService {
     await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        await fenceMemberActivity(tx, userId);
         const member = await tx.user.findUnique({
           where: { id: userId },
           select: { role: true, memberStatus: true },

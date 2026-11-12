@@ -329,8 +329,19 @@ export class LiveKitWebhookService {
       roomSid,
       participantSid,
       now,
+      user.branchId,
     );
-    if (!bound) {
+    if (bound === 'INELIGIBLE') {
+      await this.evictIneligibleLiveKitMember(event);
+      return {
+        ok: true,
+        ignored: true,
+        event: event.event,
+        userId: user.id,
+        reason: 'member_access_changed',
+      };
+    }
+    if (bound !== 'BOUND') {
       return {
         ok: true,
         ignored: true,
@@ -493,21 +504,33 @@ export class LiveKitWebhookService {
           };
         }
         roomGenerationBinding = competingBinding;
-      } else if (
-        !(await this.bindings.bindParticipantForToday(
+      } else {
+        const bound = await this.bindings.bindParticipantForToday(
           user.id,
           roomSid,
           participantSid,
           occurredAt,
-        ))
-      ) {
-        return {
-          ok: true,
-          ignored: true,
-          event: event.event,
-          userId: user.id,
-          reason: 'stale_camera_publish',
-        };
+          user.branchId,
+        );
+        if (bound === 'INELIGIBLE') {
+          await this.evictIneligibleLiveKitMember(event);
+          return {
+            ok: true,
+            ignored: true,
+            event: event.event,
+            userId: user.id,
+            reason: 'member_access_changed',
+          };
+        }
+        if (bound !== 'BOUND') {
+          return {
+            ok: true,
+            ignored: true,
+            event: event.event,
+            userId: user.id,
+            reason: 'stale_camera_publish',
+          };
+        }
       }
     }
 
@@ -581,6 +604,7 @@ export class LiveKitWebhookService {
         occurredAt,
       });
       if (!activated) {
+        await this.evictIneligibleLiveKitMember(event);
         return {
           ok: true,
           ignored: true,
@@ -647,6 +671,7 @@ export class LiveKitWebhookService {
       occurredAt,
     });
     if (!activated) {
+      await this.evictIneligibleLiveKitMember(event);
       return {
         ok: true,
         ignored: true,
@@ -1050,7 +1075,7 @@ export class LiveKitWebhookService {
     if (eligibleForRoom) return;
 
     try {
-      await this.bindings.bindParticipantForToday(
+      await this.bindings.trackParticipantForEviction(
         member.id,
         roomSid,
         participantSid,
@@ -1084,7 +1109,7 @@ export class LiveKitWebhookService {
     if (!roomSid || !roomName || !participantSid || !identity) return;
 
     try {
-      const bound = await this.bindings.bindParticipantForToday(
+      const bound = await this.bindings.trackParticipantForEviction(
         userId,
         roomSid,
         participantSid,

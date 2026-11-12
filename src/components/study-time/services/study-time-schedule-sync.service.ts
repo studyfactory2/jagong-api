@@ -10,6 +10,7 @@ import {
   StudyTransitionSource,
 } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { fenceMemberActivity } from '../../../database/member-activity-fence';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { StudyTimeStatusDto } from '../../../libs/dto/study-time/study-time';
 import { type TimetableWindow } from '../../timetable/domain/timetable-window';
@@ -101,6 +102,7 @@ export class StudyTimeScheduleSyncService {
     return await runSerializableTransaction(
       this.prisma,
       async (tx) => {
+        await fenceMemberActivity(tx, userId);
         const session = await this.findCurrentSession(tx, userId);
         if (!session) return this.studyTimeStatus.inactiveStatus();
 

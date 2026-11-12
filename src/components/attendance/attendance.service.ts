@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { AttendanceStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { fenceMemberActivity } from '../../database/member-activity-fence';
+import { runSerializableTransaction } from '../../database/serializable-transaction';
 import {
   MarkAttendanceInput,
   GetAttendanceInput,
@@ -82,35 +84,43 @@ export class AttendanceService {
     const reason =
       status === AttendanceStatus.EXCUSED ? input.reason?.trim() || null : null;
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, branchId: true },
-    });
-    if (!user) {
-      throw new NotFoundException('사용자를 찾을 수 없습니다');
-    }
-    assertManagerCanAccessBranch(authUser, user.branchId);
+    return await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        await fenceMemberActivity(tx, userId);
+        const user = await tx.user.findUnique({
+          where: { id: userId },
+          select: { id: true, branchId: true },
+        });
+        if (!user) {
+          throw new NotFoundException('사용자를 찾을 수 없습니다');
+        }
+        assertManagerCanAccessBranch(authUser, user.branchId);
 
-    const attendanceDate = this.parseDateOnly(date);
-    const markedBy = authUser.userId;
+        const attendanceDate = this.parseDateOnly(date);
+        const markedBy = authUser.userId;
 
-    // Upsert on the @@unique([userId, date, slot]) constraint, so re-marking
-    // the same slot updates instead of creating a duplicate.
-    return this.prisma.attendance.upsert({
-      where: {
-        userId_date_slot: { userId, date: attendanceDate, slot },
+        // Keep historical manager corrections allowed. This fence coordinates
+        // usage evidence; it does not introduce a membership eligibility gate.
+        return await tx.attendance.upsert({
+          where: {
+            userId_date_slot: { userId, date: attendanceDate, slot },
+          },
+          update: { status, markedBy, reasonType, reason },
+          create: {
+            userId,
+            date: attendanceDate,
+            slot,
+            status,
+            markedBy,
+            reasonType,
+            reason,
+          },
+        });
       },
-      update: { status, markedBy, reasonType, reason },
-      create: {
-        userId,
-        date: attendanceDate,
-        slot,
-        status,
-        markedBy,
-        reasonType,
-        reason,
-      },
-    });
+      '출석 상태가 동시에 변경되었습니다. 다시 시도해 주세요.',
+      ['P2002', 'P2034'],
+    );
   }
 
   // View attendance, optionally filtered by date / branch / a single user.
