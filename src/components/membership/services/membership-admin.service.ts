@@ -1,20 +1,11 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import {
-  MembershipGrantType,
-  Payment,
-  Prisma,
-  Role,
-  StudyChallengeLifecycleEventType,
-  StudyChallengeLifecycleSource,
-  StudyChallengeStatus,
-  StudyChallengeTerminationKind,
-} from '@prisma/client';
+import { Payment, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { paginated, pagination } from '../../../libs/dto/common/pagination';
@@ -28,13 +19,9 @@ import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { parseMembershipDateOnly } from '../domain/membership-date';
-import {
-  calculateRefund,
-  createPaymentPricing,
-} from '../domain/membership-pricing';
+import { createPaymentPricing } from '../domain/membership-pricing';
 import {
   computePaidMembershipPeriod,
-  rebuildMembershipWindow,
   setMembershipWindow,
 } from '../domain/membership-window';
 import { CamSessionService } from '../../cam-session/cam-session.service';
@@ -214,176 +201,29 @@ export class MembershipAdminService {
     });
   }
 
-  public async previewRefund(paymentId: string) {
-    console.log('preview refund');
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: paymentId },
-    });
-    if (!payment) throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
-    if (payment.status !== 'PAID') {
-      throw new BadRequestException('환불 계산 가능한 결제가 아닙니다.');
-    }
-
-    return calculateRefund(
-      payment.amount,
-      payment.refundMonthlyBase,
-      payment.periodStart,
-      payment.periodEnd,
-    );
+  // Compatibility endpoints for older clients. Never inspect or mutate payment
+  // data here; historical refund facts remain available through the read APIs.
+  public previewRefund(_paymentId: string): Promise<never> {
+    return this.rejectRetiredRefund();
   }
 
-  public async recordManualRefund(
-    refundedById: string,
-    paymentId: string,
-    input: ManualRefundInput,
-  ) {
-    console.log('record manual refund');
-    const refundExternalReference = this.optionalText(input?.externalReference);
-    const refundEvidence = this.optionalText(input?.evidence);
-    const refundMemo = this.optionalText(input?.memo);
-    if (!refundExternalReference && !refundEvidence) {
-      throw new BadRequestException(
-        '외부 환불 참조번호 또는 증빙을 입력해주세요.',
-      );
-    }
-    const refundRequestId = randomUUID();
+  public recordManualRefund(
+    _refundedById: string,
+    _paymentId: string,
+    _input: ManualRefundInput,
+  ): Promise<never> {
+    return this.rejectRetiredRefund();
+  }
 
-    const payment = await runSerializableTransaction(
-      this.prisma,
-      async (tx) => {
-        const payment = await tx.payment.findUnique({
-          where: { id: paymentId },
-        });
-        if (!payment) {
-          throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
-        }
-        if (payment.status !== 'PAID') {
-          throw new BadRequestException('환불 가능한 결제가 아닙니다.');
-        }
-
-        const calc = calculateRefund(
-          payment.amount,
-          payment.refundMonthlyBase,
-          payment.periodStart,
-          payment.periodEnd,
-        );
-        const refundedAt = new Date();
-        const locked = await tx.payment.updateMany({
-          where: { id: paymentId, status: 'PAID' },
-          data: {
-            status: 'REFUNDED',
-            refundAmount: calc.refundAmount,
-            refundCharge: calc.refundCharge,
-            refundUsedDays: calc.refundUsedDays,
-            refundedAt,
-            refundedById,
-            refundExternalReference,
-            refundEvidence,
-            refundMemo,
-          },
-        });
-        if (locked.count !== 1) {
-          throw new BadRequestException('이미 처리된 환불입니다.');
-        }
-
-        if (payment.userId) {
-          const affectedChallenges = await tx.studyChallenge.findMany({
-            where: {
-              eligibilityPaymentId: paymentId,
-              status: {
-                in: [
-                  StudyChallengeStatus.SCHEDULED,
-                  StudyChallengeStatus.ACTIVE,
-                ],
-              },
-              OR: [
-                { confirmedAt: null },
-                { rulesVersion: null },
-                { endsAtExclusive: { gt: refundedAt } },
-              ],
-            },
-            select: { id: true },
-          });
-          const challengeIds = affectedChallenges.map(({ id }) => id);
-
-          if (challengeIds.length > 0) {
-            await tx.membershipGrant.updateMany({
-              where: {
-                sourceChallengeId: { in: challengeIds },
-                type: MembershipGrantType.CHALLENGE_EXTENSION,
-                cancelledAt: null,
-              },
-              data: { cancelledAt: refundedAt },
-            });
-
-            const cancelledChallenges = await tx.studyChallenge.updateMany({
-              where: {
-                id: { in: challengeIds },
-                eligibilityPaymentId: paymentId,
-                status: {
-                  in: [
-                    StudyChallengeStatus.SCHEDULED,
-                    StudyChallengeStatus.ACTIVE,
-                  ],
-                },
-              },
-              data: {
-                status: StudyChallengeStatus.CANCELLED,
-                finalizedAt: refundedAt,
-              },
-            });
-            if (cancelledChallenges.count !== challengeIds.length) {
-              throw new ConflictException(
-                '환불 대상 공부 도전이 동시에 변경되었습니다. 다시 시도해 주세요.',
-              );
-            }
-
-            await tx.studyChallengeLifecycleEvent.createMany({
-              data: challengeIds.map((challengeId) => ({
-                challengeId,
-                eventType: StudyChallengeLifecycleEventType.TERMINATED,
-                source: StudyChallengeLifecycleSource.PAYMENT_REFUND,
-                actorUserId: refundedById,
-                actorRole: Role.ADMIN,
-                occurredAt: refundedAt,
-                requestId: refundRequestId,
-                terminationKind: StudyChallengeTerminationKind.CANCELLED,
-                reasonCode: 'PAYMENT_REFUND',
-                reasonNote: refundMemo,
-                relatedPaymentId: paymentId,
-              })),
-            });
-          }
-
-          const membershipWindow = await rebuildMembershipWindow(
-            tx,
-            payment.userId,
-          );
-
-          await tx.user.update({
-            where: { id: payment.userId },
-            data: membershipWindow,
-          });
-        }
-
-        const current = await tx.payment.findUnique({
-          where: { id: paymentId },
-        });
-        if (!current) {
-          throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
-        }
-        return current;
-      },
-      '환불 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
+  private rejectRetiredRefund(): Promise<never> {
+    return Promise.reject(
+      new GoneException({
+        statusCode: 410,
+        code: 'MEMBERSHIP_REFUND_RETIRED',
+        message:
+          '환불 계산 및 환불 등록 기능은 종료되었습니다. 기존 결제·환불 내역은 계속 확인할 수 있습니다.',
+      }),
     );
-
-    if (payment.userId) {
-      await Promise.all([
-        this.eventsGateway.refreshUserSockets(payment.userId),
-        this.camSessions.reconcileUserPreviewAccess(payment.userId),
-      ]);
-    }
-    return payment;
   }
 
   private async withReceiptUrls<T extends { receiptUrl: string | null }>(

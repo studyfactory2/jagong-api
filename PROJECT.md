@@ -462,11 +462,44 @@ No schema migration, consultation read tracking, or payment changes in this slic
 🔴 GET  /api/memberships            filter status/userId
 🔴 POST /api/memberships/manual     { userId, planMonths, method?, receiptUrl? }  계좌이체 수동기록
 🔴 POST /api/memberships/:id/receipt  (multipart, field `file`) 영수증 사진 업로드(비공개 버킷)
-🔴 GET  /api/memberships/:id/refund-preview   환불 금액 미리보기
-🔴 POST /api/memberships/:id/refund           환불 실행(PG 취소 → REFUNDED → 멤버십 회수)
+🔴 GET  /api/memberships/:id/refund-preview   종료된 기능: 410 MEMBERSHIP_REFUND_RETIRED
+🔴 POST /api/memberships/:id/refund           종료된 기능: 410 MEMBERSHIP_REFUND_RETIRED
 ```
 
 > 기간=일수(30/60/90). 연장=max(오늘, 현재 만료일)부터. 만료 cron: 매일 09:00 D-5/3/1/0 → 회원 알림.
+
+#### Retired refund calculation and new refund recording
+
+The confirmed admin payment scope is payment history, controlled service-period
+start/end editing, and a free-text memo. Refund calculation and new refund entry
+are retired; no replacement manual-refund workflow is introduced.
+
+The existing ADMIN-only GET `:id/refund-preview` and POST `:id/refund` remain as
+compatibility endpoints. Once existing authentication and input validation pass,
+both reject with HTTP 410 and `{ statusCode: 410, code:
+'MEMBERSHIP_REFUND_RETIRED', message: <Korean retirement message> }`. Missing or
+unauthorized credentials and malformed input retain their existing guard/validation
+errors. The retired service operations perform no payment lookup, calculation,
+transaction, provider call, socket refresh, or camera/access reconciliation.
+They do not mark payments REFUNDED, cancel challenge benefits, or change access.
+They do not execute or reconcile payment-gateway/bank refunds. An externally
+completed refund no longer triggers entitlement revocation through these retired
+routes; service-period adjustment is a separate controlled workflow.
+
+All existing financial facts, refund evidence/status, challenge links/lifecycle
+history, original/effective periods, and access caches are preserved. Payment
+history, signed receipt reads, and the read-only membership timeline still expose
+the same historical records. Schema, payment creation/confirmation/webhooks,
+pricing snapshots, and challenge eligibility/period-preview safeguards are unchanged.
+The old pure calculation helper has no runtime callers; its removal and unrelated
+pricing cleanup are not part of this slice. No migration or data rewrite is needed.
+
+Older frontends still display refund controls until their separate cleanup slice;
+those controls now show the backend retirement message instead of performing work.
+This backend change is runtime-consumed when deployed, but does not enable period
+Apply or memo editing. Coordinate frontend cleanup before the simplified UI release.
+Rolling back to older backend code restores the old refund routes; do not do so
+after enabling effective-period edits without reviewing that refund dependency.
 
 #### Read-only admin membership timeline
 
@@ -651,9 +684,10 @@ change. First reconciliation retains date/financial checks and existing late-pay
 and duplicate-gateway-key protections. New replacement links still enforce the
 start-date gate; replaying an existing replacement does not create a new link.
 
-Actual period apply remains unavailable. Required follow-ups include the agreed
-refund basis and a transactional apply consumer using the member coordination
-protocol below. A read-only preview receipt alone does not close concurrency races,
+Actual period apply remains unavailable. The old refund calculation/write routes
+are now retired rather than selecting a new refund basis. A transactional apply
+consumer using the member coordination protocol below is still required.
+A read-only preview receipt alone does not close concurrency races,
 revoke issued LiveKit tokens, or reserve the membership timeline.
 
 #### Member activity coordination before service-period apply
@@ -809,7 +843,7 @@ These are 대표님-decided — build to them:
   `POST /api/study-challenges/admin/:challengeId/terminate`에서 종료 결과를 확인하고
   비어 있지 않은 관리 사유를 남긴 뒤 도전을 종료할 수 있다. 관리자 처리 경로와 사유
   코드도 서버가 고정하며 참여 기회와 기존 4주 제한은 복구하지 않는다. 이 관리자 종료는
-  결제 환불이 아니며 기존 결제 환불 흐름은 아직 공통 엔진에 연결하지 않는다.
+  결제 환불이 아니며, 종료된 환불 등록 경로를 다시 활성화하지 않는다.
   관리자는 `GET /api/study-challenges/admin/enrollments/:userId`에서 회원의 최신 참여 가능
   여부·규칙·다음 4주 기간을 먼저 확인하고,
   `POST /api/study-challenges/admin/enrollments/:userId`에 최신 규칙 버전과 동일 기간,
@@ -824,7 +858,7 @@ These are 대표님-decided — build to them:
 - **결제 (확정):**
   - **카드만** 앱 내. 계좌이체는 앱 밖(계좌번호 전달)→**관리자 수동기록**. 카카오/네이버페이 ❌.
   - **PG = 토스페이먼츠.** 선불 1회, 자동결제 없음.
-  - **환불:** 시작 전 100% / 시작 후 = 이용일수 × (37만÷30) 차감 후 잔액 (2·3달 할인분은 사용기간 정가 적용).
+  - **환불 기능 종료:** 앱 내 환불 계산·신규 환불 등록은 제공하지 않는다. 기존 결제·환불 기록과 증빙은 보존하며, 이용기간 수정은 별도의 감사 기록이 남는 흐름으로 처리한다.
   - **현금영수증** 시스템 미포함(단말기 수동). **플랜:** 30/60/90일 = 37/70/99만. **연장 누적.**
   - **영수증 사진 = 관리자 첨부.** 만료 **재등록기간 D-5**부터 회원 알림.
 
