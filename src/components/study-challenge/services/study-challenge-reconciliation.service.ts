@@ -26,6 +26,7 @@ import {
 } from '../../membership/domain/membership-window';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { StudyDurationAggregationService } from '../../study-time/services/study-duration-aggregation.service';
+import { STUDY_CHALLENGE_RETIRED } from '../domain/study-challenge-retirement';
 
 const DAYS_PER_WEEK = 7;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -59,8 +60,11 @@ export class StudyChallengeReconciliationService {
   @Cron(CronExpression.EVERY_MINUTE, {
     name: 'study-challenge-reconciliation',
     waitForCompletion: true,
+    disabled: STUDY_CHALLENGE_RETIRED,
   })
   public async reconcileDueChallenges(): Promise<void> {
+    // Also protect direct calls: no activation, settlement, reward, or revocation.
+    if (STUDY_CHALLENGE_RETIRED) return;
     const referenceAt = new Date();
     const challenges = await this.prisma.studyChallenge.findMany({
       where: this.dueChallengeWhere(referenceAt),
@@ -85,6 +89,7 @@ export class StudyChallengeReconciliationService {
     userId: string,
     referenceAt: Date = new Date(),
   ): Promise<void> {
+    if (STUDY_CHALLENGE_RETIRED) return;
     const challenges = await this.prisma.studyChallenge.findMany({
       where: {
         ...this.dueChallengeWhere(referenceAt),
@@ -130,6 +135,7 @@ export class StudyChallengeReconciliationService {
     challengeId: string,
     referenceAt: Date,
   ): Promise<void> {
+    if (STUDY_CHALLENGE_RETIRED) return;
     const effect = await runSerializableTransaction(
       this.prisma,
       async (tx) => {

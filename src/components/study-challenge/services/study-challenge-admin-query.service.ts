@@ -1,13 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import {
-  Prisma,
-  StudyChallengeStatus,
-  StudyChallengeWeekStatus,
-} from '@prisma/client';
+import { Prisma, StudyChallengeWeekStatus } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { paginated, pagination } from '../../../libs/dto/common/pagination';
 import { GetAdminStudyChallengesInput } from '../../../libs/dto/study-challenge/study-challenge.input';
-import { StudyDurationAggregationService } from '../../study-time/services/study-duration-aggregation.service';
+import { studyChallengeRetirementResponse } from '../domain/study-challenge-retirement';
 
 const adminChallengeSelect = {
   id: true,
@@ -86,10 +82,7 @@ const adminChallengeDetailSelect = {
 
 @Injectable()
 export class StudyChallengeAdminQueryService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly studyDuration: StudyDurationAggregationService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   public async getChallenges(input: GetAdminStudyChallengesInput) {
     const generatedAt = new Date();
@@ -112,10 +105,9 @@ export class StudyChallengeAdminQueryService {
     ]);
 
     return {
+      ...studyChallengeRetirementResponse(),
       ...paginated(
-        challenges.map((challenge) =>
-          this.challengeSummary(challenge, generatedAt),
-        ),
+        challenges.map((challenge) => this.challengeSummary(challenge)),
         total,
         page,
         limit,
@@ -142,20 +134,8 @@ export class StudyChallengeAdminQueryService {
       throw new NotFoundException('공부 도전을 찾을 수 없습니다.');
     }
 
-    const currentWeek = this.currentWeek(challenge, generatedAt);
-    const currentWeekProgress = currentWeek
-      ? await this.studyDuration.aggregateUser(
-          challenge.user.id,
-          {
-            startsAt: currentWeek.startsAt,
-            endsAtExclusive: currentWeek.endsAtExclusive,
-          },
-          generatedAt,
-        )
-      : null;
-
     return {
-      ...this.challengeSummary(challenge, generatedAt),
+      ...this.challengeSummary(challenge),
       weeks: challenge.weeks.map((week) => ({
         id: week.id,
         weekNumber: week.weekNumber,
@@ -169,14 +149,7 @@ export class StudyChallengeAdminQueryService {
             : week.studySeconds,
         finalizedAt: week.finalizedAt,
       })),
-      currentWeekProgress:
-        currentWeek && currentWeekProgress
-          ? {
-              weekNumber: currentWeek.weekNumber,
-              studySeconds: currentWeekProgress.studySeconds,
-              countedThroughAt: generatedAt,
-            }
-          : null,
+      currentWeekProgress: null,
       lifecycleEvents: challenge.lifecycleEvents.map((event) => ({
         id: event.id,
         eventType: event.eventType,
@@ -230,7 +203,7 @@ export class StudyChallengeAdminQueryService {
     };
   }
 
-  private challengeSummary(challenge: AdminChallenge, generatedAt: Date) {
+  private challengeSummary(challenge: AdminChallenge) {
     const passed = challenge.weeks.filter(
       (week) => week.status === StudyChallengeWeekStatus.PASSED,
     );
@@ -245,6 +218,7 @@ export class StudyChallengeAdminQueryService {
     );
 
     return {
+      ...studyChallengeRetirementResponse(),
       id: challenge.id,
       status: challenge.status,
       rulesVersion: challenge.rulesVersion,
@@ -273,8 +247,7 @@ export class StudyChallengeAdminQueryService {
           0,
         ),
       },
-      currentWeekNumber:
-        this.currentWeek(challenge, generatedAt)?.weekNumber ?? null,
+      currentWeekNumber: null,
     };
   }
 
@@ -288,23 +261,5 @@ export class StudyChallengeAdminQueryService {
     const hasReward = Boolean(challenge.eligibilityGrantId);
     if (hasPayment === hasReward) return 'INVALID';
     return hasPayment ? 'PAYMENT' : 'REWARD';
-  }
-
-  private currentWeek(challenge: AdminChallenge, generatedAt: Date) {
-    if (
-      challenge.status !== StudyChallengeStatus.SCHEDULED &&
-      challenge.status !== StudyChallengeStatus.ACTIVE
-    ) {
-      return null;
-    }
-
-    return (
-      challenge.weeks.find(
-        (week) =>
-          week.status === StudyChallengeWeekStatus.PENDING &&
-          week.startsAt <= generatedAt &&
-          generatedAt < week.endsAtExclusive,
-      ) ?? null
-    );
   }
 }

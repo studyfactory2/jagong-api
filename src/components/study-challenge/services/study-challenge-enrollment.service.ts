@@ -31,6 +31,7 @@ import {
   STUDY_CHALLENGE_WEEKLY_TARGET_SECONDS,
 } from '../../../libs/study-challenge-rules';
 import { extendMembershipEnd } from '../../membership/domain/membership-window';
+import { assertStudyChallengeWritable } from '../domain/study-challenge-retirement';
 import {
   studyChallengeResponse,
   studyChallengeRulesResponse,
@@ -70,6 +71,7 @@ export class StudyChallengeEnrollmentService {
   ) {}
 
   public async joinChallenge(userId: string, input: JoinStudyChallengeInput) {
+    assertStudyChallengeWritable();
     if (input.acceptedRules !== true) {
       throw new BadRequestException(
         '현재 공부 도전 규칙을 확인하고 동의해 주세요.',
@@ -99,6 +101,7 @@ export class StudyChallengeEnrollmentService {
     userId: string,
     input: AdminEnrollStudyChallengeInput,
   ) {
+    assertStudyChallengeWritable();
     if (input.confirmedMemberConsent !== true) {
       throw new BadRequestException(
         '회원의 공부 도전 참여 동의를 확인해 주세요.',
@@ -139,6 +142,7 @@ export class StudyChallengeEnrollmentService {
   private async ensureFourWeekChallenge(
     command: StudyChallengeEnrollmentCommand,
   ): Promise<StudyChallengeWithWeeks> {
+    assertStudyChallengeWritable();
     const userId = command.userId.trim();
     if (!userId) {
       throw new BadRequestException('회원 정보가 필요합니다.');

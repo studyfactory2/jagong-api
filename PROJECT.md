@@ -431,6 +431,60 @@ No schema migration, consultation read tracking, or payment changes in this slic
 > Monday–Sunday week totals plus the month total from those daily buckets. Open intervals are
 > counted only through `generatedAt`; no timetable or camera-on time is inferred as study.
 
+### Retired study challenge — `/api/study-challenges`
+
+The weekly 60-hour challenge is retired, including further processing of existing
+ACTIVE and SCHEDULED enrollments. This is fixed application policy, not an environment
+toggle. No schema change, migration, data backfill, or shutdown settlement runs.
+
+Existing member/admin enrollment and termination POST routes retain their guards
+and DTO validation. Once those checks pass, the service rejects with HTTP 410 and
+`{ statusCode: 410, code: 'STUDY_CHALLENGE_RETIRED', message: <Korean retirement message> }`.
+This includes retries of previously accepted commands: inspect their historical
+result through GET instead. Retirement is checked before lookups, transactions,
+eligibility checks, grant changes, lifecycle writes, or access refreshes. Termination
+is disabled too, because the old action would revoke challenge extension days.
+
+The challenge cron is disabled. Both scheduled and per-member reconciliation entry
+points are also no-ops when called directly. No SCHEDULED-to-ACTIVE transition, week
+settlement, pass/fail finalization, new reward/extension, extension revocation, cache
+rebuild, socket refresh, or camera revocation occurs through challenge processing.
+Legacy engines remain behind these guards; changing a constant is not an approved
+reactivation or migration plan.
+
+Member status and admin enrollment GETs now use a read-only, repeatable-read
+transaction and never reconcile or calculate enrollment eligibility. All challenge
+GET responses add `retired: true`, `readOnly: true`, `automationEnabled: false`,
+`retirementCode`, and `retirementMessage`. The admin list also includes these on
+each item. Stored statuses, dates, finalized weekly totals, accepted rules, source
+links, lifecycle history, pagination, and authorization remain available. Pending
+or skipped challenge-week totals remain null, not fabricated zeroes; live challenge
+progress is no longer overlaid. Admin `currentWeekNumber` and `currentWeekProgress`
+are null. `canJoin` is always false with the Korean retirement reason.
+
+For older clients, `joinContractVersion`, `joinRules`, and `nextChallenge` keep their
+existing shapes as compatibility fields, not an enrollment offer. `isParticipating`
+still reflects a stored confirmed ACTIVE/SCHEDULED enrollment, not active automation.
+Readers must honor `retired` rather than relabeling stored challenges as cancelled,
+withdrawn, passed, or failed. No retirement timestamp is invented. Older frontends
+can still display pending/active labels and termination controls until the separate
+UI cleanup, but the backend refuses those commands.
+
+All existing grants (including their dates/cancellation state), member access caches,
+payment facts, challenge/week/lifecycle records, and raw study intervals are left
+unchanged. Already-issued benefits keep their recorded expiry. Normal study recording
+and independent weekly/monthly statistics continue; challenge retirement does not
+erase study history or add a new weekly-history endpoint. Challenge-linked payment
+and grant protections remain; legacy benefit-date corrections need a separately
+approved audited flow rather than generic period editing.
+
+This code takes effect only when deployed and all old API/worker processes are
+stopped or replaced. An old process or in-flight old transaction can still process
+challenges; simply deploying alongside it is insufficient. Rolling back to the old
+backend can resume settlement and change benefits. Do not roll back or reactivate
+without reviewing the preserved enrollments. No production cutover is performed by
+this local slice.
+
 ### Study-room entry — `/api/study-room-entry` ✅
 
 ```
@@ -870,7 +924,10 @@ These are 대표님-decided — build to them:
   or a future date, but not a past date. Calendar shows past leaves; cancel only future (#5).
   Admin can add **외출/모의/스터디** to a member's calendar (#5).
 - **One global timetable**, all branches. Students see each other (intentional).
-- **4주 공부 도전:** 새 규칙(v2)은 매주 60시간을 각각 달성해야 한다. 주차 종료 후
+- **4주 공부 도전 — 종료됨:** 신규 참여, 기존 진행/예정 도전의 자동 처리 및 종료 요청을
+  모두 중단한다. 이미 부여된 이용기간과 기록은 변경하지 않는다. 위 retirement 항목이
+  현재 운영 정책이며, 아래 내용은 기존 기록을 해석하기 위한 과거 규칙이다.
+  **과거 규칙:** 새 규칙(v2)은 매주 60시간을 각각 달성해야 한다. 주차 종료 후
   2분의 기록 정산 시간을 둔 뒤 한 주라도 미달이면 도전은 즉시 FAILED로 종료되고,
   이후 주차는 공부시간 0이 아닌 `SKIPPED(미진행)`으로 기록한다. 이때 해당 도전이
   만든 `CHALLENGE_EXTENSION`만 취소하고 실제 결제/보상 이용권은 유지한다. 기존 v1

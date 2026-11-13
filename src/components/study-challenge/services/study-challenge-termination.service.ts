@@ -21,6 +21,7 @@ import { runSerializableTransaction } from '../../../database/serializable-trans
 import { CamSessionService } from '../../cam-session/cam-session.service';
 import { rebuildMembershipWindow } from '../../membership/domain/membership-window';
 import { EventsGateway } from '../../realtime/events.gateway';
+import { assertStudyChallengeWritable } from '../domain/study-challenge-retirement';
 
 const REASON_CODE_MAX_LENGTH = 40;
 const REASON_NOTE_MAX_LENGTH = 500;
@@ -59,6 +60,8 @@ export class StudyChallengeTerminationService {
   public async terminate(
     command: StudyChallengeTerminationCommand,
   ): Promise<StudyChallengeTerminationResult> {
+    // Termination would revoke an extension and rewrite history, not just hide UI.
+    assertStudyChallengeWritable();
     const challengeId = command.challengeId.trim();
     const actorUserId = command.actorUserId.trim();
     if (!challengeId) {
