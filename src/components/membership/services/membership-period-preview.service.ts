@@ -97,7 +97,6 @@ const paymentSelect = {
   refundExternalReference: true,
   refundEvidence: true,
   refundMemo: true,
-  // Any source link protects the payment, even inconsistent legacy ownership.
   studyChallenges: {
     select: challengeSelect,
     orderBy: { id: 'asc' },
@@ -105,6 +104,10 @@ const paymentSelect = {
 } satisfies Prisma.PaymentSelect;
 
 type UsageRange = { start: Date; end: Date };
+type PeriodEvaluation = {
+  response: MembershipPeriodPreviewResponse;
+  assertFresh: (() => void) | null;
+};
 
 @Injectable()
 export class MembershipPeriodPreviewService {
@@ -118,6 +121,48 @@ export class MembershipPeriodPreviewService {
     paymentId: string,
     input: MembershipPeriodPreviewInput,
   ): Promise<MembershipPeriodPreviewResponse> {
+    return await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        return (await this.evaluate(tx, adminId, paymentId, input)).response;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  // The caller owns the fenced SERIALIZABLE transaction. Never open a second
+  // transaction here: the checks and resulting writes must share one snapshot.
+  public async prepareApply(
+    tx: Prisma.TransactionClient,
+    adminId: string,
+    paymentId: string,
+    input: MembershipPeriodPreviewInput,
+  ): Promise<{
+    response: MembershipPeriodPreviewResponse;
+    assertFresh: () => void;
+  }> {
+    if (typeof input?.previewToken !== 'string' || !input.previewToken) {
+      throw new BadRequestException(
+        '저장하려면 미리보기 확인 정보가 필요합니다.',
+      );
+    }
+    const result = await this.evaluate(tx, adminId, paymentId, input);
+    if (
+      result.response.status !== 'READY' ||
+      !result.response.changes.length ||
+      !result.assertFresh
+    ) {
+      throw this.stalePreview();
+    }
+    return { response: result.response, assertFresh: result.assertFresh };
+  }
+
+  private async evaluate(
+    tx: Prisma.TransactionClient,
+    adminId: string,
+    paymentId: string,
+    input: MembershipPeriodPreviewInput,
+  ): Promise<PeriodEvaluation> {
     const requestedStart = this.parseDate(input?.startDate, '시작일');
     const requestedLastDay =
       input.endDateInclusive === undefined
@@ -144,162 +189,159 @@ export class MembershipPeriodPreviewService {
       throw new BadRequestException('미리보기 확인 정보가 올바르지 않습니다.');
     }
 
-    return await this.prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        const referenceAt = new Date();
-        const target = await tx.payment.findUnique({
-          where: { id: paymentId },
-          select: { ...paymentSelect, user: { select: memberSelect } },
-        });
-        if (!target)
-          throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
+    const referenceAt = new Date();
+    const target = await tx.payment.findUnique({
+      where: { id: paymentId },
+      select: { ...paymentSelect, user: { select: memberSelect } },
+    });
+    if (!target) throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
 
-        const base: MembershipPeriodPreviewResponse = {
-          readOnly: true,
-          applySupported: false,
-          requiresRevalidation: true,
-          generatedAt: referenceAt.toISOString(),
-          previewToken: null,
-          previewExpiresAt: null,
-          timeZone: 'Asia/Seoul',
-          userId: target.userId,
-          targetPaymentId: paymentId,
-          status: 'BLOCKED',
-          requested: {
-            startDate: input.startDate,
-            endDateInclusive: input.endDateInclusive ?? null,
-            preserveDuration: input.endDateInclusive === undefined,
-            reason: input.reason.trim(),
-          },
-          changes: [],
-          blockers: [],
-        };
-        const finish = (
-          response: MembershipPeriodPreviewResponse,
-          snapshot: unknown = null,
-        ) =>
-          this.finishPreview(response, snapshot, adminId, input, referenceAt);
-        if (target.status !== PaymentStatus.PAID) {
-          return finish(
-            this.block(base, {
-              code: 'PAYMENT_NOT_PAID',
-              message: '결제 완료된 이용기간만 변경을 미리 볼 수 있습니다.',
-              paymentId,
-            }),
-          );
-        }
-        if (!target.userId || target.user?.role !== Role.MEMBER) {
-          return finish(
-            this.block(base, {
-              code: 'PAYMENT_NOT_LINKED',
-              message:
-                '회원 계정에 연결된 결제만 이용기간을 변경할 수 있습니다.',
-              paymentId,
-            }),
-          );
-        }
-
-        const [payments, grants] = await Promise.all([
-          tx.payment.findMany({
-            // Fingerprint the full timeline, including pending/refunded records.
-            where: { userId: target.userId },
-            select: paymentSelect,
-            orderBy: { id: 'asc' },
-          }),
-          tx.membershipGrant.findMany({
-            where: { userId: target.userId },
-            select: {
-              id: true,
-              userId: true,
-              type: true,
-              days: true,
-              periodStart: true,
-              periodEnd: true,
-              adminMemo: true,
-              grantedById: true,
-              sourceChallengeId: true,
-              cancelledAt: true,
-              createdAt: true,
-              updatedAt: true,
-              sourceChallenge: { select: challengeSelect },
-              eligibleStudyChallenge: { select: challengeSelect },
-            },
-            orderBy: { id: 'asc' },
-          }),
-        ]);
-        const plan = planMembershipPeriodPreview({
-          targetPaymentId: paymentId,
-          payments: payments
-            .filter((payment) => payment.status === PaymentStatus.PAID)
-            .map((payment) => ({
-              id: payment.id,
-              periodStart: payment.periodStart,
-              periodEnd: payment.periodEnd,
-              createdAt: payment.createdAt,
-              challengeLinked: payment.studyChallenges.length > 0,
-              reviewRequired: payment.reviewRequiredAt !== null,
-              hasRefundRecord: [
-                payment.refundedAt,
-                payment.refundedById,
-                payment.refundAmount,
-                payment.refundCharge,
-                payment.refundUsedDays,
-                payment.refundExternalReference,
-                payment.refundEvidence,
-                payment.refundMemo,
-              ].some((value) => value !== null),
-            })),
-          grants: grants.filter((grant) => grant.cancelledAt === null),
-          requestedStart,
-          requestedEndExclusive: requestedLastDay
-            ? addSeoulDays(requestedLastDay, 1)
-            : null,
-          referenceAt,
-        });
-        if (plan.resolvedEndExclusive) {
-          base.requested.endDateInclusive = seoulDateOnly(
-            addSeoulDays(plan.resolvedEndExclusive, -1),
-          )
-            .toISOString()
-            .slice(0, 10);
-        }
-        if (plan.blockers.length)
-          return finish({ ...base, blockers: plan.blockers });
-
-        // Query the union once, rather than four queries for every future payment.
-        const ranges = this.mergeUsageRanges(
-          plan.changes.flatMap((change) => this.usageRanges(change)),
-        );
-        if (
-          ranges.length &&
-          (await this.hasUsage(tx, target.userId, ranges, referenceAt))
-        ) {
-          return finish(
-            this.block(base, {
-              code: 'SERVICE_ALREADY_USED',
-              message:
-                '변경하려는 기간에 작업장 이용 또는 출석 기록이 있어 이동하거나 제외할 수 없습니다.',
-            }),
-          );
-        }
-
-        return finish(
-          {
-            ...base,
-            status: plan.changes.length ? 'READY' : 'NO_CHANGE',
-            changes: plan.changes,
-          },
-          {
-            member: target.user,
-            payments,
-            grants,
-            // READY means these exact affected ranges passed the usage checks.
-            usageRanges: ranges,
-          },
-        );
+    const base: MembershipPeriodPreviewResponse = {
+      readOnly: true,
+      applySupported: true,
+      requiresRevalidation: true,
+      generatedAt: referenceAt.toISOString(),
+      previewToken: null,
+      previewExpiresAt: null,
+      timeZone: 'Asia/Seoul',
+      userId: target.userId,
+      targetPaymentId: paymentId,
+      status: 'BLOCKED',
+      requested: {
+        startDate: input.startDate,
+        endDateInclusive: input.endDateInclusive ?? null,
+        preserveDuration: input.endDateInclusive === undefined,
+        reason: input.reason.trim(),
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      changes: [],
+      blockers: [],
+    };
+    const finish = (
+      response: MembershipPeriodPreviewResponse,
+      snapshot: unknown = null,
+    ) => this.finishPreview(response, snapshot, adminId, input, referenceAt);
+    if (target.status !== PaymentStatus.PAID) {
+      return finish(
+        this.block(base, {
+          code: 'PAYMENT_NOT_PAID',
+          message: '결제 완료된 이용기간만 변경을 미리 볼 수 있습니다.',
+          paymentId,
+        }),
+      );
+    }
+    if (!target.userId || target.user?.role !== Role.MEMBER) {
+      return finish(
+        this.block(base, {
+          code: 'PAYMENT_NOT_LINKED',
+          message: '회원 계정에 연결된 결제만 이용기간을 변경할 수 있습니다.',
+          paymentId,
+        }),
+      );
+    }
+
+    const [payments, grants] = await Promise.all([
+      tx.payment.findMany({
+        // Fingerprint the full timeline, including pending/refunded records.
+        where: { userId: target.userId },
+        select: paymentSelect,
+        orderBy: { id: 'asc' },
+      }),
+      tx.membershipGrant.findMany({
+        where: { userId: target.userId },
+        select: {
+          id: true,
+          userId: true,
+          type: true,
+          days: true,
+          periodStart: true,
+          periodEnd: true,
+          adminMemo: true,
+          grantedById: true,
+          sourceChallengeId: true,
+          cancelledAt: true,
+          createdAt: true,
+          updatedAt: true,
+          sourceChallenge: { select: challengeSelect },
+          eligibleStudyChallenge: { select: challengeSelect },
+        },
+        orderBy: { id: 'asc' },
+      }),
+    ]);
+    const plan = planMembershipPeriodPreview({
+      targetPaymentId: paymentId,
+      payments: payments
+        .filter((payment) => payment.status === PaymentStatus.PAID)
+        .map((payment) => ({
+          id: payment.id,
+          periodStart: payment.periodStart,
+          periodEnd: payment.periodEnd,
+          createdAt: payment.createdAt,
+          challengeLinked: payment.studyChallenges.length > 0,
+          reviewRequired: payment.reviewRequiredAt !== null,
+          hasRefundRecord: [
+            payment.refundedAt,
+            payment.refundedById,
+            payment.refundAmount,
+            payment.refundCharge,
+            payment.refundUsedDays,
+            payment.refundExternalReference,
+            payment.refundEvidence,
+            payment.refundMemo,
+          ].some((value) => value !== null),
+        })),
+      grants: grants.filter((grant) => grant.cancelledAt === null),
+      requestedStart,
+      requestedEndExclusive: requestedLastDay
+        ? addSeoulDays(requestedLastDay, 1)
+        : null,
+      referenceAt,
+    });
+    if (plan.resolvedEndExclusive) {
+      base.requested.endDateInclusive = seoulDateOnly(
+        addSeoulDays(plan.resolvedEndExclusive, -1),
+      )
+        .toISOString()
+        .slice(0, 10);
+    }
+    if (plan.blockers.length)
+      return finish({ ...base, blockers: plan.blockers });
+
+    // Query the union once, rather than four queries for every future payment.
+    const ranges = this.mergeUsageRanges(
+      plan.changes.flatMap((change) => this.usageRanges(change)),
+    );
+    if (
+      ranges.length &&
+      (await this.hasUsage(tx, target.userId, ranges, referenceAt))
+    ) {
+      return finish(
+        this.block(base, {
+          code: 'SERVICE_ALREADY_USED',
+          message:
+            '변경하려는 기간에 작업장 이용 또는 출석 기록이 있어 이동하거나 제외할 수 없습니다.',
+        }),
+      );
+    }
+
+    return finish(
+      {
+        ...base,
+        status: plan.changes.length ? 'READY' : 'NO_CHANGE',
+        changes: plan.changes,
+      },
+      {
+        member: target.user,
+        payments,
+        grants,
+        // READY means these exact affected ranges passed the usage checks.
+        usageRanges: ranges,
+      },
+    );
+  }
+
+  private stalePreview(): ConflictException {
+    return new ConflictException(
+      '미리보기 정보가 만료되었거나 이용기간·결제·이용 기록이 변경되었습니다. 다시 미리보기를 확인해주세요.',
     );
   }
 
@@ -309,23 +351,14 @@ export class MembershipPeriodPreviewService {
     adminId: string,
     input: MembershipPeriodPreviewInput,
     referenceAt: Date,
-  ): MembershipPeriodPreviewResponse {
-    const stale = () =>
-      new ConflictException(
-        '미리보기 정보가 만료되었거나 이용기간·결제·이용 기록이 변경되었습니다. 다시 미리보기를 확인해주세요.',
-      );
+  ): PeriodEvaluation {
     if (response.status !== 'READY') {
-      if (input.previewToken !== undefined) throw stale();
-      return response;
+      if (input.previewToken !== undefined) throw this.stalePreview();
+      return { response, assertFresh: null };
     }
-    if (!response.userId) throw stale();
+    if (!response.userId) throw this.stalePreview();
 
     const checkedAt = new Date();
-    if (
-      seoulDateOnly(referenceAt).getTime() !==
-      seoulDateOnly(checkedAt).getTime()
-    )
-      throw stale();
     const secret = this.config.get<string>('JWT_SECRET');
     if (typeof secret !== 'string' || !secret.trim()) {
       throw new ServiceUnavailableException(
@@ -345,20 +378,30 @@ export class MembershipPeriodPreviewService {
       snapshotHash: hashMembershipPeriodPreviewValue(snapshot),
       proposalHash: hashMembershipPeriodPreviewValue(response.changes),
     };
-    if (
-      input.previewToken !== undefined &&
-      !verifyMembershipPeriodPreviewReceipt(
-        input.previewToken,
-        context,
-        secret,
-        checkedAt,
+    // Capture the original receipt, not the refreshed receipt returned to a
+    // preview client. Apply rechecks this after its writes, just before commit.
+    const originalToken = input.previewToken;
+    const assertFreshAt = (now: Date) => {
+      if (
+        seoulDateOnly(referenceAt).getTime() !== seoulDateOnly(now).getTime() ||
+        (originalToken !== undefined &&
+          !verifyMembershipPeriodPreviewReceipt(
+            originalToken,
+            context,
+            secret,
+            now,
+          ))
       )
-    )
-      throw stale();
+        throw this.stalePreview();
+    };
+    assertFreshAt(checkedAt);
 
     return {
-      ...response,
-      ...issueMembershipPeriodPreviewReceipt(context, secret, checkedAt),
+      response: {
+        ...response,
+        ...issueMembershipPeriodPreviewReceipt(context, secret, checkedAt),
+      },
+      assertFresh: () => assertFreshAt(new Date()),
     };
   }
 

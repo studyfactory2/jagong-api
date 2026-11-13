@@ -14,6 +14,7 @@ export type MembershipPeriodPreviewBlockerCode =
   | 'FREE_CREDIT_CONFLICT'
   | 'CHALLENGE_BENEFIT_CONFLICT'
   | 'SERVICE_ALREADY_USED'
+  | 'ACCESS_WINDOW_GAP'
   | 'DATE_RANGE_UNSUPPORTED';
 
 export type MembershipPeriodPreviewBlocker = {
@@ -34,7 +35,7 @@ export type MembershipPeriodPreviewChange = {
 
 export type MembershipPeriodPreviewResponse = {
   readOnly: true;
-  applySupported: false;
+  applySupported: true;
   requiresRevalidation: true;
   generatedAt: string;
   previewToken: string | null;

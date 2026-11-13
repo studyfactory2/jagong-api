@@ -17,6 +17,8 @@ import { PaymentConfirmationService } from './services/payment-confirmation.serv
 import { MembershipTimelineService } from './services/membership-timeline.service';
 import { MembershipPeriodPreviewService } from './services/membership-period-preview.service';
 import { MembershipPeriodPreviewInput } from '../../libs/dto/membership/membership-period-preview.input';
+import { MembershipPeriodApplyInput } from '../../libs/dto/membership/membership-period-apply.input';
+import { MembershipPeriodApplyService } from './services/membership-period-apply.service';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
@@ -30,6 +32,7 @@ export class MembershipService {
     private readonly paymentConfirmation: PaymentConfirmationService,
     private readonly membershipTimeline: MembershipTimelineService,
     private readonly membershipPeriodPreview: MembershipPeriodPreviewService,
+    private readonly membershipPeriodApply: MembershipPeriodApplyService,
   ) {}
 
   public async getPlans() {
@@ -121,6 +124,14 @@ export class MembershipService {
       paymentId,
       input,
     );
+  }
+
+  public async applyPeriod(
+    adminId: string,
+    paymentId: string,
+    input: MembershipPeriodApplyInput,
+  ) {
+    return await this.membershipPeriodApply.apply(adminId, paymentId, input);
   }
 
   public async recordManualPayment(

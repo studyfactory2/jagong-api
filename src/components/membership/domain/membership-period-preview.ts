@@ -321,6 +321,37 @@ export function planMembershipPeriodPreview(input: {
     }
   }
 
+  // The access cache represents one contiguous window, not separate future
+  // components. A leading wait until the sole future window is safe, but any
+  // remaining internal gap would strand a later entitlement without promotion.
+  // Include unchanged grants; do not manufacture access by bridging a gap.
+  const changedPeriods = new Map(
+    planned.map(({ payment, after }) => [payment.id, after]),
+  );
+  const survivingPeriods = [
+    ...payments.map(
+      ({ payment, period }) => changedPeriods.get(payment.id) ?? period,
+    ),
+    ...grants.map(({ period }) => period),
+  ]
+    .filter(
+      (period): period is Range =>
+        period !== null && period.end > input.referenceAt,
+    )
+    .sort((left, right) => left.start.getTime() - right.start.getTime());
+  let windowEnd: Date | null = null;
+  for (const period of survivingPeriods) {
+    if (windowEnd && period.start > windowEnd) {
+      addBlocker({
+        code: 'ACCESS_WINDOW_GAP',
+        message:
+          '남아 있는 이용기간 사이에 공백이 생기는 변경은 아직 지원하지 않습니다. 이용기간을 연속되게 설정해주세요.',
+      });
+      break;
+    }
+    if (!windowEnd || period.end > windowEnd) windowEnd = period.end;
+  }
+
   return finish(
     planned
       .filter(

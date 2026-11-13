@@ -496,8 +496,9 @@ pricing cleanup are not part of this slice. No migration or data rewrite is need
 
 Older frontends still display refund controls until their separate cleanup slice;
 those controls now show the backend retirement message instead of performing work.
-This backend change is runtime-consumed when deployed, but does not enable period
-Apply or memo editing. Coordinate frontend cleanup before the simplified UI release.
+This retirement does not itself enable period Apply or memo editing. Period Apply
+is now provided by the separate guarded flow below; memo editing remains pending.
+Coordinate frontend cleanup before the simplified UI release.
 Rolling back to older backend code restores the old refund routes; do not do so
 after enabling effective-period edits without reviewing that refund dependency.
 
@@ -565,16 +566,16 @@ their dates or timestamps. Existing ADMIN payment responses that return Payment
 scalars also include these additive fields; member/public response mappers remain
 unchanged. Grant originals and challenge benefits are outside this foundation.
 
-`MembershipPeriodAdjustment` and `MembershipPeriodAdjustmentItem` provide empty
-storage for the later controlled paid-period adjustment flow. A header records the
+`MembershipPeriodAdjustment` and `MembershipPeriodAdjustmentItem` provide
+storage for the controlled paid-period adjustment flow. A header records the
 exact member, target payment, actor and role, reason, occurrence time, unique request
 UUID, and server-generated canonical-request fingerprint. Items record each paid
 period's before/after exclusive dates and DIRECT/REFLOW kind, unique per operation
 and payment. Restrictive foreign keys preserve referenced history. These tables
-have no write/update/delete endpoints yet; they are not database-enforced append-only
-storage against privileged SQL. Future transactional apply must validate member
-ownership, exactly one matching DIRECT item, valid ranges, fingerprint-safe replay,
-stale previews, and challenge/refund restrictions before writing dates or audit rows.
+are written only by the guarded period-apply flow below, with no audit update/delete
+endpoint; they are not database-enforced append-only storage against privileged SQL.
+Apply validates member ownership, exactly one matching DIRECT item, valid ranges,
+fingerprint-safe replay, stale previews, and challenge/refund restrictions.
 
 Apply Prisma-generated `20261111053457_add_membership_period_audit` before this
 backend and regenerate Prisma Client. It only adds three nullable Payment columns,
@@ -606,7 +607,7 @@ Unknown IDs return Korean 404 errors and malformed inputs return Korean 400 erro
 Business restrictions return `status: BLOCKED` with typed Korean `blockers` and no
 partial change list. A safe proposal returns `READY`, and an unchanged eligible
 request returns `NO_CHANGE`. Every response includes `readOnly: true`,
-`applySupported: false`, `requiresRevalidation: true`, `generatedAt`, Seoul timezone,
+`applySupported: true`, `requiresRevalidation: true`, `generatedAt`, Seoul timezone,
 resolved requested dates/reason, and DIRECT/REFLOW before/after periods with day
 counts. Display end dates are inclusive; timestamps explicitly use exclusive ends.
 READY is advisory, not authorization or a promise that a later apply will succeed.
@@ -659,12 +660,74 @@ paid periods block. Overlap with an uncancelled TRIAL or challenge grant in eith
 the old or proposed affected range also blocks; no grant is moved, consumed, or
 cancelled by this preview. Cancelled grants are not active collision obstacles.
 
+The resulting current/future paid-and-grant union must form one continuous access
+window. `ACCESS_WINDOW_GAP` blocks any surviving internal gap, including an already
+existing gap that the proposed edit would leave in place. Fully ended history is
+ignored for this check. A leading wait until a single future window is allowed, so
+a standalone unused paid period can start later. Touching/overlapping coverage is
+merged for the check only; no grant is moved and no uncovered day becomes access.
+This guard is necessary because the access cache has no automatic promotion between
+separate future windows. Automatic activation across gaps is a separate slice.
+
 The preview never writes dates, access caches, audit rows, attendance, study data,
 or grants; it does not call reconciliation, gateways, sockets, or payment-receipt
 URL signing.
-No schema migration or frontend control is added here. Future transactional apply
-must revalidate the full relevant timeline and usage, handle stale/concurrent
-requests, preserve immutable financial facts, and append the approved audit history.
+No schema migration or frontend control is added here. The transactional apply below
+reuses this evaluator inside its own fenced transaction, rather than trusting an
+earlier read-only response or starting a second preview transaction.
+
+#### Guarded paid service-period apply
+
+ADMIN-only `POST /api/memberships/:id/period-apply` accepts one UUID-v4 payment ID
+and `{ startDate, endDateInclusive?, reason, previewToken, requestId }`. Dates and
+reason have the same strict validation as preview. The original signed preview
+receipt and a UUID-v4 request ID are required; caller-supplied actor/status fields
+are not accepted. Preserve whether the end date was omitted. Preview is still
+read-only, while Apply is the only new writer of effective paid dates and audits.
+
+Apply resolves the member ID outside the transaction only as a routing hint, then
+uses `fenceMemberActivity` as the first data statement in a SERIALIZABLE transaction.
+It checks the globally unique request ID, revalidates ownership and the full signed
+preview/snapshot/proposal, gap policy, and actual usage inside that transaction.
+Every changed payment must pass original/legacy replay-evidence validation. The
+latest audit's after-period must match its current effective period, and the new
+server occurrence time must be strictly later than previous affected audits; clock
+rollback or ambiguous timestamp ties fail closed rather than inventing history.
+
+Compare-and-set updates change only `Payment.periodStart` and `periodEnd` (plus
+Prisma's normal `updatedAt`). One audit header and DIRECT/REFLOW items are inserted,
+and User access caches are rebuilt from the persisted paid/grant timeline in the
+same transaction. Original snapshots, paidAt, amount, planMonths, pricing/refund
+facts, receipts, memos, grants, and study/attendance history are not modified.
+The original token's expiry and Seoul date are rechecked just before the callback
+returns. Any failure rolls all date/cache/audit writes back. Serialization conflicts
+and request-ID uniqueness races retry the complete transaction a bounded number
+of times; exhausted conflicts return Korean 409 errors.
+
+The response is `{ status: 'APPLIED', replayed, adjustmentId, requestId, userId,
+targetPaymentId, actorUserId, actorRole: 'ADMIN', occurredAt, reason,
+timeZone: 'Asia/Seoul', changes }`. Changes use the same DIRECT/REFLOW before/after
+inclusive display dates, exclusive timestamps, and day counts as preview, read
+from the stored audit rather than today's mutable Payment records.
+
+Retry a lost response with the SAME request ID, original receipt, date inputs, and
+reason. A server fingerprint binds actor/member/target, normalized inputs including
+omitted-end semantics, and the exact receipt hash. An identical committed retry
+returns the stored result with `replayed: true`, even after the receipt expires or
+another adjustment changes the timeline. It does not write another audit or rebuild
+dates again. Reusing the ID with different inputs/receipt/actor/target returns 409.
+A refreshed preview receipt requires a new request ID. Raw receipts are not stored
+or logged. A fresh request with stale/blocked/unchanged preview cannot apply.
+
+After commit, both new applies and successful replays refresh authenticated socket
+membership and call the existing camera-access reconciliation (including waiting-room
+previews). External provider calls are never inside the transaction. Failures are
+logged without turning a committed save into an HTTP failure. Existing recurring
+reconciliation retries access cleanup; the response does not claim instantaneous
+LiveKit eviction or provider success. Protected authorization uses the saved dates.
+
+No schema/migration, frontend control, memo-edit endpoint, refund functionality,
+ordinary-free-credit rescheduling, or challenge-benefit editing is added here.
 
 #### Paid retry safeguards before service-period apply
 
@@ -684,9 +747,9 @@ change. First reconciliation retains date/financial checks and existing late-pay
 and duplicate-gateway-key protections. New replacement links still enforce the
 start-date gate; replaying an existing replacement does not create a new link.
 
-Actual period apply remains unavailable. The old refund calculation/write routes
-are now retired rather than selecting a new refund basis. A transactional apply
-consumer using the member coordination protocol below is still required.
+The old refund calculation/write routes are retired rather than selecting a new
+refund basis. The guarded Apply consumer above now uses these retry safeguards
+and the member coordination protocol below.
 A read-only preview receipt alone does not close concurrency races,
 revoke issued LiveKit tokens, or reserve the membership timeline.
 
@@ -737,11 +800,10 @@ before a future fenced apply must be visible to that apply's fresh usage check;
 admission after apply must recheck the newly committed access dates. Manual
 corrections remain deliberate manager actions rather than room admission.
 
-The actual apply endpoint is not implemented or enabled by this foundation. Its
-future transaction must use this fence first, revalidate the full timeline/receipt
-and usage, preserve financial facts, write audit history, and rebuild access caches.
-Post-commit access reconciliation is still required: previously issued LiveKit
-tokens are not revoked merely by taking a database fence.
+The guarded Apply endpoint above now uses this fence first, revalidates the full
+timeline/receipt and usage, preserves financial facts, writes audit history, and
+rebuilds access caches. Post-commit access reconciliation remains necessary:
+previously issued LiveKit tokens are not revoked merely by taking a database fence.
 
 ### Realtime — Socket.IO (`EventsGateway`) ✅ NEW (built)
 

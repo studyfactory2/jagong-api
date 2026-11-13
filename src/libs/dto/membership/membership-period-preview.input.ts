@@ -7,7 +7,7 @@ import {
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
-export class MembershipPeriodPreviewInput {
+export class MembershipPeriodChangeInput {
   @Type(() => Object)
   @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
     toClassOnly: true,
@@ -41,7 +41,9 @@ export class MembershipPeriodPreviewInput {
   @Matches(/\S/, { message: '이용기간 변경 사유를 입력해주세요.' })
   @MaxLength(500, { message: '변경 사유는 500자 이내로 입력해주세요.' })
   reason: string;
+}
 
+export class MembershipPeriodPreviewInput extends MembershipPeriodChangeInput {
   // Optional recheck of an earlier READY proposal; never a save authorization.
   @ValidateIf((_input, value) => value !== undefined)
   @Type(() => Object)
