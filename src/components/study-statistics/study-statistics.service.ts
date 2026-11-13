@@ -3,7 +3,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MemberStatus, Prisma, Role } from '@prisma/client';
+import { MemberStatus, Prisma, Role, StudyIntervalState } from '@prisma/client';
+import { isUUID } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service';
 import {
   AdminCameraWeeklyStudyDto,
@@ -14,12 +15,16 @@ import {
   StudyLeaderboardDto,
   StudyLeaderboardMemberDto,
   StudyStatisticsDto,
+  WeeklyStudyHistoryDto,
 } from '../../libs/dto/study-statistics/study-statistics';
+import { GetWeeklyStudyHistoryInput } from '../../libs/dto/study-statistics/study-statistics.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import {
   addSeoulMonths,
+  addSeoulDays,
   parseSeoulDateOnly,
   seoulDateOnly,
+  startOfSeoulWeek,
 } from '../../libs/seoul-time';
 import {
   assertManagerCanAccessBranch,
@@ -253,6 +258,148 @@ export class StudyStatisticsService {
         (total, day) => total + day.studySeconds,
         0,
       ),
+    };
+  }
+
+  public async getMyWeeklyHistory(
+    userId: string,
+    input: GetWeeklyStudyHistoryInput,
+    generatedAt: Date = new Date(),
+  ): Promise<WeeklyStudyHistoryDto> {
+    return await this.getWeeklyHistory(userId, input, generatedAt);
+  }
+
+  public async getMemberWeeklyHistory(
+    userId: string,
+    authUser: JwtPayload,
+    input: GetWeeklyStudyHistoryInput,
+    generatedAt: Date = new Date(),
+  ): Promise<WeeklyStudyHistoryDto> {
+    managerBranchScope(authUser);
+    return await this.getWeeklyHistory(userId, input, generatedAt, authUser);
+  }
+
+  private async getWeeklyHistory(
+    userId: string,
+    input: GetWeeklyStudyHistoryInput,
+    generatedAt: Date,
+    authUser?: JwtPayload,
+  ): Promise<WeeklyStudyHistoryDto> {
+    if (typeof userId !== 'string' || !isUUID(userId, '4')) {
+      throw new BadRequestException('회원 ID가 올바르지 않습니다.');
+    }
+    const currentWeek = this.studyDuration.currentWeekWindow(generatedAt);
+    const { limit, window } = this.weeklyHistoryWindow(input, currentWeek);
+
+    return await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        const member = await tx.user.findUnique({
+          where: { id: userId },
+          select: { id: true, role: true, branchId: true, createdAt: true },
+        });
+        if (!member || member.role !== Role.MEMBER) {
+          throw new NotFoundException('회원을 찾을 수 없습니다.');
+        }
+        if (authUser) assertManagerCanAccessBranch(authUser, member.branchId);
+
+        const earliestStudy = await tx.studyInterval.findFirst({
+          where: {
+            userId: member.id,
+            state: StudyIntervalState.STUDY,
+            startedAt: { lt: generatedAt },
+          },
+          orderBy: { startedAt: 'asc' },
+          select: { startedAt: true },
+        });
+        // Keep zero-record weeks since account creation, plus any older stored study.
+        // This paging floor is not proof of historical recording coverage.
+        const historyStartsAt = startOfSeoulWeek(
+          new Date(
+            Math.min(
+              member.createdAt.getTime(),
+              earliestStudy?.startedAt.getTime() ?? member.createdAt.getTime(),
+              generatedAt.getTime(),
+            ),
+          ),
+        );
+        const startsAt =
+          window.startsAt > historyStartsAt ? window.startsAt : historyStartsAt;
+        const buckets =
+          startsAt < window.endsAtExclusive
+            ? await this.studyDuration.aggregateUserBySeoulWeekInTransaction(
+                tx,
+                member.id,
+                { startsAt, endsAtExclusive: window.endsAtExclusive },
+                generatedAt,
+              )
+            : [];
+        const weeks = buckets.reverse().map((bucket) => ({
+          ...bucket,
+          startsOn: seoulDateOnly(bucket.startsAt).toISOString().slice(0, 10),
+          endsOnInclusive: seoulDateOnly(
+            addSeoulDays(bucket.endsAtExclusive, -1),
+          )
+            .toISOString()
+            .slice(0, 10),
+          countedThroughAt: this.countedThroughAt(bucket, generatedAt),
+          isCurrentWeek:
+            bucket.startsAt.getTime() === currentWeek.startsAt.getTime(),
+        }));
+        const hasMore = weeks.length > 0 && startsAt > historyStartsAt;
+
+        return {
+          userId: member.id,
+          generatedAt,
+          timeZone: 'Asia/Seoul',
+          readOnly: true,
+          historyStartsOn: seoulDateOnly(historyStartsAt)
+            .toISOString()
+            .slice(0, 10),
+          limit,
+          hasMore,
+          nextBefore: hasMore ? weeks[weeks.length - 1].startsOn : null,
+          weeks,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  private weeklyHistoryWindow(
+    input: GetWeeklyStudyHistoryInput,
+    currentWeek: StudyDurationWindow,
+  ): { limit: number; window: StudyDurationWindow } {
+    const limit = input.limit === undefined ? 12 : input.limit;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 52) {
+      throw new BadRequestException(
+        '조회할 주 수는 1~52 사이의 정수여야 합니다.',
+      );
+    }
+    let endsAtExclusive = currentWeek.endsAtExclusive;
+    if (input.before !== undefined) {
+      const before =
+        typeof input.before === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(input.before)
+          ? parseSeoulDateOnly(input.before)
+          : null;
+      if (
+        !before ||
+        startOfSeoulWeek(before).getTime() !== before.getTime() ||
+        before > currentWeek.endsAtExclusive
+      ) {
+        throw new BadRequestException(
+          '이전 주 기준일은 다음 주 월요일을 넘지 않는 유효한 월요일 날짜여야 합니다.',
+        );
+      }
+      endsAtExclusive = before;
+    }
+    return {
+      limit,
+      window: {
+        startsAt: addSeoulDays(endsAtExclusive, -7 * limit),
+        endsAtExclusive,
+      },
     };
   }
 

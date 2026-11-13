@@ -423,6 +423,8 @@ No schema migration, consultation read tracking, or payment changes in this slic
 ```
 🔵 GET /api/study-statistics/me                         today/week/month totals
 🔵 GET /api/study-statistics/me/monthly?month=YYYY-MM  Seoul daily calendar, clipped Monday–Sunday weeks, month total
+🔵 GET /api/study-statistics/me/weekly?limit=12&before=YYYY-MM-DD  own full-week history
+🔴 GET /api/study-statistics/members/:id/weekly?limit=12&before=YYYY-MM-DD  exact member full-week history
 🔵 GET /api/study-statistics/leaderboard/weekly         same-branch weekly ranking
 ```
 
@@ -430,6 +432,46 @@ No schema migration, consultation read tracking, or payment changes in this slic
 > include every selected-month date (including zero/future dates), and derive clipped
 > Monday–Sunday week totals plus the month total from those daily buckets. Open intervals are
 > counted only through `generatedAt`; no timetable or camera-on time is inferred as study.
+
+#### Read-only Monday–Sunday history
+
+Both weekly-history GETs accept optional `limit` (integer 1–52, default 12) and
+`before` (strict Seoul Monday date, exclusive). Omit `before` to include the
+current week. It may be no later than next Monday; no future week is returned.
+Rows are newest first. Use `nextBefore` unchanged for the next older page;
+`hasMore=false` and `nextBefore=null` end navigation. The last page may be shorter.
+A cursor before the member's history floor returns an empty page.
+
+The response is `{ userId, generatedAt, timeZone: 'Asia/Seoul', readOnly: true,
+historyStartsOn, limit, hasMore, nextBefore, weeks }`. Each week contains
+`startsOn`, `endsOnInclusive` (Monday–Sunday display dates), `startsAt`,
+`endsAtExclusive` (next Monday midnight), `studySeconds`, `countedThroughAt`, and
+`isCurrentWeek`. Current-week time is counted only through `generatedAt` and must
+be displayed as in progress, not a finalized result. Calendar weeks remain whole
+across month/year boundaries. The history floor is account-creation week or an
+earlier stored STUDY interval's week, whichever is earlier; it is not a recording
+rollout date or evidence of complete historical coverage. Zero means no recorded
+STUDY duration in that week, not proof the member never studied.
+
+The self route retains MembershipGuard and reads only the authenticated MEMBER's
+account. The manager route retains ADMIN/all-branch and STAFF/own-branch rules,
+targets a UUID-v4 MEMBER, and permits authorized inspection of inactive, blocked,
+or expired members. Unknown/non-member targets return 404; invalid dates/limits
+return Korean 400 errors. Manager branch authorization occurs before interval reads.
+
+Member lookup, history floor, and bounded interval reads share one PostgreSQL
+read-only, repeatable-read transaction. Existing STUDY intervals are clipped to
+each week and the reference timestamp, with milliseconds summed before flooring
+once per week. BREAK intervals are excluded; verified voluntary study counts when
+already stored as STUDY. Attendance/timetable/camera presence never creates hours.
+Existing daily/monthly summaries retain their rounding and clipped-week behavior.
+Reports are recomputed from stored facts and may reflect legitimate source
+corrections; no immutable settlement, weekly reset, or challenge target is created.
+
+No study/session/attendance writes, challenge reconciliation, benefit changes,
+membership-date/cache rebuilds, schema/migration, cron, or frontend changes occur.
+The endpoints are available once this backend is deployed; existing frontends do
+not consume them yet. This local slice does not access or change production data.
 
 ### Retired study challenge — `/api/study-challenges`
 

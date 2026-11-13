@@ -234,6 +234,74 @@ export class StudyDurationAggregationService {
     });
   }
 
+  public async aggregateUserBySeoulWeekInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    window: StudyDurationWindow,
+    now: Date = new Date(),
+  ): Promise<StudyDurationBucket[]> {
+    const normalizedUserId = this.validUserId(userId);
+    const { startsAt, endsAtExclusive } = this.validWindow(window);
+    const validatedNow = this.validDate(now);
+    const weekCount =
+      (endsAtExclusive.getTime() - startsAt.getTime()) /
+      (7 * 24 * 60 * 60 * 1000);
+    if (
+      startOfSeoulWeek(startsAt).getTime() !== startsAt.getTime() ||
+      !Number.isInteger(weekCount) ||
+      weekCount < 1 ||
+      weekCount > 52
+    ) {
+      throw new BadRequestException(
+        '공부 시간 조회 기간은 월요일 기준 1~52주여야 합니다.',
+      );
+    }
+
+    const buckets = Array.from({ length: weekCount }, (_, index) => ({
+      startsAt: addSeoulDays(startsAt, index * 7),
+      endsAtExclusive: addSeoulDays(startsAt, (index + 1) * 7),
+    }));
+    const millisecondsByBucket = buckets.map(() => 0);
+    const effectiveEnd =
+      endsAtExclusive < validatedNow ? endsAtExclusive : validatedNow;
+    if (effectiveEnd > startsAt) {
+      const intervals = await tx.studyInterval.findMany({
+        where: {
+          userId: normalizedUserId,
+          state: StudyIntervalState.STUDY,
+          startedAt: { lt: effectiveEnd },
+          OR: [{ endedAt: null }, { endedAt: { gt: startsAt } }],
+        },
+        select: { startedAt: true, endedAt: true },
+      });
+
+      for (const interval of intervals) {
+        const intervalEnd = interval.endedAt ?? validatedNow;
+        for (let index = 0; index < buckets.length; index += 1) {
+          const bucket = buckets[index];
+          const clippedStart = Math.max(
+            interval.startedAt.getTime(),
+            bucket.startsAt.getTime(),
+          );
+          const clippedEnd = Math.min(
+            intervalEnd.getTime(),
+            bucket.endsAtExclusive.getTime(),
+            effectiveEnd.getTime(),
+          );
+          if (clippedEnd > clippedStart) {
+            millisecondsByBucket[index] += clippedEnd - clippedStart;
+          }
+        }
+      }
+    }
+
+    // Match whole-window totals: floor once per week, not once per day/interval.
+    return buckets.map((bucket, index) => ({
+      ...bucket,
+      studySeconds: Math.floor(millisecondsByBucket[index] / 1000),
+    }));
+  }
+
   private validWindow(window: StudyDurationWindow): StudyDurationWindow {
     if (!window) {
       throw new BadRequestException('공부 시간 조회 기간이 올바르지 않습니다.');

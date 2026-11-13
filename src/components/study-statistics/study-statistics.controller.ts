@@ -10,6 +10,7 @@ import { Role } from '@prisma/client';
 import {
   GetMonthlyStudyReportInput,
   GetOvernightVoluntaryStudyInput,
+  GetWeeklyStudyHistoryInput,
 } from '../../libs/dto/study-statistics/study-statistics.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import { AuthUser } from '../auth/decorators/auth-user.decorator';
@@ -44,6 +45,16 @@ export class StudyStatisticsController {
   }
 
   @UseGuards(MembershipGuard)
+  @Get('me/weekly')
+  public async getMyWeeklyHistory(
+    @AuthUser('userId') userId: string,
+    @Query() input: GetWeeklyStudyHistoryInput,
+  ) {
+    console.log('GET: getMyWeeklyStudyHistory');
+    return await this.studyStatistics.getMyWeeklyHistory(userId, input);
+  }
+
+  @UseGuards(MembershipGuard)
   @Get('leaderboard/weekly')
   public async getWeeklyLeaderboard(@AuthUser('userId') userId: string) {
     console.log('GET: getWeeklyStudyLeaderboard');
@@ -67,6 +78,22 @@ export class StudyStatisticsController {
   ) {
     console.log('GET: getMemberStudyStatistics');
     return await this.studyStatistics.getMemberStatistics(userId, authUser);
+  }
+
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('members/:id/weekly')
+  public async getMemberWeeklyHistory(
+    @AuthUser() authUser: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) userId: string,
+    @Query() input: GetWeeklyStudyHistoryInput,
+  ) {
+    console.log('GET: getMemberWeeklyStudyHistory');
+    return await this.studyStatistics.getMemberWeeklyHistory(
+      userId,
+      authUser,
+      input,
+    );
   }
 
   @Roles(Role.ADMIN)

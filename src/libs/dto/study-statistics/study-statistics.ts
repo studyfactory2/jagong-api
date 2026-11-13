@@ -46,6 +46,25 @@ export class MonthlyStudyReportDto {
   monthStudySeconds: number;
 }
 
+export class WeeklyStudyHistoryWeekDto extends StudyDurationTotalDto {
+  startsOn: string;
+  endsOnInclusive: string;
+  countedThroughAt: Date;
+  isCurrentWeek: boolean;
+}
+
+export class WeeklyStudyHistoryDto {
+  userId: string;
+  generatedAt: Date;
+  timeZone: 'Asia/Seoul';
+  readOnly: true;
+  historyStartsOn: string;
+  limit: number;
+  hasMore: boolean;
+  nextBefore: string | null;
+  weeks: WeeklyStudyHistoryWeekDto[];
+}
+
 export class StudyLeaderboardMemberDto {
   rank: number;
   userId: string;
