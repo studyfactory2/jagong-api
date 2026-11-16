@@ -241,6 +241,53 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔴 POST /api/users/delete/:id       soft delete
 ```
 
+#### One editable memo per member (R4C1)
+
+The admin's member-name / memo / payment-history view reuses `User.notes` as one
+current memo per member. It is not `Payment.adminMemo`, a grant memo, a refund memo,
+or an adjustment reason. No memo-change history, schema migration, bulk rewrite,
+or new table is introduced. Existing notes are returned exactly as stored.
+
+ADMIN-only `GET /api/users/members/:id/memo` returns
+`{ userId, notes: string | null, updatedAt }` for one UUID-v4 MEMBER. ADMINs may
+manage inactive, blocked, expired, or pre-registered members across branches;
+unknown IDs and STAFF/ADMIN targets return Korean 404 errors. The route is not
+available to STAFF/MEMBER roles. Malformed IDs return Korean 400 errors.
+
+ADMIN-only `POST /api/users/members/:id/memo` takes
+`{ notes: string, expectedUpdatedAt: string }`. Both fields are required; null,
+nonstring JSON values, unknown fields, and memos longer than 500 characters are
+rejected. Send `updatedAt` from GET unchanged (UTC ISO with milliseconds). Memo
+outer whitespace is trimmed on save; empty/whitespace-only text clears to null.
+Internal newlines remain. The response adds `changed: boolean` to the GET shape.
+
+A SERIALIZABLE transaction checks the exact MEMBER and compare-and-sets only
+`notes` and `updatedAt`. Changing a memo with a stale version returns Korean 409;
+even an unrelated profile/membership update can require a fresh read. New memo
+versions advance at least one millisecond, including same-millisecond saves. If
+the requested normalized memo already equals the stored value, the request is a
+successful no-op (`changed: false`), with the current timestamp and no write.
+This makes a repeated save safe but is not a stored request receipt or proof of
+which admin saved it. A retry after a newer different memo fails stale validation
+instead of restoring the old value. Do not replace the version automatically and
+retry a stale draft; show the latest memo and let the admin review it first.
+
+Login/registration and own-account read/update responses omit `notes`. Existing
+authorized manager lists and admin profile/status responses retain their current
+memo fields and branch scopes. The older ADMIN `POST /users/update/:id` remains
+compatible, including its unguarded `notes` field; stale-write protection applies
+to the dedicated memo route, not legacy profile forms. The frontend follow-up must
+use this route for the new editor and coordinate the older form before claiming
+all memo edits are guarded. There are no frontend changes in this slice.
+
+No payment rows, financial facts, receipts, refunds, grants, membership dates/access
+caches, study records, or existing period-adjustment audits are modified. Manual
+payment retries keep their original memo comparison untouched. There are no
+socket notifications, access reconciliation, or provider calls on memo save.
+Existing period-preview receipts conservatively become stale when `User.updatedAt`
+changes; obtain a new preview after a memo save. Memo bodies are not logged by
+these routes; ordinary HTTP route/status logging remains.
+
 #### Shared member display number (backend foundation)
 
 ADMIN-only `POST /api/users/update/:id` accepts `displayOrder` for an exact
@@ -593,7 +640,8 @@ pricing cleanup are not part of this slice. No migration or data rewrite is need
 Older frontends still display refund controls until their separate cleanup slice;
 those controls now show the backend retirement message instead of performing work.
 This retirement does not itself enable period Apply or memo editing. Period Apply
-is now provided by the separate guarded flow below; memo editing remains pending.
+is now provided by the separate guarded flow below; member memo editing uses the
+separate Users R4C1 routes above, not a per-payment memo editor.
 Coordinate frontend cleanup before the simplified UI release.
 Rolling back to older backend code restores the old refund routes; do not do so
 after enabling effective-period edits without reviewing that refund dependency.

@@ -1,6 +1,7 @@
 import {
   Injectable,
   BadRequestException,
+  ConflictException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -32,6 +33,18 @@ import { managerBranchScope } from '../auth/branch-scope';
 import { startOfSeoulDay } from '../../libs/seoul-time';
 import { EventsGateway } from '../realtime/events.gateway';
 import { CamSessionService } from '../cam-session/cam-session.service';
+import { runSerializableTransaction } from '../../database/serializable-transaction';
+import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
+import type {
+  MemberMemoResponse,
+  UpdateMemberMemoResponse,
+} from '../../libs/dto/user/member-memo.response';
+
+const memberMemoSelect = {
+  id: true,
+  notes: true,
+  updatedAt: true,
+} satisfies Prisma.UserSelect;
 
 type LoginThrottleEntry = {
   attempts: number;
@@ -76,6 +89,11 @@ export class UsersService {
 
   private normalizePhone(phone?: string | null): string {
     return (phone ?? '').replace(/\D/g, '');
+  }
+
+  private excludeAccountNotes(user: UserDto): UserDto {
+    const { notes: _notes, ...account } = user;
+    return account;
   }
 
   private cleanPhone(phone?: string | null): string | null {
@@ -169,7 +187,10 @@ export class UsersService {
 
     const token = await this.authService.createToken(response, autoLogin);
     this.clearLoginAttempts(accountKey, ipKey);
-    return { token, user: this.excludePassword(response) };
+    return {
+      token,
+      user: this.excludeAccountNotes(this.excludePassword(response)),
+    };
   }
 
   public async register(
@@ -215,7 +236,10 @@ export class UsersService {
     });
 
     const token = await this.authService.createToken(user);
-    return { token, user: this.excludePassword(user) };
+    return {
+      token,
+      user: this.excludeAccountNotes(this.excludePassword(user)),
+    };
   }
 
   public async getOnlineCount(): Promise<{ count: number }> {
@@ -319,6 +343,10 @@ export class UsersService {
     return this.excludePassword(response);
   }
 
+  public async getMyProfile(userId: string): Promise<UserDto> {
+    return this.excludeAccountNotes(await this.getUser(userId));
+  }
+
   public async updateMyProfile(
     userId: string,
     input: UpdateMyProfileInput,
@@ -342,7 +370,7 @@ export class UsersService {
       include: { branch: true },
     });
 
-    return this.excludePassword(response);
+    return this.excludeAccountNotes(this.excludePassword(response));
   }
 
   /** PREFS **/
@@ -697,6 +725,94 @@ export class UsersService {
       unreadChatRooms,
       ...(unreadConsultations !== undefined ? { unreadConsultations } : {}),
       working: workingRows.length,
+    };
+  }
+
+  public async getMemberMemo(userId: string): Promise<MemberMemoResponse> {
+    const member = await this.prisma.user.findFirst({
+      where: { id: userId, role: Role.MEMBER },
+      select: memberMemoSelect,
+    });
+    if (!member) throw new NotFoundException('회원을 찾을 수 없습니다.');
+    return this.toMemberMemoResponse(member);
+  }
+
+  public async updateMemberMemo(
+    userId: string,
+    input: UpdateMemberMemoInput,
+  ): Promise<UpdateMemberMemoResponse> {
+    if (typeof input.notes !== 'string' || [...input.notes].length > 500) {
+      throw new BadRequestException(
+        '메모는 500자 이하의 문자열로 입력해주세요.',
+      );
+    }
+    const expectedUpdatedAt = new Date(input.expectedUpdatedAt);
+    if (
+      typeof input.expectedUpdatedAt !== 'string' ||
+      !Number.isFinite(expectedUpdatedAt.getTime()) ||
+      expectedUpdatedAt.toISOString() !== input.expectedUpdatedAt
+    ) {
+      throw new BadRequestException(
+        '조회한 회원 정보의 수정 시각을 그대로 보내주세요.',
+      );
+    }
+    const notes = input.notes.trim() || null;
+    const conflictMessage =
+      '회원 정보가 변경되었습니다. 최신 메모를 다시 확인한 후 저장해주세요.';
+
+    return await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const member = await tx.user.findFirst({
+          where: { id: userId, role: Role.MEMBER },
+          select: memberMemoSelect,
+        });
+        if (!member) throw new NotFoundException('회원을 찾을 수 없습니다.');
+
+        // Safe current-state no-op, including a repeated save after a lost response.
+        // No request history is stored and a newer different memo is never replayed over.
+        if (member.notes === notes) {
+          return { ...this.toMemberMemoResponse(member), changed: false };
+        }
+        if (member.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+          throw new ConflictException(conflictMessage);
+        }
+
+        // Even two saves in the same millisecond must have distinct versions.
+        const updatedAt = new Date(
+          Math.max(Date.now(), member.updatedAt.getTime() + 1),
+        );
+        const updated = await tx.user.updateMany({
+          where: {
+            id: userId,
+            role: Role.MEMBER,
+            updatedAt: expectedUpdatedAt,
+            notes: member.notes,
+          },
+          data: { notes, updatedAt },
+        });
+        if (updated.count !== 1) throw new ConflictException(conflictMessage);
+
+        return {
+          userId,
+          notes,
+          updatedAt: updatedAt.toISOString(),
+          changed: true,
+        };
+      },
+      conflictMessage,
+    );
+  }
+
+  private toMemberMemoResponse(member: {
+    id: string;
+    notes: string | null;
+    updatedAt: Date;
+  }): MemberMemoResponse {
+    return {
+      userId: member.id,
+      notes: member.notes,
+      updatedAt: member.updatedAt.toISOString(),
     };
   }
 

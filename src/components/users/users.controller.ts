@@ -7,6 +7,8 @@ import {
   UseGuards,
   Query,
   Req,
+  BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { UsersService } from './users.service';
@@ -33,6 +35,7 @@ import type { ConsentContext } from '../../libs/dto/policy/policy';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import { UpdateMemberStatusInput } from '../../libs/dto/user/member-status.input';
 import { MemberStatusService } from './member-status.service';
+import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
 
 @Controller('users')
 export class UsersController {
@@ -74,7 +77,7 @@ export class UsersController {
   @Get('me')
   public async getMe(@AuthUser('userId') userId: string) {
     console.log('GET: getMe');
-    return await this.usersService.getUser(userId);
+    return await this.usersService.getMyProfile(userId);
   }
 
   @UseGuards(AuthGuard)
@@ -158,6 +161,43 @@ export class UsersController {
   ) {
     console.log('GET: getUsers');
     return await this.usersService.getUsers(input, authUser);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Get('members/:id/memo')
+  public async getMemberMemo(
+    @Param(
+      'id',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('회원 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    userId: string,
+  ) {
+    console.log('GET: getMemberMemo');
+    return await this.usersService.getMemberMemo(userId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:id/memo')
+  public async updateMemberMemo(
+    @Param(
+      'id',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('회원 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    userId: string,
+    @Body() input: UpdateMemberMemoInput,
+  ) {
+    console.log('POST: updateMemberMemo');
+    return await this.usersService.updateMemberMemo(userId, input);
   }
 
   @Roles(Role.ADMIN)
