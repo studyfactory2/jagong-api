@@ -102,10 +102,16 @@ export class ManualPaymentInput extends PaymentPriceConfirmationInput {
   @IsIn([1, 2, 3])
   planMonths: number;
 
+  // Only omission means absent; do not coerce explicit JSON values to strings.
+  @ValidateIf((_, value) => value !== undefined)
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
   @IsString()
   @Matches(/\S/, { message: '입금자명을 입력해주세요.' })
   @MaxLength(30)
-  depositorName: string;
+  depositorName?: string;
 
   @IsDateString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {

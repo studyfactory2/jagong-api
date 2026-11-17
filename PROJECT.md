@@ -603,7 +603,7 @@ this local slice.
 🔵 POST /api/memberships/checkout   { planMonths } → PENDING 생성 (프론트가 토스 위젯 호출)
 🔵 POST /api/memberships/confirm    { paymentId, pgKey? } → PG 검증 → PAID → 멤버십 연장(누적)
 🔴 GET  /api/memberships            filter status/userId
-🔴 POST /api/memberships/manual     { userId, planMonths, method?, receiptUrl? }  계좌이체 수동기록
+🔴 POST /api/memberships/manual     { requestId, userId, planMonths, paidAt, startDate, depositorName?, expectedAmount?, receiptUrl?, ... }  계좌이체 수동기록
 🔴 POST /api/memberships/:id/receipt  (multipart, field `file`) 영수증 사진 업로드(비공개 버킷)
 🔴 GET  /api/memberships/:id/refund-preview   종료된 기능: 410 MEMBERSHIP_REFUND_RETIRED
 🔴 POST /api/memberships/:id/refund           종료된 기능: 410 MEMBERSHIP_REFUND_RETIRED
@@ -1007,6 +1007,37 @@ This slice does not change frontend layout, depositor requirements, schema,
 free-credit scheduling, challenge benefits, or production data. Simplifying
 the legacy payment-entry screen is separate work; preserve receipts, payment
 history, pagination, and audited service-period editing throughout.
+
+#### Optional manual-payment depositor name (R4D3B)
+
+ADMIN-only `POST /api/memberships/manual` now permits omitting `depositorName`.
+For a genuinely new payment, omission stores `null` in the existing nullable
+column; it never substitutes the member's name or another invented value.
+When supplied, the value must remain a nonblank JSON string of at most 30
+characters before trimming. Explicit null, empty/whitespace-only text, nonstrings,
+and longer strings return 400. The DTO preserves the raw JSON type despite
+implicit conversion, and the service defensively validates before its transaction.
+Valid names are trimmed as before. Other required fields remain required.
+
+Manual request-ID retries still compare the normalized name strictly against the
+saved Payment value. An omitted name matches only a saved null; an existing named
+payment must be retried with its original name. Omission is not a wildcard, a clear
+operation, or permission to update a historical row. A different name, adding one
+to a saved null, or omitting a saved name returns 409 without another payment or
+membership-window write. Existing saved-price, discount, memo, paid-date, and
+original/audited-period replay checks remain unchanged, including bounded retries
+and the existing post-success socket/access refresh behavior.
+
+Deploy this backend before a frontend that omits the field; older APIs require it.
+Frontend recovery must retain the original request ID and payload, including any
+depositor name from a pre-upgrade uncertain save. Do not silently drop that name,
+generate a replacement request ID, or resubmit as a new payment after a conflict.
+The frontend form itself remains unchanged in this backend-only slice.
+
+No schema migration, backfill, payment-history rewrite, price/date policy change,
+or receipt/refund evidence change is introduced. Historical depositor searches and
+payment-list pagination remain available. Checkout links and member purchase
+contracts are unchanged; this only relaxes new manual-payment name omission.
 
 #### Member activity coordination before service-period apply
 

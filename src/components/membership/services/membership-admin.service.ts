@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Payment, Prisma } from '@prisma/client';
+import { maxLength } from 'class-validator';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { paginated, pagination } from '../../../libs/dto/common/pagination';
@@ -95,10 +96,19 @@ export class MembershipAdminService {
     if (!plan) {
       throw new BadRequestException('유효하지 않은 플랜입니다.');
     }
-    const depositorName = input.depositorName.trim();
-    if (!depositorName) {
-      throw new BadRequestException('입금자명을 입력해주세요.');
+    const rawDepositorName = input.depositorName;
+    if (
+      rawDepositorName !== undefined &&
+      (typeof rawDepositorName !== 'string' ||
+        !rawDepositorName.trim() ||
+        !maxLength(rawDepositorName, 30))
+    ) {
+      throw new BadRequestException(
+        '입금자명은 공백이 아닌 30자 이하의 문자열로 입력해주세요.',
+      );
     }
+    const depositorName =
+      rawDepositorName === undefined ? null : rawDepositorName.trim();
     const discount = normalizePaymentDiscount(input, confirmedById);
     const selectedStart = parseMembershipDateOnly(input.startDate);
     const paidAt = parseMembershipDateOnly(input.paidAt, '결제일');
@@ -251,7 +261,7 @@ export class MembershipAdminService {
     expected: Readonly<{
       userId: string;
       planMonths: number;
-      depositorName: string;
+      depositorName: string | null;
       paidAt: Date;
       selectedStart: Date;
       discountAmount: number;
