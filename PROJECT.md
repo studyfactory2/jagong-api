@@ -1116,6 +1116,53 @@ that code after introducing amount-only records, or drop the new fields as an ap
 rollback. This local slice includes no frontend, production, new spec-file, or
 challenge-reactivation changes.
 
+#### Extra charges on manual membership plans (R4E3)
+
+ADMIN-only `POST /api/memberships/manual` accepts `extraAmount?: number` for a
+selected 1/2/3-month plan. Omission means zero; explicit zero is accepted. The
+field must be a JSON integer from 0 through 2147483647. Null, numeric strings,
+booleans, arrays/objects, fractions, negative and out-of-range values are rejected
+without coercion, including under global implicit transformation. The service
+also validates the raw extra amount before its transaction.
+
+For a new payment, the server calculates the final amount from the selected
+catalog base price and the requested adjustment. A positive extra charge and a
+positive discount cannot coexist in one new payment (the approved interim rule).
+Standard-price, discount-only and extra-only payments are supported. Existing
+discount limits and optional manual reasons remain unchanged; zero/negative total
+payments remain unsupported. The final total must fit a positive PostgreSQL Int
+(at most 2147483647). These checks precede payment and membership-window writes.
+Extra charges require the authenticated administrator; `confirmedById` retains
+the actor. The separate shared member memo is never read, copied, or updated here.
+
+New records retain `kind: MEMBERSHIP`, the selected `planMonths`, the catalog
+`baseAmount`, the exact `extraAmount` and the final `amount`. Membership dates
+continue through the unchanged plan-month calculation; extra money never adds
+service days. Original-period capture, paid date, receipts, existing renewal
+queuing, grants and challenge protections retain their prior behavior.
+
+Manual replay resolves the original request ID before new-order pricing/total
+rules. It compares the extra amount as well as the existing member/plan/discount/
+reason/date/memo/depositor facts. A saved positive extra must be resent exactly;
+omitting, zeroing or changing it returns 409. Legacy null extra snapshots match
+only omitted/zero requests for compatibility and remain null in storage and
+responses, not backfilled or presented as a captured zero. Replays never compare
+the saved base to today's catalog or recalculate the saved total. Saved prices and
+original/audited date evidence remain authoritative, even after catalog/date edits.
+The existing post-success socket/access refresh still occurs on successful replay.
+
+`expectedAmount` keeps its existing optional compatibility contract. When supplied,
+it must equal the new calculated total or exact saved replay amount; mismatch is
+409 `PAYMENT_PRICE_CHANGED`, before any write. Future UI confirmation and recovery
+must retain the full original payload, including extra amount, and never silently
+replace/drop it. Old clients that omit acknowledgment retain their existing lack
+of stale-price protection. Deploy this backend before enabling extra-charge input.
+
+This is manual-payment-only: consultation links/replacements, member/public
+checkout, gateway verification, existing financial history and refund evidence are
+unchanged. No schema/migration, frontend, new spec file, amount-only creation,
+production data change, or deployment is part of R4E3.
+
 #### Member activity coordination before service-period apply
 
 `fenceMemberActivity(tx, userId)` must be the first data statement in an outer

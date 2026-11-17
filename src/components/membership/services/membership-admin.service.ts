@@ -22,7 +22,8 @@ import { EventsGateway } from '../../realtime/events.gateway';
 import { parseMembershipDateOnly } from '../domain/membership-date';
 import {
   assertPaymentPriceConfirmation,
-  createPaymentPricing,
+  createManualPaymentPricing,
+  normalizeManualPaymentExtraAmount,
   normalizePaymentDiscount,
 } from '../domain/membership-pricing';
 import {
@@ -112,6 +113,7 @@ export class MembershipAdminService {
     const discount = normalizePaymentDiscount(input, confirmedById, {
       requireReason: false,
     });
+    const extraAmount = normalizeManualPaymentExtraAmount(input.extraAmount);
     const selectedStart = parseMembershipDateOnly(input.startDate);
     const paidAt = parseMembershipDateOnly(input.paidAt, '결제일');
     if (paidAt > startOfSeoulDay()) {
@@ -142,6 +144,7 @@ export class MembershipAdminService {
               selectedStart,
               discountAmount: discount.discountAmount,
               discountReason: discount.discountReason,
+              extraAmount,
               adminMemo,
             },
             replayPeriod.periodStart,
@@ -150,9 +153,7 @@ export class MembershipAdminService {
           return existing;
         }
 
-        const pricing = createPaymentPricing(plan, input, confirmedById, {
-          requireReason: false,
-        });
+        const pricing = createManualPaymentPricing(plan, input, confirmedById);
         assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
         const { periodStart, periodEnd, userStartDate } =
           await computePaidMembershipPeriod(
@@ -276,6 +277,7 @@ export class MembershipAdminService {
       selectedStart: Date;
       discountAmount: number;
       discountReason: string | null;
+      extraAmount: number;
       adminMemo: string | null;
     }>,
     replayStart: Date,
@@ -285,6 +287,11 @@ export class MembershipAdminService {
     const selectedStartIsCompatible = Boolean(
       replayStart && expected.selectedStart.getTime() <= replayStart.getTime(),
     );
+    // Legacy requests had no extra field; do not fill their uncaptured snapshots.
+    const extraAmountMatches =
+      payment.extraAmount === null
+        ? expected.extraAmount === 0
+        : payment.extraAmount === expected.extraAmount;
     const matches =
       payment.kind === PaymentKind.MEMBERSHIP &&
       payment.method === 'TRANSFER' &&
@@ -295,6 +302,7 @@ export class MembershipAdminService {
       selectedStartIsCompatible &&
       payment.discountAmount === expected.discountAmount &&
       payment.discountReason === expected.discountReason &&
+      extraAmountMatches &&
       payment.adminMemo === expected.adminMemo;
 
     if (!matches) {

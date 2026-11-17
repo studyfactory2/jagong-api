@@ -122,6 +122,17 @@ export class ManualPaymentInput extends PaymentPriceConfirmationInput {
   @IsDateString()
   startDate: string;
 
+  // Only omission means zero; preserve JSON types despite implicit conversion.
+  @ValidateIf((_, value) => value !== undefined)
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
+  @IsInt({ message: '추가 금액은 정수로 입력해주세요.' })
+  @Min(0, { message: '추가 금액은 0원 이상이어야 합니다.' })
+  @Max(2147483647, { message: '추가 금액은 2147483647원 이하여야 합니다.' })
+  extraAmount?: number;
+
   @IsOptional()
   @IsInt()
   @Min(0)

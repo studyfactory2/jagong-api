@@ -141,3 +141,40 @@ export function createPaymentPricing(
     refundMonthlyBase: CURRENT_REFUND_MONTHLY_BASE,
   };
 }
+
+// Stable request validation only; catalog-based total limits belong to new orders.
+export function normalizeManualPaymentExtraAmount(value?: number): number {
+  if (value === undefined) return 0;
+  if (!Number.isSafeInteger(value) || value < 0 || value > 2147483647) {
+    throw new BadRequestException(
+      '추가 금액은 0원 이상 2147483647원 이하의 정수로 입력해주세요.',
+    );
+  }
+  return value;
+}
+
+export function createManualPaymentPricing(
+  plan: { total: number },
+  input: DiscountRequest & { extraAmount?: number },
+  adminId: string,
+): PaymentPricing {
+  const extraAmount = normalizeManualPaymentExtraAmount(input.extraAmount);
+  const pricing = createPaymentPricing(plan, input, adminId, {
+    requireReason: false,
+  });
+  if (extraAmount > 0 && pricing.discountAmount > 0) {
+    throw new BadRequestException(
+      '할인과 추가 금액은 한 결제에 동시에 적용할 수 없습니다.',
+    );
+  }
+  if (extraAmount > 0 && !adminId) {
+    throw new BadRequestException('추가 금액 처리 관리자 정보가 필요합니다.');
+  }
+  const amount = pricing.amount + extraAmount;
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 2147483647) {
+    throw new BadRequestException(
+      '최종 결제 금액은 1원 이상 2147483647원 이하여야 합니다.',
+    );
+  }
+  return { ...pricing, amount, extraAmount };
+}
