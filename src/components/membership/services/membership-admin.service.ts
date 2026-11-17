@@ -109,7 +109,9 @@ export class MembershipAdminService {
     }
     const depositorName =
       rawDepositorName === undefined ? null : rawDepositorName.trim();
-    const discount = normalizePaymentDiscount(input, confirmedById);
+    const discount = normalizePaymentDiscount(input, confirmedById, {
+      requireReason: false,
+    });
     const selectedStart = parseMembershipDateOnly(input.startDate);
     const paidAt = parseMembershipDateOnly(input.paidAt, '결제일');
     if (paidAt > startOfSeoulDay()) {
@@ -143,7 +145,9 @@ export class MembershipAdminService {
           return existing;
         }
 
-        const pricing = createPaymentPricing(plan, input, confirmedById);
+        const pricing = createPaymentPricing(plan, input, confirmedById, {
+          requireReason: false,
+        });
         assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
         const { periodStart, periodEnd, userStartDate } =
           await computePaidMembershipPeriod(

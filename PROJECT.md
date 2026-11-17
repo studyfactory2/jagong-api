@@ -1039,6 +1039,34 @@ or receipt/refund evidence change is introduced. Historical depositor searches a
 payment-list pagination remain available. Checkout links and member purchase
 contracts are unchanged; this only relaxes new manual-payment name omission.
 
+#### Optional reason for manual-plan discounts (R4E1)
+
+ADMIN-only `POST /api/memberships/manual` accepts a positive discount without a
+separate `discountReason`. Omitted or blank reasons normalize to null on a new
+payment; supplied reasons remain trimmed and stored. The authenticated discount
+actor is still required and retained. The existing guarded `User.notes` API stays
+the single shared member memo: this flow neither reads/copies that memo into the
+discount reason nor writes it. Historical payment memos and reasons are preserved.
+
+The optional-reason policy is explicit only at the manual service's normalization
+and new-pricing calls. Shared pricing defaults, consultation checkout/replacement
+reason requirements, DTO validation, and member checkout behavior are unchanged.
+New payments still use the selected catalog plan, a nonnegative integer discount
+strictly below its total, and the existing reviewed-amount check. Zero/negative
+payment totals, extra charges, and amount-only payments are not enabled here.
+Membership duration and date computation remain independent of the discount.
+
+Manual request-ID retries still compare the normalized reason exactly with the
+saved value. Omission matches only a saved null; omitting/changing a legacy reason
+or adding a reason to a saved null returns 409 without creating another payment
+or rewriting membership dates. Matching retries use the saved price and original
+or audited period evidence, not current catalog limits or adjusted effective
+dates. Existing post-success socket/access refresh behavior remains unchanged.
+
+No schema/migration, price change, historical backfill, frontend change, or new
+spec file is introduced. Deploy this backend before a frontend sends reasonless
+discounts; preserve complete original payloads for uncertain pre-upgrade retries.
+
 #### Member activity coordination before service-period apply
 
 `fenceMemberActivity(tx, userId)` must be the first data statement in an outer

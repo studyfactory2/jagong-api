@@ -25,6 +25,8 @@ type DiscountRequest = {
   discountReason?: string;
 };
 
+type DiscountPolicy = Readonly<{ requireReason: boolean }>;
+
 // Compare only: never use the client acknowledgment to set a payment's amount.
 export function assertPaymentPriceConfirmation(
   amount: number,
@@ -91,6 +93,7 @@ export function calculateRefund(
 export function normalizePaymentDiscount(
   input: DiscountRequest = {},
   adminId?: string,
+  policy: DiscountPolicy = { requireReason: true },
 ): Pick<
   PaymentPricing,
   'discountAmount' | 'discountReason' | 'discountedById'
@@ -101,7 +104,7 @@ export function normalizePaymentDiscount(
   }
 
   const discountReason = input.discountReason?.trim() || null;
-  if (discountAmount > 0 && !discountReason) {
+  if (discountAmount > 0 && !discountReason && policy.requireReason) {
     throw new BadRequestException('할인 적용 시 할인 사유를 입력해주세요.');
   }
   if (discountAmount > 0 && !adminId) {
@@ -119,8 +122,9 @@ export function createPaymentPricing(
   plan: { total: number },
   input: DiscountRequest = {},
   adminId?: string,
+  policy: DiscountPolicy = { requireReason: true },
 ): PaymentPricing {
-  const discount = normalizePaymentDiscount(input, adminId);
+  const discount = normalizePaymentDiscount(input, adminId, policy);
   if (discount.discountAmount >= plan.total) {
     throw new BadRequestException(
       '할인 금액은 이용권 정상가보다 작아야 합니다. 무료 이용은 체험권으로 등록해주세요.',
