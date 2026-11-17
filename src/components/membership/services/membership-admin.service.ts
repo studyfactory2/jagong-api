@@ -20,6 +20,7 @@ import { StorageService } from '../../storage/storage.service';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { parseMembershipDateOnly } from '../domain/membership-date';
 import {
+  assertPaymentPriceConfirmation,
   createPaymentPricing,
   normalizePaymentDiscount,
 } from '../domain/membership-pricing';
@@ -128,10 +129,12 @@ export class MembershipAdminService {
             },
             replayPeriod.periodStart,
           );
+          assertPaymentPriceConfirmation(existing.amount, input.expectedAmount);
           return existing;
         }
 
         const pricing = createPaymentPricing(plan, input, confirmedById);
+        assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
         const { periodStart, periodEnd, userStartDate } =
           await computePaidMembershipPeriod(
             tx,

@@ -1,3 +1,4 @@
+import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
   IsEnum,
@@ -8,19 +9,36 @@ import {
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 import { PaymentStatus } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
 
-export class CheckoutInput {
+class PaymentPriceConfirmationInput {
+  // Omission keeps legacy clients working; preserve explicit JSON types.
+  @ValidateIf((_, value) => value !== undefined)
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
+  @IsInt({ message: '확인한 결제 금액은 정수로 입력해주세요.' })
+  @Min(1, { message: '확인한 결제 금액은 1원 이상이어야 합니다.' })
+  @Max(2147483647, {
+    message: '확인한 결제 금액은 2147483647원 이하여야 합니다.',
+  })
+  expectedAmount?: number;
+}
+
+export class CheckoutInput extends PaymentPriceConfirmationInput {
   @IsInt()
   @IsIn([1, 2, 3], { message: '플랜은 1, 2, 3개월만 가능합니다.' })
   planMonths: number;
 }
 
-export class ConsultationCheckoutInput {
+export class ConsultationCheckoutInput extends PaymentPriceConfirmationInput {
   @IsInt()
   @IsIn([1, 2, 3], { message: '플랜은 1, 2, 3개월만 가능합니다.' })
   planMonths: number;
@@ -71,7 +89,7 @@ export class PortOneWebhookInput {
 }
 
 // 관리자: 계좌이체 등 수동 결제 기록
-export class ManualPaymentInput {
+export class ManualPaymentInput extends PaymentPriceConfirmationInput {
   @IsString()
   @IsUUID('4')
   requestId: string;

@@ -921,7 +921,55 @@ and receipt/history behavior remain in place.
 
 This slice does not change catalog prices, duration rules, frontend contracts,
 schema, or historical records. New-order stale-price acknowledgments, optional
-depositor input, and ordinary-free-credit scheduling remain separate work.
+depositor input, and ordinary-free-credit scheduling are separate work; the
+acknowledgment contract is now provided by R4D2B below.
+
+#### Optional price confirmation contract (R4D2B)
+
+The following existing POST bodies now accept `expectedAmount?: number`:
+
+- `/api/memberships/checkout` (member purchase/renewal)
+- `/api/memberships/manual` (manual payment)
+- `/api/memberships/consultations/:id/checkout` (new link or unchanged reissue)
+- `/api/memberships/consultations/:id/checkout/replace` (explicit replacement/retry)
+
+This is the final KRW amount the client reviewed **after discount**, not the
+standard plan price or a caller-selected price override. It must be a JSON integer
+from 1 through 2147483647. Omission preserves the existing client behavior; explicit
+null, numeric strings, booleans, arrays/objects, fractional, zero/negative, and
+out-of-range values return 400 rather than falling back to legacy mode. The DTO
+preserves the raw JSON type despite global implicit conversion. The pricing helper
+also validates direct service calls defensively. Existing discount validation is
+unchanged; an invalid new-order discount can still return its existing 400 error.
+
+For genuinely new manual payments, member orders, consultation links, and explicit
+replacements, the acknowledgment must equal the server-calculated `pricing.amount`.
+The check runs before payment creation, membership-window writes, supersession,
+expiry refresh, or sibling cancellation. It never supplies a stored amount.
+For existing manual request-ID replays, unchanged pending-link reissues, and
+PENDING/PAID replacement retries, compare to that exact saved payment's `amount`,
+not today's catalog. Existing member/plan/discount/reason/date compatibility checks,
+original/audited-period evidence, and lifecycle restrictions still apply. A legacy
+request retried with the saved amount is accepted; a supplied different amount is
+not. A failed acknowledgment never changes the saved quote or extends link expiry.
+
+A valid but different amount returns HTTP 409 with `{ statusCode: 409,
+code: 'PAYMENT_PRICE_CHANGED', message: <Korean review-required message> }`.
+Clients must review the current quote/payment and obtain deliberate confirmation;
+do not silently replace `expectedAmount`, omit it after failure, or automatically
+resubmit at a new price. After an uncertain write outcome, retain the original
+request ID/target and payload and reconcile the existing result before starting a
+new request. Responses retain their existing shapes and saved financial values.
+
+This is opt-in compatibility support, not proof of human consent, a price lock,
+a stored acknowledgment/audit, a catalog-version guarantee, or new idempotency.
+Member checkout still creates a fresh PENDING order per call; existing confirmation
+and webhook handling stay unchanged and verify the saved amount. Old clients that
+omit this field still have no stale-displayed-price protection. Roll out this
+backend before frontend adoption; older backends reject the added body field.
+Do not switch catalog prices until all relevant frontend paths send the reviewed
+amount and handle conflicts. No frontend, catalog price, duration, schema/migration,
+payment history, receipt/refund evidence, or production data changes occur here.
 
 #### Member activity coordination before service-period apply
 

@@ -12,7 +12,10 @@ import {
 import { DAY_MS, PLANS } from '../../../libs/dto/membership/plans';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
-import { createPaymentPricing } from '../domain/membership-pricing';
+import {
+  assertPaymentPriceConfirmation,
+  createPaymentPricing,
+} from '../domain/membership-pricing';
 import { PaymentConfirmationService } from './payment-confirmation.service';
 import { PaymentGatewayService } from '../payments-gateway.service';
 
@@ -84,6 +87,7 @@ export class MemberMembershipService {
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
     const pricing = createPaymentPricing(plan);
+    assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
 
     const payment = await this.prisma.payment.create({
       data: {

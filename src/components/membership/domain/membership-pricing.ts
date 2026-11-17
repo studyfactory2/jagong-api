@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   CURRENT_REFUND_MONTHLY_BASE,
   DAY_MS,
@@ -24,6 +24,31 @@ type DiscountRequest = {
   discountAmount?: number;
   discountReason?: string;
 };
+
+// Compare only: never use the client acknowledgment to set a payment's amount.
+export function assertPaymentPriceConfirmation(
+  amount: number,
+  expectedAmount?: number,
+): void {
+  if (expectedAmount === undefined) return;
+  if (
+    !Number.isSafeInteger(expectedAmount) ||
+    expectedAmount < 1 ||
+    expectedAmount > 2147483647
+  ) {
+    throw new BadRequestException(
+      '확인한 결제 금액은 1원 이상 2147483647원 이하의 정수로 입력해주세요.',
+    );
+  }
+  if (expectedAmount !== amount) {
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'PAYMENT_PRICE_CHANGED',
+      message:
+        '확인한 결제 금액과 처리할 금액이 다릅니다. 결제 내역 또는 최신 금액을 확인한 후 다시 시도해주세요.',
+    });
+  }
+}
 
 export function calculateRefund(
   amount: number,

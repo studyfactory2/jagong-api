@@ -24,6 +24,7 @@ import {
 } from '../domain/membership-checkout.constants';
 import { parseMembershipDateOnly } from '../domain/membership-date';
 import {
+  assertPaymentPriceConfirmation,
   createPaymentPricing,
   normalizePaymentDiscount,
 } from '../domain/membership-pricing';
@@ -201,6 +202,7 @@ export class ConsultationCheckoutService {
             periodStart,
             periodEnd,
           });
+          assertPaymentPriceConfirmation(pending.amount, input.expectedAmount);
           this.assertCheckoutCanBeReissued(periodStart);
 
           const refreshed = await tx.payment.updateMany({
@@ -236,6 +238,7 @@ export class ConsultationCheckoutService {
           }
         } else {
           const pricing = createPaymentPricing(plan, input, adminId);
+          assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
           this.assertCheckoutStartDateAllowed(periodStart);
           payment = await tx.payment.create({
             data: {
@@ -333,6 +336,10 @@ export class ConsultationCheckoutService {
             periodStart,
             periodEnd,
           });
+          assertPaymentPriceConfirmation(
+            existingReplacement.amount,
+            input.expectedAmount,
+          );
 
           return {
             paymentId: existingReplacement.id,
@@ -377,6 +384,7 @@ export class ConsultationCheckoutService {
 
         // A replay above returns the existing link; only a new link needs this gate.
         const pricing = createPaymentPricing(plan, input, adminId);
+        assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
         this.assertCheckoutStartDateAllowed(periodStart);
         const replacement = await tx.payment.create({
           data: {
