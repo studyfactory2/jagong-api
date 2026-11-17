@@ -597,7 +597,7 @@ this local slice.
 ### Membership / 결제 / 영수증 — `/api/memberships` ✅ NEW (stub)
 
 ```
-🔵 GET  /api/memberships/plans      [1달30일/37만, 2달60일/70만, 3달90일/99만]
+🔵 GET  /api/memberships/plans      [1개월/15만, 2개월/26만, 3개월/33만] (신규 결제)
 🔵 GET  /api/memberships/me         { membershipEnd, daysLeft, active, reEnrollPeriod }
 🔵 GET  /api/memberships/me/payments  이용내역 (+ receiptSignedUrl)
 🔵 POST /api/memberships/checkout   { planMonths } → PENDING 생성 (프론트가 토스 위젯 호출)
@@ -609,7 +609,7 @@ this local slice.
 🔴 POST /api/memberships/:id/refund           종료된 기능: 410 MEMBERSHIP_REFUND_RETIRED
 ```
 
-> 기간=일수(30/60/90). 연장=max(오늘, 현재 만료일)부터. 만료 cron: 매일 09:00 D-5/3/1/0 → 회원 알림.
+> 이용기간은 기존 달력 월 계산을 유지한다(플랜 days 메타데이터 30/60/90은 변경 없음). 연장은 선택 시작일(없으면 오늘)과 현재 만료일 중 늦은 날짜부터. 만료 cron: 매일 09:00 D-5/3/1/0 → 회원 알림.
 
 #### Retired refund calculation and new refund recording
 
@@ -971,6 +971,43 @@ Do not switch catalog prices until all relevant frontend paths send the reviewed
 amount and handle conflicts. No frontend, catalog price, duration, schema/migration,
 payment history, receipt/refund evidence, or production data changes occur here.
 
+#### New-payment catalog prices (R4D3A)
+
+The shared `PLANS` catalog now totals KRW 150,000 / 260,000 / 330,000 for
+1 / 2 / 3 months. Only totals change; plan keys, `months`, `days` metadata,
+calendar-month period calculation, and exclusive end dates remain unchanged.
+New manual payments, member purchase/renewal orders, consultation checkout links,
+and explicitly new replacement links use this catalog through the existing
+pricing helper. Existing discount validation remains in place until the separate
+payment-entry simplification slice.
+
+No existing Payment or grant is migrated, repriced, or backfilled. Manual
+request-ID replays, unchanged pending-link reissues, replacement retries, and
+confirmation of issued orders retain their saved amount, discount/refund basis,
+and original/effective-period evidence under the existing compatibility and
+lifecycle checks. Provider verification still uses the saved payment amount,
+not today's catalog. A genuinely new replacement gets a new quote; its old
+payment and supersession trail remain intact.
+
+`CURRENT_REFUND_MONTHLY_BASE` already derives from the one-month catalog total,
+so the existing helper snapshots KRW 150,000 on newly created payments only.
+Historical snapshots and the schema default are not rewritten. This does not
+reactivate the retired refund endpoints or introduce a refund workflow.
+
+R4D2B's `expectedAmount` guard rejects a stale reviewed amount before new payment
+or membership writes. It remains optional for compatibility: old clients that
+omit it are not protected against stale displayed prices. Before releasing this
+catalog change, deploy and verify the R4D2A/B backend safeguards and R4D2C client
+adoption across manual entry, consultation links/replacements, and member
+purchase/renewal. Avoid a mixed-version price cutover; verify the live catalog
+and client conflict/retry handling before enabling the new prices. Local code
+and mocked checks are not deployment or real-provider verification.
+
+This slice does not change frontend layout, depositor requirements, schema,
+free-credit scheduling, challenge benefits, or production data. Simplifying
+the legacy payment-entry screen is separate work; preserve receipts, payment
+history, pagination, and audited service-period editing throughout.
+
 #### Member activity coordination before service-period apply
 
 `fenceMemberActivity(tx, userId)` must be the first data statement in an outer
@@ -1142,7 +1179,7 @@ These are 대표님-decided — build to them:
   - **카드만** 앱 내. 계좌이체는 앱 밖(계좌번호 전달)→**관리자 수동기록**. 카카오/네이버페이 ❌.
   - **PG = 토스페이먼츠.** 선불 1회, 자동결제 없음.
   - **환불 기능 종료:** 앱 내 환불 계산·신규 환불 등록은 제공하지 않는다. 기존 결제·환불 기록과 증빙은 보존하며, 이용기간 수정은 별도의 감사 기록이 남는 흐름으로 처리한다.
-  - **현금영수증** 시스템 미포함(단말기 수동). **플랜:** 30/60/90일 = 37/70/99만. **연장 누적.**
+  - **현금영수증** 시스템 미포함(단말기 수동). **신규 결제 플랜:** 1/2/3개월 = 15/26/33만(기존 결제 금액 보존). **연장 누적.**
   - **영수증 사진 = 관리자 첨부.** 만료 **재등록기간 D-5**부터 회원 알림.
 
 ---

@@ -2,9 +2,9 @@ export const PLANS: Record<
   number,
   { months: number; days: number; total: number }
 > = {
-  1: { months: 1, days: 30, total: 330000 },
-  2: { months: 2, days: 60, total: 620000 },
-  3: { months: 3, days: 90, total: 870000 },
+  1: { months: 1, days: 30, total: 150000 },
+  2: { months: 2, days: 60, total: 260000 },
+  3: { months: 3, days: 90, total: 330000 },
 };
 
 // Snapshotted on each new payment so later catalog changes never rewrite an
