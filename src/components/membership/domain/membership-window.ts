@@ -79,6 +79,7 @@ export async function rebuildMembershipWindow(
     tx.payment.findMany({
       where: {
         userId,
+        kind: 'MEMBERSHIP',
         status: 'PAID',
         periodStart: { not: null },
         periodEnd: { not: null },

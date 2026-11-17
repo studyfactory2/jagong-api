@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { PaymentStatus } from '@prisma/client';
+import { PaymentKind, PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import {
   CheckoutInput,
@@ -18,6 +18,7 @@ import {
 } from '../domain/membership-pricing';
 import { PaymentConfirmationService } from './payment-confirmation.service';
 import { PaymentGatewayService } from '../payments-gateway.service';
+import { assertMembershipPayment } from '../domain/payment-kind';
 
 @Injectable()
 export class MemberMembershipService {
@@ -69,8 +70,11 @@ export class MemberMembershipService {
       where: { userId },
       select: {
         id: true,
+        kind: true,
         planMonths: true,
         amount: true,
+        baseAmount: true,
+        extraAmount: true,
         status: true,
         receiptUrl: true,
         createdAt: true,
@@ -92,12 +96,14 @@ export class MemberMembershipService {
     const payment = await this.prisma.payment.create({
       data: {
         userId,
+        kind: PaymentKind.MEMBERSHIP,
         planMonths: plan.months,
         ...pricing,
         method: 'CARD',
         status: 'PENDING',
       },
     });
+    assertMembershipPayment(payment);
 
     return {
       paymentId: payment.id,
@@ -114,6 +120,7 @@ export class MemberMembershipService {
     if (!payment || payment.userId !== userId) {
       throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
     }
+    assertMembershipPayment(payment);
     if (payment.status === 'PAID') {
       return await this.memberPaymentResult(payment);
     }
@@ -140,8 +147,11 @@ export class MemberMembershipService {
 
   private async memberPaymentResult(payment: {
     id: string;
-    planMonths: number;
+    kind: PaymentKind;
+    planMonths: number | null;
     amount: number;
+    baseAmount: number | null;
+    extraAmount: number | null;
     status: PaymentStatus;
     receiptUrl: string | null;
     createdAt: Date;
@@ -162,8 +172,11 @@ export class MemberMembershipService {
 
     return {
       id: payment.id,
+      kind: payment.kind,
       planMonths: payment.planMonths,
       amount: payment.amount,
+      baseAmount: payment.baseAmount,
+      extraAmount: payment.extraAmount,
       status: payment.status,
       createdAt: payment.createdAt,
       receiptSignedUrl,

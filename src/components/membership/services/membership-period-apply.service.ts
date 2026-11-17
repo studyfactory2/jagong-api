@@ -138,6 +138,7 @@ export class MembershipPeriodApplyService {
             where: {
               id: change.paymentId,
               userId,
+              kind: 'MEMBERSHIP',
               status: PaymentStatus.PAID,
               periodStart: new Date(change.before.startAt),
               periodEnd: new Date(change.before.endAtExclusive),
@@ -246,6 +247,7 @@ export class MembershipPeriodApplyService {
         where: { id: change.paymentId },
         select: {
           id: true,
+          kind: true,
           userId: true,
           periodStart: true,
           periodEnd: true,
@@ -254,7 +256,12 @@ export class MembershipPeriodApplyService {
           originalPeriodCapturedAt: true,
         },
       });
-      if (!payment || payment.userId !== userId) throw this.changed();
+      if (
+        !payment ||
+        payment.kind !== 'MEMBERSHIP' ||
+        payment.userId !== userId
+      )
+        throw this.changed();
       await resolvePaymentReplayPeriod(tx, payment);
       const latest = await tx.membershipPeriodAdjustmentItem.findFirst({
         where: { paymentId: payment.id },

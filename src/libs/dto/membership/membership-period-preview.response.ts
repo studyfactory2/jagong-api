@@ -1,6 +1,7 @@
 import type { MembershipTimelinePeriod } from './membership-timeline.response';
 
 export type MembershipPeriodPreviewBlockerCode =
+  | 'PAYMENT_NOT_MEMBERSHIP'
   | 'PAYMENT_NOT_PAID'
   | 'PAYMENT_NOT_LINKED'
   | 'INVALID_PERIOD'

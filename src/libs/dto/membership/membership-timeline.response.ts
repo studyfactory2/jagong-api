@@ -42,7 +42,7 @@ export type MembershipTimelinePayment = MembershipTimelineEntryBase & {
     status: PaymentStatus;
     paidAt: string | null;
     amount: number;
-    planMonths: number;
+    planMonths: number | null;
     method: string | null;
     discountAmount: number;
     refundMonthlyBase: number;

@@ -60,7 +60,7 @@ export class MembershipTimelineService {
 
         const [payments, grants] = await Promise.all([
           tx.payment.findMany({
-            where: { userId },
+            where: { userId, kind: 'MEMBERSHIP' },
             select: {
               id: true,
               createdAt: true,

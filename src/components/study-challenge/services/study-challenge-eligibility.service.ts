@@ -1,5 +1,10 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { MembershipGrantType, PaymentStatus, Prisma } from '@prisma/client';
+import {
+  MembershipGrantType,
+  PaymentKind,
+  PaymentStatus,
+  Prisma,
+} from '@prisma/client';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 
 export type StudyChallengeEligibleAccess = {
@@ -32,6 +37,7 @@ export class StudyChallengeEligibilityService {
         where: {
           id: existing.eligibilityPaymentId,
           userId,
+          kind: PaymentKind.MEMBERSHIP,
           status: PaymentStatus.PAID,
           periodStart: { not: null },
           periodEnd: { not: null },
@@ -80,6 +86,7 @@ export class StudyChallengeEligibilityService {
       tx.payment.findMany({
         where: {
           userId,
+          kind: PaymentKind.MEMBERSHIP,
           status: PaymentStatus.PAID,
           periodStart: { not: null },
           periodEnd: { not: null },
@@ -112,6 +119,7 @@ export class StudyChallengeEligibilityService {
     const paid = payments
       .flatMap((payment) => {
         if (!payment.periodStart || !payment.periodEnd) return [];
+        if (payment.planMonths === null || payment.planMonths < 1) return [];
         if (payment._count.studyChallenges >= payment.planMonths) return [];
         const access = this.toEligibleAccess(
           'PAYMENT',

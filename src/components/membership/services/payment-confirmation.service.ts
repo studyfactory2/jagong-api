@@ -5,7 +5,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { PaymentKind, Prisma } from '@prisma/client';
 import { Webhook } from '@portone/server-sdk';
 import type { IncomingHttpHeaders } from 'node:http';
 import { PrismaService } from '../../../database/prisma.service';
@@ -19,14 +19,18 @@ import {
 } from '../domain/membership-window';
 import { PAID_SUCCESS_VISIBILITY_MS } from '../domain/membership-checkout.constants';
 import { PaymentGatewayService } from '../payments-gateway.service';
+import { assertMembershipPayment } from '../domain/payment-kind';
 
 type GatewayVerification = Awaited<ReturnType<PaymentGatewayService['verify']>>;
 
 type MemberPaymentCandidate = {
   id: string;
+  kind: PaymentKind;
   userId: string | null;
-  planMonths: number;
+  planMonths: number | null;
   amount: number;
+  baseAmount: number | null;
+  extraAmount: number | null;
   discountAmount: number;
   discountReason: string | null;
   discountedById: string | null;
@@ -35,9 +39,12 @@ type MemberPaymentCandidate = {
 
 type ConsultationPaymentCandidate = {
   id: string;
+  kind: PaymentKind;
   consultationId: string | null;
-  planMonths: number;
+  planMonths: number | null;
   amount: number;
+  baseAmount: number | null;
+  extraAmount: number | null;
   discountAmount: number;
   discountReason: string | null;
   discountedById: string | null;
@@ -79,6 +86,10 @@ export class PaymentConfirmationService {
     if (!payment) {
       return { ok: true, ignored: true, paymentId, reason: 'unknown_payment' };
     }
+    if (payment.kind !== PaymentKind.MEMBERSHIP) {
+      return { ok: true, ignored: true, paymentId, reason: 'not_membership' };
+    }
+    assertMembershipPayment(payment);
     if (payment.status === 'PAID') {
       return { ok: true, paymentId, status: 'already_paid' };
     }
@@ -134,6 +145,7 @@ export class PaymentConfirmationService {
     verified: GatewayVerification,
     fallbackPaymentKey?: string,
   ) {
+    assertMembershipPayment(payment);
     if (!payment.userId) {
       throw new BadRequestException('회원 결제 정보가 올바르지 않습니다.');
     }
@@ -148,9 +160,12 @@ export class PaymentConfirmationService {
           if (!current || current.userId !== payment.userId) {
             throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
           }
+          assertMembershipPayment(current);
           if (
             current.planMonths !== payment.planMonths ||
             current.amount !== payment.amount ||
+            current.baseAmount !== payment.baseAmount ||
+            current.extraAmount !== payment.extraAmount ||
             current.discountAmount !== payment.discountAmount ||
             current.discountReason !== payment.discountReason ||
             current.discountedById !== payment.discountedById ||
@@ -186,10 +201,13 @@ export class PaymentConfirmationService {
           const result = await tx.payment.updateMany({
             where: {
               id: current.id,
+              kind: PaymentKind.MEMBERSHIP,
               status: 'PENDING',
               userId: current.userId,
               planMonths: current.planMonths,
               amount: current.amount,
+              baseAmount: current.baseAmount,
+              extraAmount: current.extraAmount,
               discountAmount: current.discountAmount,
               discountReason: current.discountReason,
               discountedById: current.discountedById,
@@ -215,7 +233,10 @@ export class PaymentConfirmationService {
             const raced = await tx.payment.findUnique({
               where: { id: current.id },
             });
-            if (raced?.status === 'PAID') return raced;
+            if (raced?.status === 'PAID') {
+              assertMembershipPayment(raced);
+              return raced;
+            }
             throw new ConflictException(
               '결제 상태가 변경되었습니다. 결제 내역을 다시 확인해주세요.',
             );
@@ -234,6 +255,7 @@ export class PaymentConfirmationService {
           if (!updated) {
             throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
           }
+          assertMembershipPayment(updated);
           return updated;
         },
         '결제 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
@@ -254,6 +276,7 @@ export class PaymentConfirmationService {
     verified: GatewayVerification,
     fallbackPaymentKey?: string,
   ) {
+    assertMembershipPayment(payment);
     if (!payment.consultationId) {
       throw new BadRequestException('상담 결제 정보가 올바르지 않습니다.');
     }
@@ -268,9 +291,12 @@ export class PaymentConfirmationService {
           if (!current || current.consultationId !== payment.consultationId) {
             throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
           }
+          assertMembershipPayment(current);
           if (
             current.planMonths !== payment.planMonths ||
             current.amount !== payment.amount ||
+            current.baseAmount !== payment.baseAmount ||
+            current.extraAmount !== payment.extraAmount ||
             current.discountAmount !== payment.discountAmount ||
             current.discountReason !== payment.discountReason ||
             current.discountedById !== payment.discountedById ||
@@ -328,10 +354,13 @@ export class PaymentConfirmationService {
           const result = await tx.payment.updateMany({
             where: {
               id: current.id,
+              kind: PaymentKind.MEMBERSHIP,
               consultationId: current.consultationId,
               status: current.status,
               planMonths: current.planMonths,
               amount: current.amount,
+              baseAmount: current.baseAmount,
+              extraAmount: current.extraAmount,
               discountAmount: current.discountAmount,
               discountReason: current.discountReason,
               discountedById: current.discountedById,
@@ -366,7 +395,10 @@ export class PaymentConfirmationService {
             const raced = await tx.payment.findUnique({
               where: { id: current.id },
             });
-            if (raced?.status === 'PAID') return raced;
+            if (raced?.status === 'PAID') {
+              assertMembershipPayment(raced);
+              return raced;
+            }
             throw new ConflictException(
               '결제 상태가 변경되었습니다. 결제 내역을 다시 확인해주세요.',
             );
@@ -375,6 +407,7 @@ export class PaymentConfirmationService {
           await tx.payment.updateMany({
             where: {
               consultationId: current.consultationId,
+              kind: PaymentKind.MEMBERSHIP,
               id: { not: current.id },
               status: 'PENDING',
             },
@@ -387,6 +420,7 @@ export class PaymentConfirmationService {
           const otherPaid = await tx.payment.findFirst({
             where: {
               consultationId: current.consultationId,
+              kind: PaymentKind.MEMBERSHIP,
               id: { not: current.id },
               status: 'PAID',
             },
@@ -396,6 +430,7 @@ export class PaymentConfirmationService {
             await tx.payment.updateMany({
               where: {
                 id: { in: [current.id, otherPaid.id] },
+                kind: PaymentKind.MEMBERSHIP,
                 status: 'PAID',
                 reviewRequiredAt: null,
               },
@@ -409,6 +444,7 @@ export class PaymentConfirmationService {
           if (!updated) {
             throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
           }
+          assertMembershipPayment(updated);
           return updated;
         },
         '결제 처리 중 상태가 변경되었습니다. 다시 확인해주세요.',

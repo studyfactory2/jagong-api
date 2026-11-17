@@ -14,6 +14,8 @@ export type RefundCalculation = {
 
 export type PaymentPricing = {
   amount: number;
+  baseAmount: number;
+  extraAmount: number;
   discountAmount: number;
   discountReason: string | null;
   discountedById: string | null;
@@ -133,6 +135,8 @@ export function createPaymentPricing(
 
   return {
     amount: plan.total - discount.discountAmount,
+    baseAmount: plan.total,
+    extraAmount: 0,
     ...discount,
     refundMonthlyBase: CURRENT_REFUND_MONTHLY_BASE,
   };

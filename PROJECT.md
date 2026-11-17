@@ -1067,6 +1067,55 @@ No schema/migration, price change, historical backfill, frontend change, or new
 spec file is introduced. Deploy this backend before a frontend sends reasonless
 discounts; preserve complete original payloads for uncertain pre-upgrade retries.
 
+#### Payment-kind and pricing-snapshot foundation (R4E2)
+
+`Payment.kind` now distinguishes `MEMBERSHIP` from `AMOUNT_ONLY`. The generated
+migration defaults existing and legacy-client inserts to `MEMBERSHIP`, makes
+`planMonths` nullable, and adds nullable `baseAmount` / `extraAmount` snapshots.
+It does not recalculate amounts, dates, refunds, memos, receipts, or timestamps.
+Existing pricing snapshots remain null (not captured), never reconstructed from
+today's catalog. Newly created membership payments/quotes explicitly use the
+membership kind and snapshot the selected base price and zero extra amount.
+Reissues, confirmations, and retries retain their original nullable snapshots.
+
+This is a storage and reader-safety foundation, not an amount-only writer. Existing
+request DTOs still require a standard plan; none accept a payment kind or extra
+charge. There is no new endpoint, amount-only creation, price override, or general
+kind/date editor. New membership duration still comes from the selected plan,
+independent of discounted money. Extra-charge and amount-only creation remain
+separate slices after compatible financial-history frontends are ready.
+
+Financial admin/member histories retain all kinds, including receipts and existing
+pagination. Member history exposes kind and nullable plan/pricing values without
+inventing plan months. Membership timelines and access-cache rebuilds select only
+membership payments. Period previews explicitly block amount-only targets and
+exclude amount-only siblings from the planner, even if a malformed record has
+service dates; malformed membership periods still reach the existing blockers.
+Apply's compare-and-update and original-period evidence checks also require the
+membership kind. Preregistration linking and retired challenge eligibility cannot
+consume amount-only records. Financial payment counts retain their prior meaning.
+
+Member/public/provider confirmation checks reject or ignore non-membership records
+before paid-result shortcuts, gateway verification, and entitlement writes. Public
+checkout links retain generic unavailable errors. Transactional rechecks and write
+predicates enforce the same purpose, while gateway transaction-key uniqueness
+remains global across kinds. Manual membership request-ID replay cannot reinterpret
+an amount-only record; saved prices, original periods, and exact legacy payload
+comparisons remain authoritative.
+
+New preview snapshots include kind/base/extra fields. Unapplied pre-upgrade preview
+tokens therefore need a fresh preview; already-completed period-adjustment retries
+keep their existing request fingerprint and stored audit response. No old audit is
+rewritten or new history inferred. The single member memo remains independent.
+
+Apply Prisma-generated `20261117051239_add_payment_kind_and_pricing_snapshots`
+before this backend, then explicitly run `npx prisma generate`. Keep amount-only
+writes disabled until all backend processes/readers and admin/member history UIs
+are compatible; older code assumes every payment has a plan. Do not roll back to
+that code after introducing amount-only records, or drop the new fields as an app
+rollback. This local slice includes no frontend, production, new spec-file, or
+challenge-reactivation changes.
+
 #### Member activity coordination before service-period apply
 
 `fenceMemberActivity(tx, userId)` must be the first data statement in an outer

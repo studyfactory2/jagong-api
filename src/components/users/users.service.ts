@@ -480,13 +480,24 @@ export class UsersService {
         });
 
         const paidPayment = await tx.payment.findFirst({
-          where: { consultationId, status: 'PAID', userId: null },
+          where: {
+            consultationId,
+            kind: 'MEMBERSHIP',
+            status: 'PAID',
+            userId: null,
+          },
           orderBy: { paidAt: 'desc' },
         });
 
         if (paidPayment) {
           await tx.payment.update({
-            where: { id: paidPayment.id },
+            where: {
+              id: paidPayment.id,
+              consultationId,
+              kind: 'MEMBERSHIP',
+              status: 'PAID',
+              userId: null,
+            },
             data: { userId: user.id },
           });
           await tx.user.update({

@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { PaymentKind } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import {
@@ -31,6 +32,7 @@ import {
 import { resolvePaymentReplayPeriod } from '../domain/payment-period-replay';
 import { PaymentConfirmationService } from './payment-confirmation.service';
 import { PaymentGatewayService } from '../payments-gateway.service';
+import { assertMembershipPayment } from '../domain/payment-kind';
 
 type RateLimitEntry = { count: number; resetAt: number };
 
@@ -73,10 +75,16 @@ export class ConsultationCheckoutService {
       },
     });
 
-    if (!payment || !payment.consultationId || !payment.consultation) {
+    if (
+      !payment ||
+      payment.kind !== PaymentKind.MEMBERSHIP ||
+      !payment.consultationId ||
+      !payment.consultation
+    ) {
       throw this.publicCheckoutUnavailable();
     }
 
+    assertMembershipPayment(payment);
     this.assertPublicCheckoutVisible(payment);
 
     return {
@@ -112,9 +120,14 @@ export class ConsultationCheckoutService {
     const payment = await this.prisma.payment.findUnique({
       where: { id: input.paymentId },
     });
-    if (!payment || !payment.consultationId) {
+    if (
+      !payment ||
+      payment.kind !== PaymentKind.MEMBERSHIP ||
+      !payment.consultationId
+    ) {
       throw this.publicCheckoutUnavailable();
     }
+    assertMembershipPayment(payment);
     if (payment.status === 'PAID') {
       this.assertPublicPaymentResultVisible(payment);
       return this.publicPaymentResult(payment);
@@ -178,7 +191,11 @@ export class ConsultationCheckoutService {
       this.prisma,
       async (tx) => {
         const paid = await tx.payment.findFirst({
-          where: { consultationId, status: 'PAID' },
+          where: {
+            consultationId,
+            kind: PaymentKind.MEMBERSHIP,
+            status: 'PAID',
+          },
           orderBy: { createdAt: 'desc' },
         });
         if (paid) {
@@ -188,6 +205,7 @@ export class ConsultationCheckoutService {
         const pending = await tx.payment.findFirst({
           where: {
             consultationId,
+            kind: PaymentKind.MEMBERSHIP,
             status: 'PENDING',
             supersededById: null,
           },
@@ -209,6 +227,7 @@ export class ConsultationCheckoutService {
             where: {
               id: pending.id,
               consultationId,
+              kind: PaymentKind.MEMBERSHIP,
               status: 'PENDING',
               supersededById: null,
             },
@@ -223,6 +242,7 @@ export class ConsultationCheckoutService {
           await tx.payment.updateMany({
             where: {
               consultationId,
+              kind: PaymentKind.MEMBERSHIP,
               id: { not: pending.id },
               status: 'PENDING',
             },
@@ -243,6 +263,7 @@ export class ConsultationCheckoutService {
           payment = await tx.payment.create({
             data: {
               consultationId,
+              kind: PaymentKind.MEMBERSHIP,
               planMonths: plan.months,
               ...pricing,
               method: 'CARD',
@@ -254,6 +275,7 @@ export class ConsultationCheckoutService {
             },
           });
         }
+        assertMembershipPayment(payment);
 
         return {
           paymentId: payment.id,
@@ -301,11 +323,16 @@ export class ConsultationCheckoutService {
       this.prisma,
       async (tx) => {
         const target = await tx.payment.findFirst({
-          where: { id: input.paymentId, consultationId },
+          where: {
+            id: input.paymentId,
+            consultationId,
+            kind: PaymentKind.MEMBERSHIP,
+          },
         });
         if (!target) {
           throw new NotFoundException('교체할 결제링크를 찾을 수 없습니다.');
         }
+        assertMembershipPayment(target);
 
         if (target.status === 'SUPERSEDED' && target.supersededById) {
           const existingReplacement = await tx.payment.findUnique({
@@ -313,6 +340,7 @@ export class ConsultationCheckoutService {
           });
           if (
             !existingReplacement ||
+            existingReplacement.kind !== PaymentKind.MEMBERSHIP ||
             existingReplacement.consultationId !== consultationId ||
             !['PENDING', 'PAID'].includes(existingReplacement.status)
           ) {
@@ -320,6 +348,7 @@ export class ConsultationCheckoutService {
               '이미 다른 결제링크로 교체되었습니다. 결제 내역을 다시 확인해주세요.',
             );
           }
+          assertMembershipPayment(existingReplacement);
           const replayTerms =
             existingReplacement.status === 'PAID'
               ? {
@@ -357,7 +386,11 @@ export class ConsultationCheckoutService {
         }
 
         const paid = await tx.payment.findFirst({
-          where: { consultationId, status: 'PAID' },
+          where: {
+            consultationId,
+            kind: PaymentKind.MEMBERSHIP,
+            status: 'PAID',
+          },
           orderBy: { createdAt: 'desc' },
         });
         if (paid) {
@@ -367,6 +400,7 @@ export class ConsultationCheckoutService {
         const latestPending = await tx.payment.findFirst({
           where: {
             consultationId,
+            kind: PaymentKind.MEMBERSHIP,
             status: 'PENDING',
             supersededById: null,
           },
@@ -389,6 +423,7 @@ export class ConsultationCheckoutService {
         const replacement = await tx.payment.create({
           data: {
             consultationId,
+            kind: PaymentKind.MEMBERSHIP,
             planMonths: plan.months,
             ...pricing,
             method: 'CARD',
@@ -399,11 +434,13 @@ export class ConsultationCheckoutService {
             checkoutExpiresAt,
           },
         });
+        assertMembershipPayment(replacement);
 
         const superseded = await tx.payment.updateMany({
           where: {
             id: target.id,
             consultationId,
+            kind: PaymentKind.MEMBERSHIP,
             status: 'PENDING',
             supersededById: null,
           },
@@ -423,6 +460,7 @@ export class ConsultationCheckoutService {
         await tx.payment.updateMany({
           where: {
             consultationId,
+            kind: PaymentKind.MEMBERSHIP,
             id: { notIn: [target.id, replacement.id] },
             status: 'PENDING',
           },
@@ -451,12 +489,14 @@ export class ConsultationCheckoutService {
 
   private publicPaymentResult(payment: {
     id: string;
+    kind: PaymentKind;
     status: string;
     amount: number;
-    planMonths: number;
+    planMonths: number | null;
     periodStart: Date | null;
     periodEnd: Date | null;
   }) {
+    assertMembershipPayment(payment);
     return {
       id: payment.id,
       status: payment.status,
@@ -469,7 +509,8 @@ export class ConsultationCheckoutService {
 
   private assertSameConsultationCheckoutTerms(
     payment: {
-      planMonths: number;
+      kind: PaymentKind;
+      planMonths: number | null;
       discountAmount: number;
       discountReason: string | null;
       periodStart: Date | null;
@@ -483,6 +524,7 @@ export class ConsultationCheckoutService {
       periodEnd: Date;
     },
   ): void {
+    assertMembershipPayment(payment);
     const periodStart = payment.periodStart
       ? startOfSeoulDay(payment.periodStart)
       : null;

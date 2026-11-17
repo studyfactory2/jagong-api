@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Payment, Prisma } from '@prisma/client';
+import { Payment, PaymentKind, Prisma } from '@prisma/client';
 import { maxLength } from 'class-validator';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
@@ -126,6 +126,11 @@ export class MembershipAdminService {
           where: { manualRequestId },
         });
         if (existing) {
+          if (existing.kind !== PaymentKind.MEMBERSHIP) {
+            throw new ConflictException(
+              '동일한 요청 ID가 다른 종류의 결제에 사용되었습니다.',
+            );
+          }
           const replayPeriod = await resolvePaymentReplayPeriod(tx, existing);
           this.assertManualPaymentReplayMatches(
             existing,
@@ -160,6 +165,7 @@ export class MembershipAdminService {
           data: {
             userId: input.userId,
             manualRequestId,
+            kind: PaymentKind.MEMBERSHIP,
             planMonths: plan.months,
             ...pricing,
             method: 'TRANSFER',
@@ -280,6 +286,7 @@ export class MembershipAdminService {
       replayStart && expected.selectedStart.getTime() <= replayStart.getTime(),
     );
     const matches =
+      payment.kind === PaymentKind.MEMBERSHIP &&
       payment.method === 'TRANSFER' &&
       payment.userId === expected.userId &&
       payment.planMonths === expected.planMonths &&

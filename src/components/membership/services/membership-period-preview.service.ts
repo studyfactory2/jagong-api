@@ -60,11 +60,14 @@ const memberSelect = {
 
 const paymentSelect = {
   id: true,
+  kind: true,
   userId: true,
   consultationId: true,
   manualRequestId: true,
   planMonths: true,
   amount: true,
+  baseAmount: true,
+  extraAmount: true,
   discountAmount: true,
   discountReason: true,
   discountedById: true,
@@ -220,6 +223,15 @@ export class MembershipPeriodPreviewService {
       response: MembershipPeriodPreviewResponse,
       snapshot: unknown = null,
     ) => this.finishPreview(response, snapshot, adminId, input, referenceAt);
+    if (target.kind !== 'MEMBERSHIP') {
+      return finish(
+        this.block(base, {
+          code: 'PAYMENT_NOT_MEMBERSHIP',
+          message: '금액만 기록한 결제에는 변경할 이용기간이 없습니다.',
+          paymentId,
+        }),
+      );
+    }
     if (target.status !== PaymentStatus.PAID) {
       return finish(
         this.block(base, {
@@ -270,7 +282,11 @@ export class MembershipPeriodPreviewService {
     const plan = planMembershipPeriodPreview({
       targetPaymentId: paymentId,
       payments: payments
-        .filter((payment) => payment.status === PaymentStatus.PAID)
+        .filter(
+          (payment) =>
+            payment.kind === 'MEMBERSHIP' &&
+            payment.status === PaymentStatus.PAID,
+        )
         .map((payment) => ({
           id: payment.id,
           periodStart: payment.periodStart,

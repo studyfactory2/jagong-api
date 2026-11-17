@@ -78,6 +78,11 @@ enum NoticeLevel {
   IMPORTANT
 }
 
+enum PaymentKind {
+  MEMBERSHIP
+  AMOUNT_ONLY
+}
+
 enum PaymentStatus {
   PENDING
   PAID
@@ -711,8 +716,12 @@ model Payment {
   userId                  String?
   consultationId          String?
   manualRequestId         String?       @unique
-  planMonths              Int
+  kind                    PaymentKind   @default(MEMBERSHIP)
+  planMonths              Int?
   amount                  Int
+  // Null means not captured; never reconstruct legacy pricing from today's catalog.
+  baseAmount              Int?
+  extraAmount             Int?
   discountAmount          Int           @default(0)
   discountReason          String?
   discountedById          String?

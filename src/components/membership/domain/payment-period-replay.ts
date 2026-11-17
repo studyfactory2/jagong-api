@@ -4,6 +4,7 @@ import type { Payment, Prisma } from '@prisma/client';
 type ReplayPayment = Pick<
   Payment,
   | 'id'
+  | 'kind'
   | 'userId'
   | 'periodStart'
   | 'periodEnd'
@@ -36,6 +37,11 @@ export async function resolvePaymentReplayPeriod(
   tx: Prisma.TransactionClient,
   payment: ReplayPayment,
 ): Promise<PaymentReplayPeriod> {
+  if (payment.kind !== 'MEMBERSHIP') {
+    throw new ConflictException(
+      '이용권 결제가 아닌 결제에는 이용기간이 없습니다.',
+    );
+  }
   const hasOriginal = [
     payment.originalPeriodStart,
     payment.originalPeriodEnd,
