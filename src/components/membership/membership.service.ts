@@ -6,6 +6,7 @@ import {
   ConsultationCheckoutInput,
   GetPaymentsInput,
   ManualPaymentInput,
+  ManualAmountPaymentInput,
   ManualRefundInput,
   ReplaceConsultationCheckoutInput,
 } from '../../libs/dto/membership/membership.input';
@@ -139,6 +140,16 @@ export class MembershipService {
     input: ManualPaymentInput,
   ) {
     return await this.membershipAdmin.recordManualPayment(confirmedById, input);
+  }
+
+  public async recordManualAmountPayment(
+    confirmedById: string,
+    input: ManualAmountPaymentInput,
+  ) {
+    return await this.membershipAdmin.recordManualAmountPayment(
+      confirmedById,
+      input,
+    );
   }
 
   public async attachReceiptFile(paymentId: string, file?: UploadFile) {

@@ -1,18 +1,20 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   GoneException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Payment, PaymentKind, Prisma } from '@prisma/client';
-import { maxLength } from 'class-validator';
+import { Payment, PaymentKind, Prisma, Role } from '@prisma/client';
+import { isUUID, maxLength } from 'class-validator';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { paginated, pagination } from '../../../libs/dto/common/pagination';
 import {
   GetPaymentsInput,
   ManualPaymentInput,
+  ManualAmountPaymentInput,
   ManualRefundInput,
 } from '../../../libs/dto/membership/membership.input';
 import { PLANS } from '../../../libs/dto/membership/plans';
@@ -199,6 +201,127 @@ export class MembershipAdminService {
         : []),
     ]);
     return payment;
+  }
+
+  public async recordManualAmountPayment(
+    confirmedById: string,
+    input: ManualAmountPaymentInput,
+  ) {
+    if (typeof confirmedById !== 'string' || !isUUID(confirmedById)) {
+      throw new ForbiddenException('관리자 권한을 확인해주세요.');
+    }
+    if (typeof input.requestId !== 'string' || !isUUID(input.requestId, '4')) {
+      throw new BadRequestException('올바른 결제 요청 ID를 입력해주세요.');
+    }
+    if (typeof input.userId !== 'string' || !isUUID(input.userId)) {
+      throw new BadRequestException('올바른 회원 ID를 입력해주세요.');
+    }
+    if (
+      !Number.isInteger(input.amount) ||
+      input.amount < 1 ||
+      input.amount > 2147483647
+    ) {
+      throw new BadRequestException(
+        '결제 금액은 1원 이상 2147483647원 이하의 정수로 입력해주세요.',
+      );
+    }
+    // The shared parser also supports timestamp inputs elsewhere. This endpoint
+    // accepts only an exact calendar date and stores midnight in Asia/Seoul.
+    if (
+      typeof input.paidAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(input.paidAt)
+    ) {
+      throw new BadRequestException('결제일은 YYYY-MM-DD 형식이어야 합니다.');
+    }
+    const paidAt = parseMembershipDateOnly(input.paidAt, '결제일');
+    if (paidAt > startOfSeoulDay()) {
+      throw new BadRequestException('결제일은 오늘 이후로 입력할 수 없습니다.');
+    }
+    const manualRequestId = input.requestId.toLowerCase();
+    const userId = input.userId.toLowerCase();
+    const actorId = confirmedById.toLowerCase();
+
+    return await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const actor = await tx.user.findUnique({
+          where: { id: actorId },
+          select: { role: true, isActive: true },
+        });
+        if (!actor || actor.role !== Role.ADMIN || !actor.isActive) {
+          throw new ForbiddenException('관리자 권한을 확인해주세요.');
+        }
+        const existing = await tx.payment.findUnique({
+          where: { manualRequestId },
+        });
+        if (existing) {
+          if (existing.kind !== PaymentKind.AMOUNT_ONLY) {
+            throw new ConflictException(
+              '동일한 요청 ID가 다른 종류의 결제에 사용되었습니다.',
+            );
+          }
+          if (
+            existing.userId !== userId ||
+            existing.amount !== input.amount ||
+            existing.paidAt?.getTime() !== paidAt.getTime() ||
+            existing.method !== 'TRANSFER' ||
+            existing.planMonths !== null ||
+            existing.baseAmount !== null ||
+            existing.extraAmount !== null ||
+            existing.discountAmount !== 0 ||
+            existing.periodStart !== null ||
+            existing.periodEnd !== null ||
+            existing.originalPeriodStart !== null ||
+            existing.originalPeriodEnd !== null ||
+            existing.originalPeriodCapturedAt !== null
+          ) {
+            throw new ConflictException(
+              '동일한 요청 ID가 다른 기타 결제에 사용되었습니다.',
+            );
+          }
+          // Return current history without rewriting it. In particular, receipt,
+          // status and original confirming actor may not be reset by a retry.
+          return existing;
+        }
+
+        const member = await tx.user.findUnique({
+          where: { id: userId },
+          select: { role: true },
+        });
+        if (!member || member.role !== Role.MEMBER) {
+          throw new NotFoundException('회원을 찾을 수 없습니다.');
+        }
+        // Financial record only: do not rebuild/fence/update User, grant days,
+        // capture service dates, or trigger socket/camera access reconciliation.
+        return await tx.payment.create({
+          data: {
+            manualRequestId,
+            userId,
+            kind: PaymentKind.AMOUNT_ONLY,
+            planMonths: null,
+            amount: input.amount,
+            baseAmount: null,
+            extraAmount: null,
+            discountAmount: 0,
+            discountReason: null,
+            discountedById: null,
+            refundMonthlyBase: 0,
+            method: 'TRANSFER',
+            status: 'PAID',
+            paidAt,
+            confirmedById: actorId,
+            receiptUrl: null,
+            periodStart: null,
+            periodEnd: null,
+            originalPeriodStart: null,
+            originalPeriodEnd: null,
+            originalPeriodCapturedAt: null,
+          },
+        });
+      },
+      '기타 결제 처리 중 충돌이 발생했습니다. 같은 요청 ID로 다시 확인해주세요.',
+      ['P2002', 'P2034'],
+    );
   }
 
   public async attachReceiptFile(paymentId: string, file?: UploadFile) {

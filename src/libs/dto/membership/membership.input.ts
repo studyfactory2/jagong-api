@@ -154,6 +154,38 @@ export class ManualPaymentInput extends PaymentPriceConfirmationInput {
   receiptUrl?: string; // Optional uploaded image key or external receipt URL.
 }
 
+// 관리자: 이용기간 없이 금액만 기록하는 수동 결제
+export class ManualAmountPaymentInput {
+  @IsString()
+  @IsUUID('4')
+  requestId: string;
+
+  @IsString()
+  @IsUUID()
+  userId: string;
+
+  // The entered total is authoritative; never coerce JSON strings/booleans.
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
+  @IsInt({ message: '결제 금액은 정수로 입력해주세요.' })
+  @Min(1, { message: '결제 금액은 1원 이상이어야 합니다.' })
+  @Max(2147483647, { message: '결제 금액은 2147483647원 이하여야 합니다.' })
+  amount: number;
+
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
+  @IsString()
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: '결제일은 YYYY-MM-DD 형식이어야 합니다.',
+  })
+  paidAt: string;
+}
+
 // 관리자: 외부에서 완료한 환불 기록
 export class ManualRefundInput {
   @IsOptional()

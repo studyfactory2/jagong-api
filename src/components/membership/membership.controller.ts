@@ -30,6 +30,7 @@ import {
   ReplaceConsultationCheckoutInput,
   ConfirmPaymentInput,
   ManualPaymentInput,
+  ManualAmountPaymentInput,
   ManualRefundInput,
   GrantFreeTrialInput,
   GetPaymentsInput,
@@ -242,6 +243,20 @@ export class MembershipController {
   ) {
     console.log('POST: recordManualPayment');
     return await this.membershipService.recordManualPayment(
+      confirmedById,
+      input,
+    );
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('manual-amount')
+  public async recordManualAmountPayment(
+    @AuthUser('userId') confirmedById: string,
+    @Body() input: ManualAmountPaymentInput,
+  ) {
+    console.log('POST: recordManualAmountPayment');
+    return await this.membershipService.recordManualAmountPayment(
       confirmedById,
       input,
     );

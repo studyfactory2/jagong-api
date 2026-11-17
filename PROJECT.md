@@ -1167,6 +1167,54 @@ checkout, gateway verification, existing financial history and refund evidence a
 unchanged. No schema/migration, frontend, new spec file, amount-only creation,
 production data change, or deployment is part of R4E3.
 
+#### Amount-only manual payment registration (R4E5)
+
+ADMIN-only `POST /memberships/manual-amount` records an already received payment
+without a membership plan. Required JSON body: `{ requestId, userId, amount,
+paidAt }`. The request ID is UUIDv4, the member ID is a UUID, and both are
+canonicalized to lowercase. `amount` must be a raw JSON integer from 1 through
+2147483647; null, strings, booleans, fractions and out-of-range values are rejected.
+`paidAt` is exactly `YYYY-MM-DD`, validated as a real date no later than today in
+Asia/Seoul and stored at Seoul midnight. There is no catalog lookup or separate
+`expectedAmount`: the entered amount is the complete reviewed total.
+
+The strict DTO rejects plan, service-date, discount, extra, memo, receipt and other
+unknown fields. The authenticated actor is rechecked as an active ADMIN inside a
+SERIALIZABLE transaction. New targets must be MEMBER accounts; inactive, blocked,
+expired and pre-registered members may still have an actual payment recorded.
+This does not change their registration/access state. Existing clients and the
+separate selected-plan `/memberships/manual` contract remain unchanged.
+
+New rows are PAID / TRANSFER / AMOUNT_ONLY, with no plan, base/extra price basis,
+effective service dates or original-period snapshots (all null). Discount is zero
+with no reason/discount actor. `refundMonthlyBase` is explicitly zero so the old
+schema default is not mistaken for an amount-only plan price. The original
+confirming administrator and paid date are retained. Null base/extra values here
+mean not applicable; legacy membership null snapshots still mean not captured.
+
+The existing global unique `manualRequestId` protects both kinds. Resolve it before
+checking a new target or creating a row. Matching member/amount/paid-date retries
+return the saved payment without updates; changed facts, incompatible saved
+structure or cross-kind reuse returns 409. Case-equivalent UUIDs resolve the same
+attempt. Bounded P2002/P2034 serialization retries re-read the saved request rather
+than making a second payment. An authorized retry never resets status, receipt,
+timestamps or the original actor, and never adopts another request ID silently.
+This is persistent request-ID idempotency, not deduplication across different IDs.
+
+Receipts use the unchanged ADMIN `POST /memberships/:id/receipt` after a known
+successful payment; payment retries do not re-upload or overwrite them. Existing
+admin/member history and pagination already include amount-only records. There
+are no User writes (including notes, startDate, membershipEnd or updatedAt), access
+rebuilds, grants, challenge changes, period audits, gateway/provider calls, or
+socket/camera reconciliation in this route.
+
+No schema migration, generated-client change, frontend edit or backfill is needed.
+Keep all backend readers and the R4E4 financial-history frontend compatible before
+enabling this writer in production; old code assumes every payment has a plan.
+This local slice does not deploy, connect to production or create real payments.
+The endpoint is wired, but the frontend entry control remains R4E6. Inline mocked
+checks are not proof of real database concurrency or production execution.
+
 #### Member activity coordination before service-period apply
 
 `fenceMemberActivity(tx, userId)` must be the first data statement in an outer
