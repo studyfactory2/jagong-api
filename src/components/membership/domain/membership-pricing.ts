@@ -162,11 +162,6 @@ export function createManualPaymentPricing(
   const pricing = createPaymentPricing(plan, input, adminId, {
     requireReason: false,
   });
-  if (extraAmount > 0 && pricing.discountAmount > 0) {
-    throw new BadRequestException(
-      '할인과 추가 금액은 한 결제에 동시에 적용할 수 없습니다.',
-    );
-  }
   if (extraAmount > 0 && !adminId) {
     throw new BadRequestException('추가 금액 처리 관리자 정보가 필요합니다.');
   }

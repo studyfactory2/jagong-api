@@ -1125,13 +1125,15 @@ booleans, arrays/objects, fractions, negative and out-of-range values are reject
 without coercion, including under global implicit transformation. The service
 also validates the raw extra amount before its transaction.
 
-For a new payment, the server calculates the final amount from the selected
-catalog base price and the requested adjustment. A positive extra charge and a
-positive discount cannot coexist in one new payment (the approved interim rule).
-Standard-price, discount-only and extra-only payments are supported. Existing
-discount limits and optional manual reasons remain unchanged; zero/negative total
-payments remain unsupported. The final total must fit a positive PostgreSQL Int
-(at most 2147483647). These checks precede payment and membership-window writes.
+For a new payment, the server calculates `baseAmount - discountAmount + extraAmount`
+from the selected catalog plan. The confirmed policy permits a positive discount
+and extra charge together, superseding the earlier separate-adjustment restriction.
+Standard-price, discount-only, extra-only and combined payments are supported.
+Existing discount limits and optional manual reasons remain unchanged: a discount
+must be strictly below the selected plan's base price even when an extra charge
+is present, and zero/negative totals remain unsupported. The final total must fit
+a positive PostgreSQL Int (at most 2147483647). These checks precede payment and
+membership-window writes.
 Extra charges require the authenticated administrator; `confirmedById` retains
 the actor. The separate shared member memo is never read, copied, or updated here.
 
@@ -1144,7 +1146,9 @@ queuing, grants and challenge protections retain their prior behavior.
 Manual replay resolves the original request ID before new-order pricing/total
 rules. It compares the extra amount as well as the existing member/plan/discount/
 reason/date/memo/depositor facts. A saved positive extra must be resent exactly;
-omitting, zeroing or changing it returns 409. Legacy null extra snapshots match
+omitting, zeroing or changing it returns 409. Both saved adjustments must match
+individually; changing them by equal amounts to keep the same final total still
+returns 409. Legacy null extra snapshots match
 only omitted/zero requests for compatibility and remain null in storage and
 responses, not backfilled or presented as a captured zero. Replays never compare
 the saved base to today's catalog or recalculate the saved total. Saved prices and
