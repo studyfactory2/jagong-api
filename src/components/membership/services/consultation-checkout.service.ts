@@ -23,7 +23,10 @@ import {
   PENDING_CHECKOUT_TTL_MS,
 } from '../domain/membership-checkout.constants';
 import { parseMembershipDateOnly } from '../domain/membership-date';
-import { createPaymentPricing } from '../domain/membership-pricing';
+import {
+  createPaymentPricing,
+  normalizePaymentDiscount,
+} from '../domain/membership-pricing';
 import { resolvePaymentReplayPeriod } from '../domain/payment-period-replay';
 import { PaymentConfirmationService } from './payment-confirmation.service';
 import { PaymentGatewayService } from '../payments-gateway.service';
@@ -153,7 +156,7 @@ export class ConsultationCheckoutService {
     console.log('create consultation checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
-    const pricing = createPaymentPricing(plan, input, adminId);
+    const discount = normalizePaymentDiscount(input, adminId);
 
     const consultation = await this.prisma.consultation.findUnique({
       where: { id: consultationId },
@@ -194,7 +197,7 @@ export class ConsultationCheckoutService {
         if (pending) {
           this.assertSameConsultationCheckoutTerms(pending, {
             planMonths: plan.months,
-            ...pricing,
+            ...discount,
             periodStart,
             periodEnd,
           });
@@ -232,6 +235,7 @@ export class ConsultationCheckoutService {
             throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
           }
         } else {
+          const pricing = createPaymentPricing(plan, input, adminId);
           this.assertCheckoutStartDateAllowed(periodStart);
           payment = await tx.payment.create({
             data: {
@@ -273,7 +277,7 @@ export class ConsultationCheckoutService {
     console.log('replace consultation checkout');
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
-    const pricing = createPaymentPricing(plan, input, adminId);
+    const discount = normalizePaymentDiscount(input, adminId);
 
     const consultation = await this.prisma.consultation.findUnique({
       where: { id: consultationId },
@@ -325,7 +329,7 @@ export class ConsultationCheckoutService {
               : existingReplacement;
           this.assertSameConsultationCheckoutTerms(replayTerms, {
             planMonths: plan.months,
-            ...pricing,
+            ...discount,
             periodStart,
             periodEnd,
           });
@@ -372,6 +376,7 @@ export class ConsultationCheckoutService {
         }
 
         // A replay above returns the existing link; only a new link needs this gate.
+        const pricing = createPaymentPricing(plan, input, adminId);
         this.assertCheckoutStartDateAllowed(periodStart);
         const replacement = await tx.payment.create({
           data: {
@@ -457,19 +462,15 @@ export class ConsultationCheckoutService {
   private assertSameConsultationCheckoutTerms(
     payment: {
       planMonths: number;
-      amount: number;
       discountAmount: number;
       discountReason: string | null;
-      refundMonthlyBase: number;
       periodStart: Date | null;
       periodEnd: Date | null;
     },
     requested: {
       planMonths: number;
-      amount: number;
       discountAmount: number;
       discountReason: string | null;
-      refundMonthlyBase: number;
       periodStart: Date;
       periodEnd: Date;
     },
@@ -480,12 +481,11 @@ export class ConsultationCheckoutService {
     const periodEnd = payment.periodEnd
       ? startOfSeoulDay(payment.periodEnd)
       : null;
+    // Amount and refund basis belong to the saved quote, not today's catalog.
     const sameTerms =
       payment.planMonths === requested.planMonths &&
-      payment.amount === requested.amount &&
       payment.discountAmount === requested.discountAmount &&
       payment.discountReason === requested.discountReason &&
-      payment.refundMonthlyBase === requested.refundMonthlyBase &&
       periodStart?.getTime() === requested.periodStart.getTime() &&
       periodEnd?.getTime() === requested.periodEnd.getTime();
 

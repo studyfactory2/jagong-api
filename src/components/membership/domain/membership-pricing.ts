@@ -62,19 +62,17 @@ export function calculateRefund(
   };
 }
 
-export function createPaymentPricing(
-  plan: { total: number },
+// Stable request facts for replay checks; catalog limits apply only to new quotes.
+export function normalizePaymentDiscount(
   input: DiscountRequest = {},
   adminId?: string,
-): PaymentPricing {
+): Pick<
+  PaymentPricing,
+  'discountAmount' | 'discountReason' | 'discountedById'
+> {
   const discountAmount = input.discountAmount ?? 0;
   if (!Number.isInteger(discountAmount) || discountAmount < 0) {
     throw new BadRequestException('할인 금액은 0원 이상의 정수여야 합니다.');
-  }
-  if (discountAmount >= plan.total) {
-    throw new BadRequestException(
-      '할인 금액은 이용권 정상가보다 작아야 합니다. 무료 이용은 체험권으로 등록해주세요.',
-    );
   }
 
   const discountReason = input.discountReason?.trim() || null;
@@ -86,10 +84,27 @@ export function createPaymentPricing(
   }
 
   return {
-    amount: plan.total - discountAmount,
     discountAmount,
     discountReason: discountAmount > 0 ? discountReason : null,
     discountedById: discountAmount > 0 ? (adminId ?? null) : null,
+  };
+}
+
+export function createPaymentPricing(
+  plan: { total: number },
+  input: DiscountRequest = {},
+  adminId?: string,
+): PaymentPricing {
+  const discount = normalizePaymentDiscount(input, adminId);
+  if (discount.discountAmount >= plan.total) {
+    throw new BadRequestException(
+      '할인 금액은 이용권 정상가보다 작아야 합니다. 무료 이용은 체험권으로 등록해주세요.',
+    );
+  }
+
+  return {
+    amount: plan.total - discount.discountAmount,
+    ...discount,
     refundMonthlyBase: CURRENT_REFUND_MONTHLY_BASE,
   };
 }

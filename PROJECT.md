@@ -882,8 +882,8 @@ before-period; ambiguous or inconsistent audit evidence fails closed. Without an
 audit, the legacy current-period fallback is retained. This never backfills original
 snapshots. Manual requests did not persist the originally requested start, so their
 existing compatible-start (`requested <= baseline start`) rule remains; exact
-original-request reconstruction is not claimed. Existing current-plan pricing
-validation before retry lookup is unchanged.
+original-request reconstruction is not claimed. Catalog-dependent pricing now
+applies only to new payments/quotes after the replay checks described below.
 
 Already-paid consultation confirmations still validate ownership and financial
 terms, then return the settled payment without rejecting an audited effective-date
@@ -896,6 +896,32 @@ refund basis. The guarded Apply consumer above now uses these retry safeguards
 and the member coordination protocol below.
 A read-only preview receipt alone does not close concurrency races,
 revoke issued LiveKit tokens, or reserve the membership timeline.
+
+#### Catalog-independent payment retries (R4D2A)
+
+Manual-payment request IDs, pending consultation-link reissues, and replacement
+retries are resolved before new-order catalog pricing validation. Discount amount
+and trimmed reason still undergo stable input validation, including nonnegative
+integer amounts and reason/admin requirements for a positive discount. Existing
+records must match the requested member/plan/discount/date and other existing
+replay checks; an old discount is not rejected merely because it exceeds a later
+catalog price. The manual compatible-start rule and original/audited-period
+evidence remain unchanged.
+
+Unchanged consultation-link reissues and replacement retries return the saved
+quote's amount, not a price recomputed from the live catalog. Stored amount,
+discount evidence, refund basis, and service periods are not rewritten. Reissuing
+a pending link retains the existing expiry refresh and sibling-cancellation
+behavior; replacement retries return the existing replacement ID. Explicit new
+replacements continue to create a new quote and retain the supersession trail.
+New manual payments and new checkout quotes still enforce current catalog pricing
+and discount limits inside the serializable transaction. Existing date gates,
+status checks, bounded transaction retries, payment-confirmation reconciliation,
+and receipt/history behavior remain in place.
+
+This slice does not change catalog prices, duration rules, frontend contracts,
+schema, or historical records. New-order stale-price acknowledgments, optional
+depositor input, and ordinary-free-credit scheduling remain separate work.
 
 #### Member activity coordination before service-period apply
 

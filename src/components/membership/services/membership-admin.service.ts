@@ -19,7 +19,10 @@ import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { parseMembershipDateOnly } from '../domain/membership-date';
-import { createPaymentPricing } from '../domain/membership-pricing';
+import {
+  createPaymentPricing,
+  normalizePaymentDiscount,
+} from '../domain/membership-pricing';
 import {
   computePaidMembershipPeriod,
   setMembershipWindow,
@@ -95,7 +98,7 @@ export class MembershipAdminService {
     if (!depositorName) {
       throw new BadRequestException('입금자명을 입력해주세요.');
     }
-    const pricing = createPaymentPricing(plan, input, confirmedById);
+    const discount = normalizePaymentDiscount(input, confirmedById);
     const selectedStart = parseMembershipDateOnly(input.startDate);
     const paidAt = parseMembershipDateOnly(input.paidAt, '결제일');
     if (paidAt > startOfSeoulDay()) {
@@ -119,8 +122,8 @@ export class MembershipAdminService {
               depositorName,
               paidAt,
               selectedStart,
-              discountAmount: pricing.discountAmount,
-              discountReason: pricing.discountReason,
+              discountAmount: discount.discountAmount,
+              discountReason: discount.discountReason,
               adminMemo,
             },
             replayPeriod.periodStart,
@@ -128,6 +131,7 @@ export class MembershipAdminService {
           return existing;
         }
 
+        const pricing = createPaymentPricing(plan, input, confirmedById);
         const { periodStart, periodEnd, userStartDate } =
           await computePaidMembershipPeriod(
             tx,
