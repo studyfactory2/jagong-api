@@ -19,10 +19,14 @@ type UsageRange = { start: Date; end: Date };
 export class MembershipPaidFirstPreviewService {
   constructor(private readonly prisma: PrismaService) {}
 
-  public async preview(
+  private normalizeInput(
     userId: string,
     input: MembershipPaidFirstPreviewInput,
-  ): Promise<MembershipPaidFirstPreviewResponse> {
+  ): {
+    memberId: string;
+    requested: MembershipPaidFirstPreviewInput;
+    preferredStart: Date;
+  } {
     if (
       typeof userId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -60,156 +64,210 @@ export class MembershipPaidFirstPreviewService {
       planMonths: input.planMonths,
       startDate: input.startDate,
     };
+    return { memberId, requested, preferredStart };
+  }
 
+  public async preview(
+    userId: string,
+    input: MembershipPaidFirstPreviewInput,
+  ): Promise<MembershipPaidFirstPreviewResponse> {
+    const { memberId, requested } = this.normalizeInput(userId, input);
     return await this.prisma.$transaction(
       async (tx) => {
         // This must be the first statement. The activity fence is a WRITE and
         // deliberately cannot be used by this advisory read-only endpoint.
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        const referenceAt = new Date();
-        const member = await tx.user.findUnique({
-          where: { id: memberId },
-          select: { role: true },
-        });
-        if (!member || member.role !== Role.MEMBER) {
-          throw new NotFoundException('회원을 찾을 수 없습니다.');
-        }
-
-        const [payments, grants] = await Promise.all([
-          tx.payment.findMany({
-            // Full exact-member history, not the paginated financial list.
-            where: { userId: memberId },
-            orderBy: { id: 'asc' },
-            select: {
-              id: true,
-              kind: true,
-              status: true,
-              periodStart: true,
-              periodEnd: true,
-              createdAt: true,
-              reviewRequiredAt: true,
-              refundedAt: true,
-              refundedById: true,
-              refundAmount: true,
-              refundCharge: true,
-              refundUsedDays: true,
-              refundExternalReference: true,
-              refundEvidence: true,
-              refundMemo: true,
-              // Any linked challenge protects the payment, even an inconsistent
-              // legacy cross-member link. Never silently filter that link away.
-              studyChallenges: { select: { id: true } },
-            },
-          }),
-          tx.membershipGrant.findMany({
-            where: { userId: memberId },
-            orderBy: { id: 'asc' },
-            select: {
-              id: true,
-              type: true,
-              purpose: true,
-              days: true,
-              periodStart: true,
-              periodEnd: true,
-              originalPeriodStart: true,
-              originalPeriodEnd: true,
-              originalPeriodCapturedAt: true,
-              createdAt: true,
-              cancelledAt: true,
-              sourceChallengeId: true,
-              eligibleStudyChallenge: { select: { id: true } },
-              _count: { select: { reflowItems: true } },
-            },
-          }),
-        ]);
-        const plan = planPaidFirstMembership({
-          referenceAt,
-          preferredStart,
-          planMonths: requested.planMonths,
-          payments: payments.map((payment) => ({
-            ...payment,
-            challengeLinked: payment.studyChallenges.length > 0,
-            reviewRequired: payment.reviewRequiredAt !== null,
-            hasRefundRecord: [
-              payment.refundedAt,
-              payment.refundedById,
-              payment.refundAmount,
-              payment.refundCharge,
-              payment.refundUsedDays,
-              payment.refundExternalReference,
-              payment.refundEvidence,
-              payment.refundMemo,
-            ].some((value) => value !== null),
-          })),
-          grants: grants.map((grant) => ({
-            ...grant,
-            eligibilityChallengeId: grant.eligibleStudyChallenge?.id ?? null,
-          })),
-        });
-        const response: MembershipPaidFirstPreviewResponse = {
-          ...plan,
-          userId: memberId,
-          generatedAt: referenceAt.toISOString(),
-          timeZone: 'Asia/Seoul',
-          requested,
-          usageCheck: { status: 'NOT_CHECKED', checkedAt: null, sources: [] },
-        };
-        if (plan.status === 'BLOCKED') return response;
-
-        // R4F3 cannot attest audit continuity, even if a previous reflow later
-        // restored the original dates. Keep such future credits review-only.
-        const audited = grants.filter(
-          (grant) =>
-            grant.cancelledAt === null &&
-            grant.type === 'TRIAL' &&
-            grant.purpose === 'PROMOTIONAL' &&
-            grant.periodStart > referenceAt &&
-            grant._count.reflowItems > 0,
-        );
-        if (audited.length) {
-          return this.block(
-            response,
-            audited.map((grant) => ({
-              code: 'GRANT_AUDIT_REVIEW_REQUIRED',
-              message: '변경 기록이 있는 무료 이용권은 별도 확인이 필요합니다.',
-              grantId: grant.id,
-            })),
-          );
-        }
-
-        const ranges = this.mergeUsageRanges(
-          plan.requiredUsageRanges.map((range) => ({
-            start: new Date(range.startAt),
-            end: new Date(range.endAtExclusive),
-          })),
-        );
-        if (!ranges.length) {
-          response.usageCheck.status = 'NOT_REQUIRED';
-          return response;
-        }
-        const sources = await this.findUsageSources(
+        return await this.evaluateInTransaction(
           tx,
           memberId,
-          ranges,
-          referenceAt,
+          requested,
+          new Date(),
         );
-        response.usageCheck = {
-          status: sources.length ? 'FOUND' : 'CLEAR',
-          checkedAt: referenceAt.toISOString(),
-          sources,
-        };
-        return sources.length
-          ? this.block(response, [
-              {
-                code: 'SERVICE_ALREADY_USED',
-                message:
-                  '이동 전후 무료 이용기간에 작업장 이용 또는 출석 기록이 있어 별도 확인이 필요합니다.',
-              },
-            ])
-          : response;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
+  }
+
+  /**
+   * Reads only through the caller's transaction; no nested transaction or fence.
+   * A future writer must fence FIRST in its own SERIALIZABLE transaction, supply
+   * fresh server time, and revalidate before atomic writes. This advisory result
+   * remains applySupported=false, not an apply receipt or concurrency guarantee.
+   */
+  public async evaluateInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: MembershipPaidFirstPreviewInput,
+    referenceTime: Date,
+  ): Promise<MembershipPaidFirstPreviewResponse> {
+    const { memberId, requested, preferredStart } = this.normalizeInput(
+      userId,
+      input,
+    );
+    if (
+      !(referenceTime instanceof Date) ||
+      !Number.isFinite(referenceTime.getTime()) ||
+      referenceTime.getTime() < Date.parse('0100-01-01T00:00:00+09:00') ||
+      referenceTime.getTime() >= Date.parse('+010000-01-01T00:00:00+09:00')
+    ) {
+      throw new BadRequestException('기준 시각을 확인해주세요.');
+    }
+    const referenceAt = new Date(referenceTime.getTime());
+    const member = await tx.user.findUnique({
+      where: { id: memberId },
+      select: { role: true },
+    });
+    if (!member || member.role !== Role.MEMBER) {
+      throw new NotFoundException('회원을 찾을 수 없습니다.');
+    }
+
+    const [payments, grants] = await Promise.all([
+      tx.payment.findMany({
+        // Full exact-member history, not the paginated financial list.
+        where: { userId: memberId },
+        orderBy: { id: 'asc' },
+        select: {
+          id: true,
+          kind: true,
+          status: true,
+          periodStart: true,
+          periodEnd: true,
+          createdAt: true,
+          reviewRequiredAt: true,
+          refundedAt: true,
+          refundedById: true,
+          refundAmount: true,
+          refundCharge: true,
+          refundUsedDays: true,
+          refundExternalReference: true,
+          refundEvidence: true,
+          refundMemo: true,
+          // Any linked challenge protects the payment, even an inconsistent
+          // legacy cross-member link. Never silently filter that link away.
+          studyChallenges: { select: { id: true } },
+        },
+      }),
+      tx.membershipGrant.findMany({
+        where: { userId: memberId },
+        orderBy: { id: 'asc' },
+        select: {
+          id: true,
+          userId: true,
+          type: true,
+          purpose: true,
+          days: true,
+          periodStart: true,
+          periodEnd: true,
+          originalPeriodStart: true,
+          originalPeriodEnd: true,
+          originalPeriodCapturedAt: true,
+          createdAt: true,
+          cancelledAt: true,
+          sourceChallengeId: true,
+          eligibleStudyChallenge: { select: { id: true } },
+          // Load every item and its source evidence. No latest-only shortcut,
+          // ownership filter, pagination or timestamp tie-break can prove a chain.
+          reflowItems: {
+            orderBy: [{ reflow: { occurredAt: 'asc' } }, { id: 'asc' }],
+            include: {
+              reflow: {
+                include: {
+                  triggerPayment: {
+                    select: {
+                      id: true,
+                      userId: true,
+                      kind: true,
+                      status: true,
+                      planMonths: true,
+                      manualRequestId: true,
+                      confirmedById: true,
+                      createdAt: true,
+                      originalPeriodStart: true,
+                      originalPeriodEnd: true,
+                      originalPeriodCapturedAt: true,
+                      reviewRequiredAt: true,
+                      refundedAt: true,
+                      refundedById: true,
+                      refundAmount: true,
+                      refundCharge: true,
+                      refundUsedDays: true,
+                      refundExternalReference: true,
+                      refundEvidence: true,
+                      refundMemo: true,
+                      studyChallenges: { select: { id: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    const plan = planPaidFirstMembership({
+      referenceAt,
+      preferredStart,
+      planMonths: requested.planMonths,
+      payments: payments.map((payment) => ({
+        ...payment,
+        challengeLinked: payment.studyChallenges.length > 0,
+        reviewRequired: payment.reviewRequiredAt !== null,
+        hasRefundRecord: [
+          payment.refundedAt,
+          payment.refundedById,
+          payment.refundAmount,
+          payment.refundCharge,
+          payment.refundUsedDays,
+          payment.refundExternalReference,
+          payment.refundEvidence,
+          payment.refundMemo,
+        ].some((value) => value !== null),
+      })),
+      grants: grants.map((grant) => ({
+        ...grant,
+        eligibilityChallengeId: grant.eligibleStudyChallenge?.id ?? null,
+      })),
+    });
+    const response: MembershipPaidFirstPreviewResponse = {
+      ...plan,
+      userId: memberId,
+      generatedAt: referenceAt.toISOString(),
+      timeZone: 'Asia/Seoul',
+      requested,
+      usageCheck: { status: 'NOT_CHECKED', checkedAt: null, sources: [] },
+    };
+    if (plan.status === 'BLOCKED') return response;
+
+    const ranges = this.mergeUsageRanges(
+      plan.requiredUsageRanges.map((range) => ({
+        start: new Date(range.startAt),
+        end: new Date(range.endAtExclusive),
+      })),
+    );
+    if (!ranges.length) {
+      response.usageCheck.status = 'NOT_REQUIRED';
+      return response;
+    }
+    const sources = await this.findUsageSources(
+      tx,
+      memberId,
+      ranges,
+      referenceAt,
+    );
+    response.usageCheck = {
+      status: sources.length ? 'FOUND' : 'CLEAR',
+      checkedAt: referenceAt.toISOString(),
+      sources,
+    };
+    return sources.length
+      ? this.block(response, [
+          {
+            code: 'SERVICE_ALREADY_USED',
+            message:
+              '이동 전후 무료 이용기간에 작업장 이용 또는 출석 기록이 있어 별도 확인이 필요합니다.',
+          },
+        ])
+      : response;
   }
 
   private block(

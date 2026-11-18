@@ -796,8 +796,8 @@ late-provider-settlement date rules.
 Movement candidates must be explicitly PROMOTIONAL/TRIAL, strictly unstarted
 (`periodStart > referenceAt`), unlinked in both challenge directions, and have
 complete valid original snapshots with matching positive calendar-day counts.
-Already changed effective dates block until a later consumer can verify grant
-audit continuity. Today's already-started periods stay fixed even if no study
+Already changed effective dates block unless the full server-loaded grant audit
+chain passes the R4F4A evidence checks below. Today's already-started periods stay fixed even if no study
 seconds were recorded. Unclassified and challenge grants remain fixed; future
 protected grants block rather than choosing a new payment-delay policy silently.
 
@@ -844,8 +844,9 @@ unlinked payments by name or phone. Any challenge-source/eligibility linkage is
 protected, even an inconsistent cross-member link. The existing pure planner
 retains current/ended history, unclassified and challenge-credit protections,
 original-snapshot requirements, overlaps/gaps and calendar-month policy. Any
-future promotional credit with a reflow audit remains blocked until audit
-continuity is supported, including one restored to its original dates.
+future promotional credit with a reflow audit was conservatively blocked in
+R4F3; R4F4A below now verifies its full chain instead. A credit restored to its
+original dates cannot bypass validation merely because those dates match.
 
 The response extends the planner with `userId`, `generatedAt`, Seoul timezone,
 `requested` and `usageCheck`. Status is PROPOSED or BLOCKED, never READY; every
@@ -887,6 +888,79 @@ global validation settings and that disposable database, with a synthetic auth
 verifier rather than real credentials. Independent inline in-memory checks covered
 82 cases / 875 assertions. No spec files or real member data were used; these are
 local checks, not production or full-application/provider verification.
+
+#### Verified free-credit move history and reusable evaluation (R4F4A)
+
+`domain/membership-grant-reflow-evidence.ts` validates stored evidence only; it
+never writes, reconstructs or replaces an original snapshot. The planner accepts
+server-loaded `userId` and the full `reflowItems` array and runs this verifier
+itself, rather than trusting an `auditVerified` flag. The public DTO remains only
+planMonths/startDate and rejects client-supplied audit/reference fields. Existing
+internal pure-helper callers without audit evidence retain the unchanged-original
+path; moved dates without evidence still block. The database evaluator always
+loads ownership and every audit item/header/trigger-payment relation, without
+latest-only selection, pagination or filtering away inconsistent ownership.
+
+Only uncancelled, strictly future PROMOTIONAL/TRIAL credits with no challenge link
+and complete original snapshots can qualify. Originals and current dates must be
+canonical Seoul day boundaries and preserve the same positive `days`. For an
+audited credit, the first before-period must equal the captured original, every
+next before-period must equal the previous after-period, and the final after-period
+must equal the stored current period. Every move must strictly delay the entire
+credit without changing its days, and its before-start must be after occurredAt.
+Audit timestamps must be valid, no later than the reference time, no earlier than
+grant creation/capture, and strictly increasing. Ambiguous ties, missing chain
+links, duplicates, no-ops, reverse moves and inconsistent final dates fail closed.
+Input order is irrelevant; IDs are never used to resolve timestamp ties.
+
+The supported evidence contract is policyVersion=1, MANUAL_PAYMENT, historical
+actorRole=ADMIN. Header/item/grant/trigger member identities must match. Each
+trigger must be a PAID MEMBERSHIP payment with a valid plan, captured original
+period, and creation/capture no later than the move. The moved credit must start
+at or after that trigger's original exclusive end, not its subsequently edited
+effective dates. Header requestId must be UUID-v4 and match the saved manualRequestId;
+actorUserId must match saved confirmedById. Current actor role/activation is not
+used to reinterpret history. Duplicate item/header/request/trigger identities,
+blank reasons, malformed fingerprints and any trigger review/refund/challenge
+evidence (including zero refund values) block. Unsupported policies and provider
+PAYMENT_CONFIRMATION history remain blocked until separately defined.
+
+Fingerprint validation checks stored syntax only, not a cryptographic signature
+or a reconstructed canonical request. Stored audit continuity is not proof against
+privileged SQL alteration or proof of historical absence of usage. Fresh usage
+checks still cover each proposed move's CURRENT before/after ranges, with the
+same R4F3 session/interval/camera/attendance safeguards. Do not scan all previous
+promised free dates for present-day usage: legitimate paid study may now occupy
+them after an earlier valid move. Original dates may be past today when the full
+chain proves they were moved before starting. Current/used credits remain fixed;
+challenge, unknown-purpose, malformed snapshot, overlap and gap rules are unchanged.
+
+`MembershipPaidFirstPreviewService.evaluateInTransaction(tx, userId, input,
+referenceTime)` exposes the shared read-only evaluation to internal callers. It
+revalidates and snapshots input primitives/reference time before awaiting, and
+uses only the supplied transaction for member/timeline/audit/usage reads. It does
+not start a transaction, set its mode, acquire an activity fence or write anything.
+The HTTP preview wrapper still owns RepeatableRead + first-statement
+SET TRANSACTION READ ONLY and supplies server time. A future save caller must
+authenticate, fence FIRST inside its own SERIALIZABLE transaction, supply fresh
+server time, evaluate there and enforce freshness/atomic persistence itself.
+No writer consumes this method yet. Responses remain advisory PROPOSED/BLOCKED,
+applySupported=false, requiresRevalidation=true and requiresUsageCheck=true, with
+no new endpoint, public audit details, token or save authorization.
+
+Local verification: 42 disposable PostgreSQL scenarios / 594 assertions covered
+one/multiple moves, missing/broken/tied/mismatched audits, protected trigger facts,
+unchanged-original compatibility, paid study on old promised dates, usage blockers,
+SELECT-only access and read-only enforcement. Full member/payment/grant/audit/
+challenge/study fingerprints stayed unchanged for every checked preview/evaluator
+call. The evaluator also passed inside a caller-owned SERIALIZABLE read-only
+transaction with no nesting. Independent inline checks passed 89 cases / 189
+assertions. No new spec files, real member database access or production checks.
+
+No schema/migration, membership-date/cache/audit updates, payment writer/retry,
+provider, frontend, commit or deployment change is part of R4F4A. The existing
+read-only preview consumes these checks now; actual paid-first payment scheduling
+remains disabled and requires its separately approved transactional writer slice.
 
 #### Paid-period original snapshots and adjustment audit foundation
 

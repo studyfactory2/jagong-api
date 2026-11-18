@@ -1,0 +1,203 @@
+import type {
+  MembershipGrant,
+  MembershipGrantReflow,
+  MembershipGrantReflowItem,
+  Payment,
+} from '@prisma/client';
+import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
+
+type TriggerPayment = Pick<
+  Payment,
+  | 'id'
+  | 'userId'
+  | 'kind'
+  | 'status'
+  | 'planMonths'
+  | 'manualRequestId'
+  | 'confirmedById'
+  | 'createdAt'
+  | 'originalPeriodStart'
+  | 'originalPeriodEnd'
+  | 'originalPeriodCapturedAt'
+  | 'reviewRequiredAt'
+  | 'refundedAt'
+  | 'refundedById'
+  | 'refundAmount'
+  | 'refundCharge'
+  | 'refundUsedDays'
+  | 'refundExternalReference'
+  | 'refundEvidence'
+  | 'refundMemo'
+> & { studyChallenges: ReadonlyArray<{ id: string }> };
+
+export type GrantReflowEvidenceItem = MembershipGrantReflowItem & {
+  reflow: MembershipGrantReflow & { triggerPayment: TriggerPayment };
+};
+
+type GrantSubject = Pick<
+  MembershipGrant,
+  | 'id'
+  | 'type'
+  | 'purpose'
+  | 'days'
+  | 'periodStart'
+  | 'periodEnd'
+  | 'originalPeriodStart'
+  | 'originalPeriodEnd'
+  | 'originalPeriodCapturedAt'
+  | 'createdAt'
+  | 'cancelledAt'
+  | 'sourceChallengeId'
+> & {
+  userId?: string;
+  eligibilityChallengeId: string | null;
+  reflowItems?: ReadonlyArray<GrantReflowEvidenceItem>;
+};
+
+const DAY_MS = 86_400_000;
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const nonblank = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+const instant = (value: unknown): value is Date =>
+  value instanceof Date && Number.isFinite(value.getTime());
+const day = (value: unknown): value is Date =>
+  instant(value) &&
+  seoulDateOnly(value).getUTCFullYear() >= 100 &&
+  seoulDateOnly(value).getUTCFullYear() <= 9999 &&
+  startOfSeoulDay(value).getTime() === value.getTime();
+
+function period(start: unknown, end: unknown, days?: number): boolean {
+  return (
+    day(start) &&
+    day(end) &&
+    end > start &&
+    (days === undefined || end.getTime() - start.getTime() === days * DAY_MS)
+  );
+}
+
+export function hasValidGrantReflowEvidence(
+  grant: GrantSubject,
+  referenceAt: Date,
+): boolean {
+  if (
+    !instant(referenceAt) ||
+    grant.type !== 'TRIAL' ||
+    grant.purpose !== 'PROMOTIONAL' ||
+    grant.cancelledAt !== null ||
+    grant.sourceChallengeId !== null ||
+    grant.eligibilityChallengeId !== null ||
+    !Number.isSafeInteger(grant.days) ||
+    grant.days <= 0 ||
+    !period(grant.periodStart, grant.periodEnd, grant.days) ||
+    grant.periodStart <= referenceAt ||
+    !period(grant.originalPeriodStart, grant.originalPeriodEnd, grant.days) ||
+    !instant(grant.originalPeriodCapturedAt) ||
+    grant.originalPeriodCapturedAt > referenceAt ||
+    !instant(grant.createdAt) ||
+    grant.createdAt > referenceAt
+  ) {
+    return false;
+  }
+  const items = grant.reflowItems === undefined ? [] : grant.reflowItems;
+  if (!Array.isArray(items)) return false;
+  if (!items.length) {
+    return (
+      grant.originalPeriodStart.getTime() === grant.periodStart.getTime() &&
+      grant.originalPeriodEnd.getTime() === grant.periodEnd.getTime()
+    );
+  }
+  if (!nonblank(grant.userId) || !nonblank(grant.id)) return false;
+  // Validate timestamps before sorting. IDs never resolve ambiguous time ties.
+  if (items.some((item) => !item?.reflow || !instant(item.reflow.occurredAt)))
+    return false;
+  const ordered = [...items].sort(
+    (a, b) => a.reflow.occurredAt.getTime() - b.reflow.occurredAt.getTime(),
+  );
+  const itemIds = new Set<string>();
+  const reflowIds = new Set<string>();
+  const requestIds = new Set<string>();
+  const triggerIds = new Set<string>();
+  let expectedStart = grant.originalPeriodStart;
+  let expectedEnd = grant.originalPeriodEnd;
+  let previousAt: Date | null = null;
+  for (const item of ordered) {
+    const header = item.reflow;
+    const payment = header.triggerPayment;
+    if (
+      !nonblank(item.id) ||
+      !nonblank(header.id) ||
+      itemIds.has(item.id) ||
+      reflowIds.has(header.id) ||
+      item.grantId !== grant.id ||
+      item.reflowId !== header.id ||
+      header.userId !== grant.userId ||
+      header.policyVersion !== 1 ||
+      header.source !== 'MANUAL_PAYMENT' ||
+      header.actorRole !== 'ADMIN' ||
+      !nonblank(header.actorUserId) ||
+      !nonblank(header.reason) ||
+      header.reason.length > 500 ||
+      typeof header.requestId !== 'string' ||
+      !uuidV4.test(header.requestId) ||
+      requestIds.has(header.requestId.toLowerCase()) ||
+      typeof header.requestFingerprint !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(header.requestFingerprint) ||
+      header.occurredAt > referenceAt ||
+      header.occurredAt < grant.createdAt ||
+      header.occurredAt < grant.originalPeriodCapturedAt ||
+      (previousAt !== null && header.occurredAt <= previousAt) ||
+      !period(item.beforeStartAt, item.beforeEndAtExclusive, grant.days) ||
+      !period(item.afterStartAt, item.afterEndAtExclusive, grant.days) ||
+      item.beforeStartAt.getTime() !== expectedStart.getTime() ||
+      item.beforeEndAtExclusive.getTime() !== expectedEnd.getTime() ||
+      // Every recorded move must have delayed a strictly unstarted credit.
+      item.beforeStartAt <= header.occurredAt ||
+      item.afterStartAt <= item.beforeStartAt ||
+      !payment ||
+      !nonblank(payment.id) ||
+      triggerIds.has(payment.id) ||
+      header.triggerPaymentId !== payment.id ||
+      payment.userId !== grant.userId ||
+      payment.kind !== 'MEMBERSHIP' ||
+      payment.status !== 'PAID' ||
+      ![1, 2, 3].includes(payment.planMonths) ||
+      typeof payment.manualRequestId !== 'string' ||
+      payment.manualRequestId.toLowerCase() !==
+        header.requestId.toLowerCase() ||
+      payment.confirmedById !== header.actorUserId ||
+      !instant(payment.createdAt) ||
+      payment.createdAt > header.occurredAt ||
+      !instant(payment.originalPeriodCapturedAt) ||
+      payment.originalPeriodCapturedAt > header.occurredAt ||
+      !period(payment.originalPeriodStart, payment.originalPeriodEnd) ||
+      item.afterStartAt < payment.originalPeriodEnd ||
+      !Array.isArray(payment.studyChallenges) ||
+      payment.studyChallenges.length !== 0 ||
+      [
+        payment.reviewRequiredAt,
+        payment.refundedAt,
+        payment.refundedById,
+        payment.refundAmount,
+        payment.refundCharge,
+        payment.refundUsedDays,
+        payment.refundExternalReference,
+        payment.refundEvidence,
+        payment.refundMemo,
+      ].some((value) => value !== null)
+    ) {
+      return false;
+    }
+    itemIds.add(item.id);
+    reflowIds.add(header.id);
+    requestIds.add(header.requestId.toLowerCase());
+    triggerIds.add(payment.id);
+    previousAt = header.occurredAt;
+    expectedStart = item.afterStartAt;
+    expectedEnd = item.afterEndAtExclusive;
+  }
+  return (
+    expectedStart.getTime() === grant.periodStart.getTime() &&
+    expectedEnd.getTime() === grant.periodEnd.getTime()
+  );
+}

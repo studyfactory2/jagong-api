@@ -5,6 +5,8 @@ import {
   PaymentStatus,
 } from '@prisma/client';
 import type { MembershipTimelinePeriod } from '../../../libs/dto/membership/membership-timeline.response';
+import { hasValidGrantReflowEvidence } from './membership-grant-reflow-evidence';
+import type { GrantReflowEvidenceItem } from './membership-grant-reflow-evidence';
 import {
   addSeoulDays,
   addSeoulMonths,
@@ -30,6 +32,8 @@ export type PaidFirstPayment = {
 
 export type PaidFirstGrant = {
   id: string;
+  userId?: string;
+  reflowItems?: ReadonlyArray<GrantReflowEvidenceItem>;
   type: MembershipGrantType;
   purpose: MembershipGrantPurpose;
   days: number;
@@ -351,13 +355,10 @@ export function planPaidFirstMembership(input: {
       );
       continue;
     }
-    if (
-      original.start.getTime() !== period.start.getTime() ||
-      original.end.getTime() !== period.end.getTime()
-    ) {
+    if (!hasValidGrantReflowEvidence(grant, input.referenceAt)) {
       block(
         'GRANT_AUDIT_REVIEW_REQUIRED',
-        '이미 이동된 무료 이용권은 변경 기록 확인이 필요합니다.',
+        '무료 이용권의 원래 기간부터 현재까지 변경 기록을 확인할 수 없습니다.',
         source,
       );
       continue;
