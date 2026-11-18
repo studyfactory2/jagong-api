@@ -1,5 +1,6 @@
 import type {
   MemberStatus,
+  MembershipGrantPurpose,
   MembershipGrantType,
   PaymentStatus,
   StudyChallengeStatus,
@@ -61,6 +62,8 @@ export type MembershipTimelineGrant = MembershipTimelineEntryBase & {
   sourceType: 'GRANT';
   grant: {
     type: MembershipGrantType;
+    // Provenance only: not evidence of unused time or permission to move dates.
+    purpose: MembershipGrantPurpose;
     days: number;
     cancelledAt: string | null;
     grantedById: string | null;

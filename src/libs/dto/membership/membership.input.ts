@@ -14,7 +14,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { PaymentStatus } from '@prisma/client';
+import { MembershipGrantPurpose, PaymentStatus } from '@prisma/client';
 import { PaginationQuery } from '../common/pagination';
 
 class PaymentPriceConfirmationInput {
@@ -209,6 +209,17 @@ export class GrantFreeTrialInput {
   @IsString()
   @IsUUID()
   userId: string;
+
+  // Omission is legacy/unclassified, never an implicit promotional opt-in.
+  @ValidateIf((_, value) => value !== undefined)
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
+  @IsEnum(MembershipGrantPurpose, {
+    message: '무료 이용권 구분은 UNCLASSIFIED 또는 PROMOTIONAL이어야 합니다.',
+  })
+  purpose?: MembershipGrantPurpose;
 
   @IsInt()
   @IsIn([1, 3, 5, 7], { message: '무료 이용일은 1, 3, 5, 7일만 가능합니다.' })

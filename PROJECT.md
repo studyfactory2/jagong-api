@@ -668,7 +668,7 @@ Each entry includes the exact source ID, raw `recordedPeriod`, Seoul-normalized
 its independently stored original dates, with `originalPeriodStatus: CAPTURED`
 and `originalPeriodCapturedAt` when the complete snapshot is valid. Its timestamps
 retain the exact stored values; display dates use Seoul and an inclusive end.
-Legacy payments, grants, and incomplete/invalid snapshots return null originals,
+Legacy payments/grants and incomplete/invalid snapshots return null originals,
 `NOT_CAPTURED`, and a null capture timestamp. Never reconstruct originals from
 effective dates, plan months, creation time, or grant days. Unknown dates are not
 repaired by this GET.
@@ -690,6 +690,82 @@ status is read as stored: this endpoint never invokes challenge reconciliation.
 It never confirms payments, calculates/applies refunds, updates dates, creates
 grants, emits sockets, or signs receipt URLs. Existing payment detail APIs retain
 receipt/refund evidence. Reading the timeline never changes scheduling or access.
+
+#### Promotional free-credit foundation (R4F1)
+
+ADMIN-only `POST /memberships/free-trials` accepts optional `purpose` with exactly
+`UNCLASSIFIED` or `PROMOTIONAL`. Omission preserves old clients and stores
+UNCLASSIFIED; explicit null, other strings, numbers, booleans, arrays and objects
+are rejected before writes, without implicit type conversion. The service also
+validates this field for direct callers. Existing grant-day/date/memo validation,
+authorization, scheduling and access-cache behavior remain unchanged. Clients
+cannot supply original snapshots, grant type, challenge links or audit fields.
+
+Purpose describes the administrator's explicit classification, not permission to
+move a grant. UNCLASSIFIED does not mean unused or promotional. Never infer purpose
+from memo text, date, grantor or lack of study evidence. The additive migration
+leaves all existing grants and old-code inserts UNCLASSIFIED, with null original
+snapshots. No existing effective dates, days, challenge links, cancellation state,
+payment facts, User values or timestamps are rewritten.
+
+For newly created ordinary TRIAL grants only, this service atomically captures
+`originalPeriodStart`, `originalPeriodEnd` (exclusive) and server-time
+`originalPeriodCapturedAt`, including new UNCLASSIFIED grants. These are the actual
+scheduled dates after the existing queue calculation, not merely the requested
+start. No existing grant is edited or backfilled. Challenge writers are unchanged
+and leave new metadata at its conservative defaults. The read-only admin timeline
+adds grant `purpose` and exposes valid captured original periods through the same
+existing original-period fields; legacy/incomplete snapshots remain NOT_CAPTURED.
+This does not add a frontend control or an eligibility/movability indicator.
+
+`MembershipGrantReflow` and `MembershipGrantReflowItem` are empty storage for a later
+paid-first writer. Headers retain member, triggering payment, actor/role (nullable
+for system processing), MANUAL_PAYMENT/PAYMENT_CONFIRMATION source, policy version,
+reason, occurrence time, unique request UUID and request fingerprint. Items retain
+the exact grant and before/after start/exclusive-end dates, unique per operation
+and grant. Restrictive foreign keys preserve referenced history. There is no
+runtime writer, update/delete endpoint, automatic scheduler or backfill for these
+tables in R4F1. They do not weaken the separate paid-period adjustment audit.
+
+Storage constraints alone do not enforce append-only history against privileged
+SQL, matching member ownership, valid periods, unused/promotional status or
+request-fingerprint semantics. The later transactional writer must enforce those
+rules, preserve each credit's days, exclude both challenge types and either source
+or eligibility challenge linkage, fence activity before reads, and atomically
+save movements/audit/payment/cache changes. Existing period preview/apply still
+blocks grant collisions and internal gaps. Current/used and ambiguous historical
+credits must not be silently moved. No paid-first scheduling is enabled yet.
+
+Grant creation retains its existing non-idempotent POST behavior: sending it twice
+can create two grants. The future reflow audit request ID is not grant-creation
+deduplication. Payment request IDs, saved checkout dates, financial/receipt history,
+amount-only payments and their retry contracts are unchanged.
+
+Migration `20261118005147_add_promotional_grant_audit_foundation` was generated
+using `npx prisma migrate dev --name add_promotional_grant_audit_foundation` against
+an isolated disposable local database, followed by explicit `npx prisma generate`.
+Apply the additive migration to the intended environment before running this
+backend; new grant writes and timeline reads require the new columns. Old clients
+may omit purpose, but old backends reject that new input, so deploy backend first.
+Do not drop the added columns/tables during an application rollback, or enable
+future credit movement with old processes still running. Production migration and
+deployment remain outside this local slice.
+
+Local verification: 107 disposable PostgreSQL assertions covered unchanged legacy
+row fingerprints, conservative defaults, strict DTO/direct-call validation, queued
+and standalone grant creation, snapshot/timeline behavior, read-only timeline
+fingerprints, audit uniqueness and restrictive references. Camera reconciliation
+was stubbed; no provider or full authenticated HTTP/browser check is claimed.
+Lint, build, the existing test, formatting, Prisma validation, migration status and
+schema-drift checks passed. The disposable database was stopped after verification.
+
+Authorized local follow-up on 2026-11-18 applied the same generated migration to
+the verified `localhost:5432/jagong_db`, explicitly regenerated Prisma Client and
+confirmed all 55 migrations applied. Before/after read-only fingerprints matched
+for every original User, Payment, MembershipGrant, StudyChallenge, challenge-week
+and lifecycle-event field. Existing grants remained UNCLASSIFIED with null original
+snapshots; the new audit tables were empty. No reset, seed, production access or
+deployment occurred. This is local evidence, not proof of production migration.
 
 #### Paid-period original snapshots and adjustment audit foundation
 

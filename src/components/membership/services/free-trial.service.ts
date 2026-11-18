@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MembershipGrantType } from '@prisma/client';
+import { MembershipGrantPurpose, MembershipGrantType } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { GrantFreeTrialInput } from '../../../libs/dto/membership/membership.input';
@@ -23,6 +23,17 @@ export class FreeTrialService {
   ) {}
 
   public async grantFreeTrial(grantedById: string, input: GrantFreeTrialInput) {
+    // Defend direct service calls too; null must not opt into the legacy default.
+    if (
+      input.purpose !== undefined &&
+      input.purpose !== MembershipGrantPurpose.UNCLASSIFIED &&
+      input.purpose !== MembershipGrantPurpose.PROMOTIONAL
+    ) {
+      throw new BadRequestException(
+        '무료 이용권 구분은 UNCLASSIFIED 또는 PROMOTIONAL이어야 합니다.',
+      );
+    }
+    const purpose = input.purpose ?? MembershipGrantPurpose.UNCLASSIFIED;
     const selectedStart = input.startDate
       ? this.parseDateOnly(input.startDate)
       : startOfSeoulDay();
@@ -57,9 +68,14 @@ export class FreeTrialService {
           data: {
             userId: input.userId,
             type: MembershipGrantType.TRIAL,
+            purpose,
             days: input.days,
             periodStart,
             periodEnd,
+            // Actual scheduled dates, not the requested start or inferred history.
+            originalPeriodStart: periodStart,
+            originalPeriodEnd: periodEnd,
+            originalPeriodCapturedAt: new Date(),
             adminMemo: input.adminMemo ?? null,
             grantedById,
           },

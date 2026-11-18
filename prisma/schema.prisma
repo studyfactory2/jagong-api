@@ -176,6 +176,17 @@ enum MembershipGrantType {
   CHALLENGE_EXTENSION
 }
 
+// Classification only, never sufficient permission to move a grant.
+enum MembershipGrantPurpose {
+  UNCLASSIFIED
+  PROMOTIONAL
+}
+
+enum MembershipGrantReflowSource {
+  MANUAL_PAYMENT
+  PAYMENT_CONFIRMATION
+}
+
 model Branch {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -227,6 +238,8 @@ model User {
   refundsProcessed   Payment[]         @relation("PaymentRefundedBy")
   membershipPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentMember")
   performedMembershipPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentActor")
+  membershipGrantReflows MembershipGrantReflow[] @relation("MembershipGrantReflowMember")
+  performedMembershipGrantReflows MembershipGrantReflow[] @relation("MembershipGrantReflowActor")
   monthlyGoals       MonthlyGoal[]
   weeklyPlans        WeeklyPlan[]
   policyConsents     PolicyConsent[]
@@ -765,6 +778,7 @@ model Payment {
   supersedes      Payment?         @relation("PaymentSupersession")
   targetedPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentTarget")
   periodAdjustmentItems MembershipPeriodAdjustmentItem[] @relation("MembershipPeriodAdjustmentItemPayment")
+  triggeredGrantReflows MembershipGrantReflow[] @relation("MembershipGrantReflowPayment")
 
   @@index([userId])
   @@index([consultationId])
@@ -814,9 +828,15 @@ model MembershipGrant {
   id                String              @id @default(uuid())
   userId            String
   type              MembershipGrantType @default(TRIAL)
+  // Legacy rows and old callers remain unclassified; never infer from memo/dates.
+  purpose           MembershipGrantPurpose @default(UNCLASSIFIED)
   days              Int
   periodStart       DateTime
   periodEnd         DateTime
+  // Captured only on new ordinary grant creation; never backfilled.
+  originalPeriodStart      DateTime?
+  originalPeriodEnd        DateTime? // exclusive, like periodEnd
+  originalPeriodCapturedAt DateTime?
   adminMemo         String?
   grantedById       String?
   sourceChallengeId String?
@@ -828,12 +848,55 @@ model MembershipGrant {
   grantedBy              User?           @relation("MembershipGrantAdmin", fields: [grantedById], references: [id])
   sourceChallenge        StudyChallenge? @relation("StudyChallengeGeneratedGrants", fields: [sourceChallengeId], references: [id], onDelete: Restrict)
   eligibleStudyChallenge StudyChallenge? @relation("StudyChallengeEligibilityGrant")
+  reflowItems            MembershipGrantReflowItem[]
 
   @@unique([sourceChallengeId, type])
   @@index([userId])
   @@index([userId, type, cancelledAt, periodStart, periodEnd])
   @@index([periodStart, periodEnd])
   @@index([cancelledAt])
+}
+
+// Storage only. R4F1 does not create reflows or expose an audit-edit endpoint.
+// The later writer must validate ownership, purpose, usage, source links and
+// request identity inside the same transaction as payment/grant/cache writes.
+model MembershipGrantReflow {
+  id                 String                      @id @default(uuid())
+  userId             String
+  triggerPaymentId   String
+  actorUserId        String? // null for verified system/provider processing
+  actorRole          Role?
+  source             MembershipGrantReflowSource
+  policyVersion      Int
+  reason             String                      @db.VarChar(500)
+  occurredAt         DateTime                    @default(now())
+  requestId          String                      @unique @db.Uuid
+  requestFingerprint String                      @db.VarChar(64)
+
+  member         User    @relation("MembershipGrantReflowMember", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor          User?   @relation("MembershipGrantReflowActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  triggerPayment Payment @relation("MembershipGrantReflowPayment", fields: [triggerPaymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  items          MembershipGrantReflowItem[]
+
+  @@index([userId, occurredAt])
+  @@index([actorUserId, occurredAt])
+  @@index([triggerPaymentId, occurredAt])
+}
+
+model MembershipGrantReflowItem {
+  id                   String   @id @default(uuid())
+  reflowId             String
+  grantId              String
+  beforeStartAt        DateTime
+  beforeEndAtExclusive DateTime
+  afterStartAt         DateTime
+  afterEndAtExclusive  DateTime
+
+  reflow MembershipGrantReflow @relation(fields: [reflowId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  grant  MembershipGrant      @relation(fields: [grantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([reflowId, grantId])
+  @@index([grantId])
 }
 
 model MonthlyGoal {
