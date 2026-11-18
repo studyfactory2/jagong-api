@@ -24,7 +24,10 @@ export type MembershipPaidFirstPreviewResponse = Omit<
     sources: PaidFirstUsageSource[];
   };
   blockers: {
-    code: PaidFirstBlockerCode | 'SERVICE_ALREADY_USED';
+    code:
+      | PaidFirstBlockerCode
+      | 'SERVICE_ALREADY_USED'
+      | 'CONSULTATION_PAYMENT_REVIEW_REQUIRED';
     message: string;
     paymentId?: string;
     grantId?: string;

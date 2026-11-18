@@ -4,12 +4,14 @@ import {
   ForbiddenException,
   GoneException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Payment, PaymentKind, Prisma, Role } from '@prisma/client';
 import { isUUID, maxLength } from 'class-validator';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
+import { fenceMemberActivity } from '../../../database/member-activity-fence';
 import { paginated, pagination } from '../../../libs/dto/common/pagination';
 import {
   GetPaymentsInput,
@@ -18,7 +20,7 @@ import {
   ManualRefundInput,
 } from '../../../libs/dto/membership/membership.input';
 import { PLANS } from '../../../libs/dto/membership/plans';
-import { startOfSeoulDay } from '../../../libs/seoul-time';
+import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { parseMembershipDateOnly } from '../domain/membership-date';
@@ -29,21 +31,31 @@ import {
   normalizePaymentDiscount,
 } from '../domain/membership-pricing';
 import {
-  computePaidMembershipPeriod,
+  rebuildMembershipWindow,
   setMembershipWindow,
 } from '../domain/membership-window';
 import { CamSessionService } from '../../cam-session/cam-session.service';
 import { resolvePaymentReplayPeriod } from '../domain/payment-period-replay';
+import { MembershipPaidFirstPreviewService } from './membership-paid-first-preview.service';
+import { hashMembershipPeriodPreviewValue } from '../domain/membership-period-preview-receipt';
+import {
+  assertPaidFirstWriteFresh,
+  paidFirstWriteConflict,
+  writeManualPaymentGrantReflow,
+} from '../domain/membership-grant-reflow-write';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
 @Injectable()
 export class MembershipAdminService {
+  private readonly logger = new Logger(MembershipAdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly eventsGateway: EventsGateway,
     private readonly camSessions: CamSessionService,
+    private readonly paidFirst: MembershipPaidFirstPreviewService,
   ) {}
 
   public async getPayments(input: GetPaymentsInput) {
@@ -93,7 +105,19 @@ export class MembershipAdminService {
     confirmedById: string,
     input: ManualPaymentInput,
   ) {
-    console.log('record manual payment');
+    // Snapshot primitives before awaits/retries; never rebuild an uncertain request.
+    input = { ...input };
+    if (typeof confirmedById !== 'string' || !isUUID(confirmedById)) {
+      throw new ForbiddenException('관리자 권한을 확인해주세요.');
+    }
+    if (typeof input.requestId !== 'string' || !isUUID(input.requestId, '4')) {
+      throw new BadRequestException('올바른 결제 요청 ID를 입력해주세요.');
+    }
+    if (typeof input.userId !== 'string' || !isUUID(input.userId)) {
+      throw new BadRequestException('올바른 회원 ID를 입력해주세요.');
+    }
+    confirmedById = confirmedById.toLowerCase();
+    input.userId = input.userId.toLowerCase();
     const manualRequestId = input.requestId.trim().toLowerCase();
     const plan = PLANS[input.planMonths];
     if (!plan) {
@@ -122,84 +146,207 @@ export class MembershipAdminService {
       throw new BadRequestException('결제일은 오늘 이후로 입력할 수 없습니다.');
     }
     const adminMemo = this.optionalText(input.adminMemo);
-
-    const payment = await runSerializableTransaction(
-      this.prisma,
+    const expected = {
+      userId: input.userId,
+      planMonths: plan.months,
+      depositorName,
+      paidAt,
+      selectedStart,
+      discountAmount: discount.discountAmount,
+      discountReason: discount.discountReason,
+      extraAmount,
+      adminMemo,
+    };
+    // Exclude mutable receipts, effective dates and current catalog prices. The
+    // saved actor binds the audit without prohibiting another ADMIN's retry.
+    const fingerprint = (actorId: string | null) =>
+      hashMembershipPeriodPreviewValue({
+        policyVersion: 1,
+        source: 'MANUAL_PAYMENT',
+        actorId,
+        manualRequestId,
+        ...expected,
+      });
+    const replay = async (tx: Prisma.TransactionClient) => {
+      const existing = await tx.payment.findUnique({
+        where: { manualRequestId },
+      });
+      if (!existing) return null;
+      if (existing.kind !== PaymentKind.MEMBERSHIP) {
+        throw new ConflictException(
+          '동일한 요청 ID가 다른 종류의 결제에 사용되었습니다.',
+        );
+      }
+      const replayPeriod = await resolvePaymentReplayPeriod(tx, existing);
+      this.assertManualPaymentReplayMatches(
+        existing,
+        expected,
+        replayPeriod.periodStart,
+      );
+      assertPaymentPriceConfirmation(existing.amount, input.expectedAmount);
+      const audit = await tx.membershipGrantReflow.findUnique({
+        where: { requestId: manualRequestId },
+      });
+      if (
+        audit &&
+        (audit.triggerPaymentId !== existing.id ||
+          audit.userId !== existing.userId ||
+          audit.actorUserId !== existing.confirmedById ||
+          audit.actorRole !== Role.ADMIN ||
+          audit.source !== 'MANUAL_PAYMENT' ||
+          audit.policyVersion !== 1 ||
+          audit.requestFingerprint !== fingerprint(existing.confirmedById))
+      )
+        throw paidFirstWriteConflict();
+      return existing;
+    };
+    const assertAdmin = async (tx: Prisma.TransactionClient) => {
+      const actor = await tx.user.findUnique({
+        where: { id: confirmedById },
+        select: { role: true, isActive: true },
+      });
+      if (!actor || actor.role !== Role.ADMIN || !actor.isActive) {
+        throw new ForbiddenException('관리자 권한을 확인해주세요.');
+      }
+    };
+    // A settled request needs no fence, new scheduling checks or database writes.
+    const saved = await this.prisma.$transaction(
       async (tx) => {
-        const existing = await tx.payment.findUnique({
-          where: { manualRequestId },
-        });
-        if (existing) {
-          if (existing.kind !== PaymentKind.MEMBERSHIP) {
-            throw new ConflictException(
-              '동일한 요청 ID가 다른 종류의 결제에 사용되었습니다.',
-            );
-          }
-          const replayPeriod = await resolvePaymentReplayPeriod(tx, existing);
-          this.assertManualPaymentReplayMatches(
-            existing,
-            {
-              userId: input.userId,
-              planMonths: plan.months,
-              depositorName,
-              paidAt,
-              selectedStart,
-              discountAmount: discount.discountAmount,
-              discountReason: discount.discountReason,
-              extraAmount,
-              adminMemo,
-            },
-            replayPeriod.periodStart,
-          );
-          assertPaymentPriceConfirmation(existing.amount, input.expectedAmount);
-          return existing;
-        }
-
-        const pricing = createManualPaymentPricing(plan, input, confirmedById);
-        assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
-        const { periodStart, periodEnd, userStartDate } =
-          await computePaidMembershipPeriod(
-            tx,
-            input.userId,
-            plan.months,
-            selectedStart,
-          );
-        const payment = await tx.payment.create({
-          data: {
-            userId: input.userId,
-            manualRequestId,
-            kind: PaymentKind.MEMBERSHIP,
-            planMonths: plan.months,
-            ...pricing,
-            method: 'TRANSFER',
-            status: 'PAID',
-            depositorName,
-            paidAt,
-            adminMemo,
-            confirmedById,
-            receiptUrl: input.receiptUrl ?? null,
-            periodStart,
-            periodEnd,
-            originalPeriodStart: periodStart,
-            originalPeriodEnd: periodEnd,
-            originalPeriodCapturedAt: new Date(),
-          },
-        });
-
-        await setMembershipWindow(tx, input.userId, userStartDate, periodEnd);
-
-        return payment;
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        await assertAdmin(tx);
+        return await replay(tx);
       },
-      '수동 결제 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
-      ['P2002', 'P2034'],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
 
-    await Promise.all([
-      this.eventsGateway.refreshUserSockets(payment.userId),
+    const payment =
+      saved ??
+      (await runSerializableTransaction(
+        this.prisma,
+        async (tx) => {
+          // FIRST data statement: serialize with study/camera activity and writers.
+          // A blocked attempt rolls this no-value fence back with everything else.
+          await fenceMemberActivity(tx, input.userId);
+          await assertAdmin(tx);
+          const existing = await replay(tx);
+          if (existing) return existing;
+
+          if (
+            typeof input.startDate !== 'string' ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(input.startDate)
+          ) {
+            throw new BadRequestException(
+              '시작일은 YYYY-MM-DD 형식이어야 합니다.',
+            );
+          }
+
+          const pricing = createManualPaymentPricing(
+            plan,
+            input,
+            confirmedById,
+          );
+          assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
+          const proposal = await this.paidFirst.evaluateInTransaction(
+            tx,
+            input.userId,
+            {
+              planMonths: plan.months,
+              startDate: seoulDateOnly(selectedStart)
+                .toISOString()
+                .slice(0, 10),
+            },
+            new Date(),
+          );
+          if (proposal.status === 'BLOCKED') {
+            throw new ConflictException({
+              code: 'MEMBERSHIP_SCHEDULE_BLOCKED',
+              message:
+                proposal.blockers[0]?.message ?? '이용기간을 확인해주세요.',
+              blockers: proposal.blockers,
+            });
+          }
+          const occurredAt = new Date();
+          assertPaidFirstWriteFresh(proposal, occurredAt);
+          if (!proposal.newPaidPeriod || !proposal.accessWindow)
+            throw paidFirstWriteConflict();
+          const periodStart = new Date(proposal.newPaidPeriod.startAt);
+          const periodEnd = new Date(proposal.newPaidPeriod.endAtExclusive);
+          const payment = await tx.payment.create({
+            data: {
+              userId: input.userId,
+              manualRequestId,
+              kind: PaymentKind.MEMBERSHIP,
+              planMonths: plan.months,
+              ...pricing,
+              method: 'TRANSFER',
+              status: 'PAID',
+              depositorName,
+              paidAt,
+              adminMemo,
+              confirmedById,
+              receiptUrl: input.receiptUrl ?? null,
+              periodStart,
+              periodEnd,
+              originalPeriodStart: periodStart,
+              originalPeriodEnd: periodEnd,
+              originalPeriodCapturedAt: occurredAt,
+              createdAt: occurredAt,
+            },
+          });
+
+          await writeManualPaymentGrantReflow(
+            tx,
+            payment,
+            proposal,
+            fingerprint(confirmedById),
+            occurredAt,
+          );
+          const window = await rebuildMembershipWindow(
+            tx,
+            input.userId,
+            occurredAt,
+          );
+          if (
+            !window.startDate ||
+            !window.membershipEnd ||
+            window.startDate.toISOString() !== proposal.accessWindow.startAt ||
+            window.membershipEnd.toISOString() !==
+              proposal.accessWindow.endAtExclusive
+          )
+            throw paidFirstWriteConflict();
+          await setMembershipWindow(
+            tx,
+            input.userId,
+            window.startDate,
+            window.membershipEnd,
+          );
+          const completedAt = new Date();
+          if (completedAt < occurredAt) throw paidFirstWriteConflict();
+          assertPaidFirstWriteFresh(proposal, completedAt);
+
+          return payment;
+        },
+        '수동 결제 처리 중 이용기간이 변경되었습니다. 다시 시도해 주세요.',
+        ['P2002', 'P2034'],
+      ));
+
+    const refreshes = await Promise.allSettled([
+      Promise.resolve().then(() =>
+        this.eventsGateway.refreshUserSockets(payment.userId),
+      ),
       ...(selectedStart > new Date()
-        ? [this.camSessions.reconcileUserPreviewAccess(payment.userId)]
+        ? [
+            Promise.resolve().then(() =>
+              this.camSessions.reconcileUserPreviewAccess(payment.userId),
+            ),
+          ]
         : []),
     ]);
+    if (refreshes.some((refresh) => refresh.status === 'rejected')) {
+      this.logger.warn(
+        `Manual payment saved; access reconciliation needs retry. paymentId=${payment.id}`,
+      );
+    }
     return payment;
   }
 

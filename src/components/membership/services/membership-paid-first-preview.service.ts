@@ -90,7 +90,7 @@ export class MembershipPaidFirstPreviewService {
 
   /**
    * Reads only through the caller's transaction; no nested transaction or fence.
-   * A future writer must fence FIRST in its own SERIALIZABLE transaction, supply
+   * A writer must fence FIRST in its own SERIALIZABLE transaction, supply
    * fresh server time, and revalidate before atomic writes. This advisory result
    * remains applySupported=false, not an apply receipt or concurrency guarantee.
    */
@@ -121,7 +121,7 @@ export class MembershipPaidFirstPreviewService {
       throw new NotFoundException('회원을 찾을 수 없습니다.');
     }
 
-    const [payments, grants] = await Promise.all([
+    const [payments, grants, consultationPayments] = await Promise.all([
       tx.payment.findMany({
         // Full exact-member history, not the paginated financial list.
         where: { userId: memberId },
@@ -203,6 +203,27 @@ export class MembershipPaidFirstPreviewService {
           },
         },
       }),
+      tx.payment.findMany({
+        // Consultation quotes preserve fixed dates and can settle even after
+        // cancellation, replacement or expiry. Preregistration links the
+        // consultation but may leave sibling payments without a userId.
+        where: {
+          kind: 'MEMBERSHIP',
+          consultationId: { not: null },
+          status: { in: ['PENDING', 'SUPERSEDED', 'CANCELLED', 'PAID'] },
+          OR: [
+            { userId: memberId },
+            { consultation: { is: { userId: memberId } } },
+          ],
+        },
+        orderBy: { id: 'asc' },
+        select: {
+          id: true,
+          status: true,
+          userId: true,
+          consultation: { select: { userId: true } },
+        },
+      }),
     ]);
     const plan = planPaidFirstMembership({
       referenceAt,
@@ -236,6 +257,26 @@ export class MembershipPaidFirstPreviewService {
       requested,
       usageCheck: { status: 'NOT_CHECKED', checkedAt: null, sources: [] },
     };
+    const quoteBlockers: MembershipPaidFirstPreviewResponse['blockers'] =
+      consultationPayments
+        .filter(
+          (payment) =>
+            payment.status !== 'PAID' ||
+            payment.userId !== memberId ||
+            (payment.consultation?.userId != null &&
+              payment.consultation.userId !== memberId),
+        )
+        .map((payment) => ({
+          code: 'CONSULTATION_PAYMENT_REVIEW_REQUIRED',
+          message:
+            payment.status === 'PAID'
+              ? '상담 결제의 회원 연결이 일치하지 않아 이용기간을 확인해야 합니다.'
+              : '기존 상담 결제 링크가 이후 승인될 수 있어 결제 및 이용기간을 먼저 확인해야 합니다.',
+          paymentId: payment.id,
+        }));
+    if (quoteBlockers.length) {
+      return this.block(response, [...response.blockers, ...quoteBlockers]);
+    }
     if (plan.status === 'BLOCKED') return response;
 
     const ranges = this.mergeUsageRanges(

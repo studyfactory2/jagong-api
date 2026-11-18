@@ -962,6 +962,57 @@ provider, frontend, commit or deployment change is part of R4F4A. The existing
 read-only preview consumes these checks now; actual paid-first payment scheduling
 remains disabled and requires its separately approved transactional writer slice.
 
+#### R4F4B: ADMIN manual paid-first scheduling
+
+New MEMBERSHIP manual registrations now consume the shared paid-first evaluator
+inside a SERIALIZABLE transaction. Existing ADMIN-only route guards are unchanged;
+the service additionally verifies the active ADMIN actor. STAFF permissions,
+amount-only payments and provider/checkout writers are unchanged.
+
+Saved request IDs are resolved in a read-only transaction before new-schedule
+rules; a racing new transaction fences the member FIRST and checks the ID again.
+Replay uses saved amounts and original/audited periods, not today's catalog or
+effective dates. Historical service starts on saved requests remain replayable;
+new registrations require a date-only start today or later in Seoul. Past payment
+dates remain supported. Replays never reset receipts/status, rebuild access or move
+credits again. New reflow fingerprints additionally bind the normalized business
+request and saved actor; receipt URLs, current prices and effective dates are not
+part of that fingerprint. Legacy requests retain their existing replay comparison.
+
+Blocked proposals throw before creating a payment. The member fence and all
+subsequent work roll back on failure. A successful write atomically creates the
+payment with its original period, compare-and-set moves only eligible unused
+PROMOTIONAL/TRIAL credits, writes one MANUAL_PAYMENT/ADMIN policy-v1 audit header
+with before/after items, then rebuilds access from the persisted timeline. The
+rebuilt window must match the evaluated proposal. Existing paid periods, grant
+originals, challenge benefits and used/history records are never rewritten.
+Fresh-time checks reject clock rollback, Seoul-midnight crossings, credits no
+longer future and audit timestamp ties. Post-commit reconciliation failures are
+logged without turning a committed payment into an apparent registration failure.
+
+The shared read-only evaluator also blocks explicitly associated consultation
+quotes that can still settle on fixed saved dates: PENDING, SUPERSEDED or CANCELLED,
+including expired/replaced links. Association is Payment.userId OR Consultation.userId,
+never a name/phone guess. Inconsistently linked PAID consultation quotes also block;
+ordinary linked PAID rows stay in the normal timeline. This conservative boundary
+does not change provider settlement or guarantee safety for future/unlinked quotes.
+The public preview remains advisory (applySupported=false), not a save token.
+
+Local verification: 58 disposable PostgreSQL scenarios passed with synthetic
+members only. Coverage included ordinary/delayed/renewal payments, two successive
+credit reflows, immutable originals, historical saved retries, catalog and receipt
+changes, cross-kind/changed-payload conflicts, concurrent duplicate/different
+requests, a concurrent study writer, protected/used/overlapping/gapped schedules,
+quote association/status combinations, saved retries after a new unresolved quote,
+ADMIN/STAFF guards (including replay), forced failures after
+payment/grant/audit/cache writes, compare-and-set failure, audit/clock boundary
+rejection and nonfatal post-commit refresh errors. Blocked calls preserved scoped
+record fingerprints; settled replay emitted no INSERT/UPDATE/DELETE statements.
+Build, non-mutating lint, existing tests, Prisma validation and diff checks passed.
+No new test/spec files or normal local/production member database were used.
+
+No schema/migration, frontend, new spec files, production access, commit or deployment.
+
 #### Paid-period original snapshots and adjustment audit foundation
 
 `Payment.periodStart` / `periodEnd` remain the effective service dates. The nullable
