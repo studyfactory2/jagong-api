@@ -1,10 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { PaymentKind, PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
+import { runSerializableTransaction } from '../../../database/serializable-transaction';
+import { fenceMemberActivity } from '../../../database/member-activity-fence';
 import {
   CheckoutInput,
   ConfirmPaymentInput,
@@ -77,6 +80,9 @@ export class MemberMembershipService {
         extraAmount: true,
         status: true,
         receiptUrl: true,
+        reviewRequiredAt: true,
+        periodStart: true,
+        periodEnd: true,
         createdAt: true,
       },
       orderBy: { createdAt: 'desc' },
@@ -93,16 +99,44 @@ export class MemberMembershipService {
     const pricing = createPaymentPricing(plan);
     assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
 
-    const payment = await this.prisma.payment.create({
-      data: {
-        userId,
-        kind: PaymentKind.MEMBERSHIP,
-        planMonths: plan.months,
-        ...pricing,
-        method: 'CARD',
-        status: 'PENDING',
+    const payment = await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        // Coordinate new orders with the capture/review decision. Existing issued
+        // orders may still settle; their received funds must also be reconciled.
+        await fenceMemberActivity(tx, userId);
+        const review = await tx.payment.findFirst({
+          where: {
+            userId,
+            kind: PaymentKind.MEMBERSHIP,
+            status: 'PAID',
+            consultationId: null,
+            manualRequestId: null,
+            reviewRequiredAt: { not: null },
+          },
+          select: { id: true },
+        });
+        if (review) {
+          throw new ConflictException({
+            code: 'MEMBERSHIP_PAYMENT_REVIEW_REQUIRED',
+            paymentId: review.id,
+            message:
+              '이미 확인된 결제의 이용기간을 관리자가 확인 중입니다. 다시 결제하지 말고 관리자에게 문의해주세요.',
+          });
+        }
+        return await tx.payment.create({
+          data: {
+            userId,
+            kind: PaymentKind.MEMBERSHIP,
+            planMonths: plan.months,
+            ...pricing,
+            method: 'CARD',
+            status: 'PENDING',
+          },
+        });
       },
-    });
+      '결제 상태가 변경되었습니다. 결제 내역을 다시 확인해주세요.',
+    );
     assertMembershipPayment(payment);
 
     return {
@@ -137,11 +171,18 @@ export class MemberMembershipService {
       throw new BadRequestException('결제 승인에 실패했습니다.');
     }
 
-    const updated = await this.paymentConfirmation.applyVerifiedMemberPayment(
-      payment,
-      verified,
-      input.pgKey,
-    );
+    // A linked consultation quote keeps its reserved dates even after the
+    // applicant becomes a member. Never reinterpret it as a direct purchase.
+    const updated = payment.consultationId
+      ? await this.paymentConfirmation.applyVerifiedConsultationPayment(
+          payment,
+          verified,
+          input.pgKey,
+        )
+      : await this.paymentConfirmation.applyVerifiedMemberPayment(
+          payment,
+          verified,
+        );
     return await this.memberPaymentResult(updated);
   }
 
@@ -154,6 +195,9 @@ export class MemberMembershipService {
     extraAmount: number | null;
     status: PaymentStatus;
     receiptUrl: string | null;
+    reviewRequiredAt: Date | null;
+    periodStart: Date | null;
+    periodEnd: Date | null;
     createdAt: Date;
   }) {
     let receiptSignedUrl: string | null = null;
@@ -180,6 +224,27 @@ export class MemberMembershipService {
       status: payment.status,
       createdAt: payment.createdAt,
       receiptSignedUrl,
+      reviewRequiredAt: payment.reviewRequiredAt,
+      periodStart: payment.periodStart,
+      periodEnd: payment.periodEnd,
+      servicePeriodStatus:
+        payment.kind === PaymentKind.AMOUNT_ONLY
+          ? 'NOT_APPLICABLE'
+          : payment.status === 'PAID' &&
+              payment.reviewRequiredAt &&
+              !payment.periodStart &&
+              !payment.periodEnd
+            ? 'REVIEW_REQUIRED'
+            : payment.periodStart && payment.periodEnd
+              ? 'ASSIGNED'
+              : 'NOT_ASSIGNED',
+      message:
+        payment.status === 'PAID' &&
+        payment.reviewRequiredAt &&
+        !payment.periodStart &&
+        !payment.periodEnd
+          ? '결제는 확인되었으며 이용기간은 관리자 확인 중입니다. 기존 이용기간은 변경되지 않았습니다. 다시 결제하지 말고 관리자에게 문의해주세요.'
+          : null,
     };
   }
 }

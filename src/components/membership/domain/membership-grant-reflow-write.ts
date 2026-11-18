@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { Payment, Prisma } from '@prisma/client';
 import type { MembershipPaidFirstPreviewResponse } from '../../../libs/dto/membership/membership-paid-first-preview.response';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
+import { paymentConfirmationReflowFingerprint } from './payment-confirmation-reflow-evidence';
 
 export function paidFirstWriteConflict(): ConflictException {
   return new ConflictException({
@@ -55,6 +56,92 @@ export async function writeManualPaymentGrantReflow(
   ) {
     throw paidFirstWriteConflict();
   }
+  await writeGrantReflow(tx, payment, proposal, occurredAt, {
+    actorUserId: payment.confirmedById,
+    actorRole: 'ADMIN',
+    source: 'MANUAL_PAYMENT',
+    reason:
+      '관리자 수동 결제 등록에 따른 미사용 프로모션 무료 이용권 후순위 배치',
+    requestId: payment.manualRequestId,
+    requestFingerprint,
+  });
+}
+
+/** The caller must verify the provider and own the fenced settlement transaction. */
+export async function writePaymentConfirmationGrantReflow(
+  tx: Prisma.TransactionClient,
+  payment: Payment,
+  proposal: MembershipPaidFirstPreviewResponse,
+  occurredAt: Date,
+): Promise<void> {
+  assertPaidFirstWriteFresh(proposal, occurredAt);
+  if (!proposal.grantMovements.length) return;
+  if (
+    payment.userId !== proposal.userId ||
+    payment.manualRequestId !== null ||
+    payment.confirmedById !== null ||
+    payment.consultationId !== null ||
+    typeof payment.pgTxId !== 'string' ||
+    !payment.pgTxId.trim() ||
+    payment.kind !== 'MEMBERSHIP' ||
+    payment.status !== 'PAID' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      payment.id,
+    ) ||
+    payment.planMonths !== proposal.requested.planMonths ||
+    payment.originalPeriodStart?.toISOString() !==
+      proposal.newPaidPeriod?.startAt ||
+    payment.originalPeriodEnd?.toISOString() !==
+      proposal.newPaidPeriod?.endAtExclusive ||
+    payment.originalPeriodCapturedAt?.getTime() !== occurredAt.getTime() ||
+    !Number.isFinite(payment.createdAt.getTime()) ||
+    payment.createdAt > occurredAt ||
+    [
+      payment.reviewRequiredAt,
+      payment.refundedAt,
+      payment.refundedById,
+      payment.refundAmount,
+      payment.refundCharge,
+      payment.refundUsedDays,
+      payment.refundExternalReference,
+      payment.refundEvidence,
+      payment.refundMemo,
+    ].some((value) => value !== null)
+  ) {
+    throw paidFirstWriteConflict();
+  }
+  const challenge = await tx.studyChallenge.findFirst({
+    where: { eligibilityPaymentId: payment.id },
+    select: { id: true },
+  });
+  if (challenge) throw paidFirstWriteConflict();
+  await writeGrantReflow(tx, payment, proposal, occurredAt, {
+    actorUserId: null,
+    actorRole: null,
+    source: 'PAYMENT_CONFIRMATION',
+    reason: '온라인 결제 승인에 따른 미사용 프로모션 무료 이용권 후순위 배치',
+    requestId: payment.id,
+    requestFingerprint: paymentConfirmationReflowFingerprint(payment),
+  });
+}
+
+type ReflowAuditSource = Pick<
+  Prisma.MembershipGrantReflowUncheckedCreateInput,
+  | 'actorUserId'
+  | 'actorRole'
+  | 'source'
+  | 'reason'
+  | 'requestId'
+  | 'requestFingerprint'
+>;
+
+async function writeGrantReflow(
+  tx: Prisma.TransactionClient,
+  payment: Payment,
+  proposal: MembershipPaidFirstPreviewResponse,
+  occurredAt: Date,
+  audit: ReflowAuditSource,
+): Promise<void> {
   for (const move of proposal.grantMovements) {
     const grant = await tx.membershipGrant.findUnique({
       where: { id: move.grantId },
@@ -104,15 +191,9 @@ export async function writeManualPaymentGrantReflow(
     data: {
       userId: payment.userId,
       triggerPaymentId: payment.id,
-      actorUserId: payment.confirmedById,
-      actorRole: 'ADMIN',
-      source: 'MANUAL_PAYMENT',
+      ...audit,
       policyVersion: 1,
-      reason:
-        '관리자 수동 결제 등록에 따른 미사용 프로모션 무료 이용권 후순위 배치',
       occurredAt,
-      requestId: payment.manualRequestId,
-      requestFingerprint,
       items: {
         create: proposal.grantMovements.map((move) => ({
           grantId: move.grantId,

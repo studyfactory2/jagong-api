@@ -1013,6 +1013,93 @@ No new test/spec files or normal local/production member database were used.
 
 No schema/migration, frontend, new spec files, production access, commit or deployment.
 
+#### R4F5A: online member paid-first settlement and financial-only review
+
+Ordinary existing-member online confirmation and its paid webhook now use the
+same paid-first evaluator as manual registration. This is a runtime-connected
+backend slice, not another preview. Only direct MEMBER orders with no consultation
+or manual provenance enter it; linked consultation payments route to their separate
+quoted-date writer even when they also have a userId. Consultation scheduling and
+late-link reconciliation policies themselves are not changed here.
+
+Provider verification remains outside the transaction and uses the saved order
+amount, never today's catalog. The direct writer defensively binds verified order
+ID, amount, PAID status, KRW currency, supported method and provider transaction
+key; a browser fallback key cannot substitute for provider evidence. Pending order
+ownership and financial snapshots are rechecked. Existing promised/original dates,
+inconsistent partial settlement, refund evidence, or conflicting provider keys are
+not silently reinterpreted through the new flow.
+
+The writer resolves a settled payment in a PostgreSQL read-only transaction first.
+New settlement fences member activity FIRST in SERIALIZABLE, rereads the payment,
+evaluates the full timeline and usage, and saves the paid row, immutable original
+period, eligible grant moves, audit and rebuilt access window atomically. Before
+commit it checks the rebuilt window and fresh server time. Ordinary unused,
+explicit PROMOTIONAL/TRIAL credits can move; used, ambiguous, unclassified and
+challenge-linked/protected records retain the existing conservative safeguards.
+The service start preference is the verified payment's Seoul date. A previous-day
+callback, missing/invalid approval timestamp, unsupported legacy plan, or unsafe
+schedule requires review rather than inventing today's payment/service date.
+
+The approved captured-but-unsafe outcome is financial-only: status PAID, verified
+provider key/method/receipt and known paidAt retained, reviewRequiredAt set, and
+effective/original service dates left null. A missing/invalid provider timestamp
+remains an unknown paidAt, not the time the callback happened. Existing User access
+values, grants, study/challenge records and prior payment facts stay unchanged.
+No access rebuild or grant audit runs in this branch. Null dates exclude the row
+from access-window reconstruction and timeline entitlement. Subsequent scheduling
+and period-edit planners fail closed on unresolved review; they do not skip it to
+extend around captured money.
+
+A schedule/freshness/CAS failure rolls the entire scheduling transaction back
+BEFORE a fresh fenced transaction revalidates and records financial-only review.
+Provider/ownership/financial-key failures and infrastructure outages are not
+converted into a successful review receipt. An infrastructure failure may still
+leave the local order PENDING despite provider capture; retry/reconcile the SAME
+payment ID. Never create a replacement payment to recover an uncertain outcome.
+
+Online grant movement audits use source PAYMENT_CONFIRMATION, null system actor
+fields, policyVersion=1 and requestId equal to the payment UUID. Their fingerprint
+binds payment/member/plan/provider-key/original-period/capture-time facts, excluding
+mutable effective dates, receipt URLs, retry time and catalog prices. Online chain
+validation recomputes that fingerprint and requires exact capture/event time and
+no manual/consultation provenance. Existing manual audit identities, validation and
+fingerprints remain unchanged. Checkout creation may predate settlement; createdAt
+is never rewritten. No movements means no grant-reflow audit.
+
+PAID and PAID-review retries return the first saved result without scheduling,
+date/receipt backfill, additional movements or access writes. Public paid-result
+shortcuts remain read-only and make no new provider call; direct-writer retries
+also validate any audit belonging to that payment. Another payment's request-ID
+collision can cause review but is not mistaken for the reviewed payment's audit.
+Member confirmation/history add reviewRequiredAt, periodStart, periodEnd,
+servicePeriodStatus (ASSIGNED / REVIEW_REQUIRED / NOT_ASSIGNED / NOT_APPLICABLE)
+and a Korean review message directing the member not to pay again. Existing fields
+and financial PAID semantics are retained. New checkout creation is fenced and
+blocked with MEMBERSHIP_PAYMENT_REVIEW_REQUIRED while a direct captured review
+is unresolved. Already-issued orders can still settle; their funds must be recorded.
+
+Release gate: this backend-only slice does not provide a review-resolution endpoint
+or frontend workflow. The current frontend success screen still assumes extension,
+and its admin warning is consultation-specific. Add review-aware member success/
+history messaging, appropriate admin review presentation and an approved audited
+resolution flow before release. The existing period editor cannot resolve a paid
+row with no dates. Do not deploy this change by itself or mix old online writers
+with paid-first credit movement. No existing data is backfilled or reclassified.
+
+Local verification used a newly initialized disposable PostgreSQL database and
+synthetic members only. Checks covered normal/renewal payments, successive and
+mixed manual/online reflows, immutable originals, protected/used/ambiguous grants,
+late/missing provider dates, review receipts and checkout blocking, concurrent
+confirmations/manual writes, duplicate provider keys, consultation routing, and
+rollback after payment/grant/audit/cache writes. PAID/review retries emitted no
+mutation SQL. Gateway/storage responses were controlled and webhook signatures
+used the existing test stub; this is not a real-provider or authenticated browser
+verification. Build, non-mutating lint, the existing unit test, Prisma validation,
+formatting and diff checks passed. No new spec or verification script was saved.
+
+No schema/migration, frontend, new spec files, production access, commit or deployment.
+
 #### Paid-period original snapshots and adjustment audit foundation
 
 `Payment.periodStart` / `periodEnd` remain the effective service dates. The nullable

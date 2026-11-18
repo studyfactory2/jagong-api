@@ -5,6 +5,7 @@ import type {
   Payment,
 } from '@prisma/client';
 import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
+import { paymentConfirmationReflowFingerprint } from './payment-confirmation-reflow-evidence';
 
 type TriggerPayment = Pick<
   Payment,
@@ -15,6 +16,8 @@ type TriggerPayment = Pick<
   | 'planMonths'
   | 'manualRequestId'
   | 'confirmedById'
+  | 'consultationId'
+  | 'pgTxId'
   | 'createdAt'
   | 'originalPeriodStart'
   | 'originalPeriodEnd'
@@ -76,6 +79,39 @@ function period(start: unknown, end: unknown, days?: number): boolean {
   );
 }
 
+/** Keep manual provenance separate from verified, actorless online settlement. */
+function hasValidSource(
+  header: MembershipGrantReflow,
+  payment: TriggerPayment,
+): boolean {
+  if (header.source === 'MANUAL_PAYMENT') {
+    return (
+      header.actorRole === 'ADMIN' &&
+      nonblank(header.actorUserId) &&
+      typeof payment.manualRequestId === 'string' &&
+      payment.manualRequestId.toLowerCase() ===
+        header.requestId.toLowerCase() &&
+      payment.confirmedById === header.actorUserId
+    );
+  }
+  if (header.source === 'PAYMENT_CONFIRMATION') {
+    return (
+      header.actorRole === null &&
+      header.actorUserId === null &&
+      payment.manualRequestId === null &&
+      payment.confirmedById === null &&
+      payment.consultationId === null &&
+      nonblank(payment.pgTxId) &&
+      header.requestId.toLowerCase() === payment.id.toLowerCase() &&
+      payment.originalPeriodCapturedAt.getTime() ===
+        header.occurredAt.getTime() &&
+      header.requestFingerprint ===
+        paymentConfirmationReflowFingerprint(payment)
+    );
+  }
+  return false;
+}
+
 export function hasValidGrantReflowEvidence(
   grant: GrantSubject,
   referenceAt: Date,
@@ -133,9 +169,6 @@ export function hasValidGrantReflowEvidence(
       item.reflowId !== header.id ||
       header.userId !== grant.userId ||
       header.policyVersion !== 1 ||
-      header.source !== 'MANUAL_PAYMENT' ||
-      header.actorRole !== 'ADMIN' ||
-      !nonblank(header.actorUserId) ||
       !nonblank(header.reason) ||
       header.reason.length > 500 ||
       typeof header.requestId !== 'string' ||
@@ -162,10 +195,6 @@ export function hasValidGrantReflowEvidence(
       payment.kind !== 'MEMBERSHIP' ||
       payment.status !== 'PAID' ||
       ![1, 2, 3].includes(payment.planMonths) ||
-      typeof payment.manualRequestId !== 'string' ||
-      payment.manualRequestId.toLowerCase() !==
-        header.requestId.toLowerCase() ||
-      payment.confirmedById !== header.actorUserId ||
       !instant(payment.createdAt) ||
       payment.createdAt > header.occurredAt ||
       !instant(payment.originalPeriodCapturedAt) ||
@@ -184,7 +213,8 @@ export function hasValidGrantReflowEvidence(
         payment.refundExternalReference,
         payment.refundEvidence,
         payment.refundMemo,
-      ].some((value) => value !== null)
+      ].some((value) => value !== null) ||
+      !hasValidSource(header, payment)
     ) {
       return false;
     }

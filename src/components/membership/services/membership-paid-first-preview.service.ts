@@ -181,6 +181,8 @@ export class MembershipPaidFirstPreviewService {
                       planMonths: true,
                       manualRequestId: true,
                       confirmedById: true,
+                      consultationId: true,
+                      pgTxId: true,
                       createdAt: true,
                       originalPeriodStart: true,
                       originalPeriodEnd: true,
