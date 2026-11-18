@@ -767,6 +767,64 @@ and lifecycle-event field. Existing grants remained UNCLASSIFIED with null origi
 snapshots; the new audit tables were empty. No reset, seed, production access or
 deployment occurred. This is local evidence, not proof of production migration.
 
+#### Read-only paid-first scheduling planner (R4F2)
+
+`planPaidFirstMembership` in `domain/membership-paid-first.ts` is a pure helper
+with no runtime payment/service/controller consumer yet. It takes an explicit
+reference timestamp, preferred Seoul start date, plan months, payment periods and
+grants. It does not read the clock or database, use cached User dates, calculate
+prices, authorize access, call providers, or write any record. No API endpoint,
+frontend, migration or payment/confirmation/retry behavior changes in this slice.
+
+The result is PROPOSED or BLOCKED, always readOnly=true, applySupported=false,
+requiresRevalidation=true and requiresUsageCheck=true. PROPOSED is not
+READY, a signed receipt, a reservation or permission to save. It returns the new
+paid period, only changed grant before/after periods, the proposed contiguous
+access window and old/new usage-check ranges for each moved credit. A blocker
+removes all partial dates/movements/usage ranges from the response. Results use
+exclusive backend ends and inclusive Seoul display dates. Inputs are not mutated.
+
+Only PAID MEMBERSHIP payments and uncancelled grants form the entitlement input.
+Ended history is untouched. Amount-only and non-paid payments do not extend the
+proposed window. Live malformed boundaries, duplicate sources, overlapping
+existing coverage and review/refund/challenge-linked payments block. Existing
+paid periods always remain fixed. A standalone delayed start is allowed, but a
+backdated preferred start is blocked here; this does not alter legacy manual or
+late-provider-settlement date rules.
+
+Movement candidates must be explicitly PROMOTIONAL/TRIAL, strictly unstarted
+(`periodStart > referenceAt`), unlinked in both challenge directions, and have
+complete valid original snapshots with matching positive calendar-day counts.
+Already changed effective dates block until a later consumer can verify grant
+audit continuity. Today's already-started periods stay fixed even if no study
+seconds were recorded. Unclassified and challenge grants remain fixed; future
+protected grants block rather than choosing a new payment-delay policy silently.
+
+The planner appends the new paid plan after the fixed paid/current chain using the
+existing calendar-month helper. Eligible trailing credits follow deterministically
+by current start, creation timestamp and ID, preserving each credit's exact days.
+It never pulls a future scheduled credit earlier. A credit ahead of or between
+fixed periods blocks rather than moving an existing paid period. A credit wholly
+before the proposed paid start also blocks: it does not delay that purchase and
+must not be moved just to erase an existing gap or earlier promised access. Any surviving
+internal gap blocks because the current cache cannot promote separate future
+windows; a leading wait before a sole future window remains supported.
+
+Before activation, a separately approved writer must read a complete same-member
+timeline under the activity fence, verify originals/audit continuity and usage
+(including camera/session/BREAK/zero-length and positive attendance evidence),
+repeat validation and atomically persist payment/grant/audit/cache changes. It
+must define handling for blocked schedules without losing verified received
+payments, preserve settled retry outcomes, and separately respect saved consultation
+quotes and late payment timestamps. This pure helper enables none of those writes.
+
+Verification uses inline synthetic inputs, not member data or a new spec file:
+186 scenarios / 2,865 assertions covered renewals, standalone delays, multiple
+credits, protected/unknown sources, snapshot/audit blockers, overlaps, gaps,
+pre-start promotions, month ends, leap years, overflow, input immutability and
+deterministic input-order permutations. No provider, database, API or browser
+integration is claimed for this unwired helper.
+
 #### Paid-period original snapshots and adjustment audit foundation
 
 `Payment.periodStart` / `periodEnd` remain the effective service dates. The nullable
