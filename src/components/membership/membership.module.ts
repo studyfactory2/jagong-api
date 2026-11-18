@@ -15,6 +15,7 @@ import { CamSessionModule } from '../cam-session/cam-session.module';
 import { MembershipTimelineService } from './services/membership-timeline.service';
 import { MembershipPeriodPreviewService } from './services/membership-period-preview.service';
 import { MembershipPeriodApplyService } from './services/membership-period-apply.service';
+import { MembershipPaidFirstPreviewService } from './services/membership-paid-first-preview.service';
 
 @Module({
   imports: [AuthModule, RealtimeModule, StorageModule, CamSessionModule],
@@ -25,6 +26,7 @@ import { MembershipPeriodApplyService } from './services/membership-period-apply
     ConsultationCheckoutService,
     MembershipAdminService,
     MembershipTimelineService,
+    MembershipPaidFirstPreviewService,
     MembershipPeriodPreviewService,
     MembershipPeriodApplyService,
     MembershipExpirationService,

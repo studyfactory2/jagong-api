@@ -20,6 +20,8 @@ import { MembershipPeriodPreviewService } from './services/membership-period-pre
 import { MembershipPeriodPreviewInput } from '../../libs/dto/membership/membership-period-preview.input';
 import { MembershipPeriodApplyInput } from '../../libs/dto/membership/membership-period-apply.input';
 import { MembershipPeriodApplyService } from './services/membership-period-apply.service';
+import { MembershipPaidFirstPreviewService } from './services/membership-paid-first-preview.service';
+import { MembershipPaidFirstPreviewInput } from '../../libs/dto/membership/membership-paid-first-preview.input';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
@@ -34,6 +36,7 @@ export class MembershipService {
     private readonly membershipTimeline: MembershipTimelineService,
     private readonly membershipPeriodPreview: MembershipPeriodPreviewService,
     private readonly membershipPeriodApply: MembershipPeriodApplyService,
+    private readonly membershipPaidFirstPreview: MembershipPaidFirstPreviewService,
   ) {}
 
   public async getPlans() {
@@ -113,6 +116,13 @@ export class MembershipService {
 
   public async getMemberTimeline(userId: string) {
     return await this.membershipTimeline.getMemberTimeline(userId);
+  }
+
+  public async previewPaidFirst(
+    userId: string,
+    input: MembershipPaidFirstPreviewInput,
+  ) {
+    return await this.membershipPaidFirstPreview.preview(userId, input);
   }
 
   public async previewPeriod(

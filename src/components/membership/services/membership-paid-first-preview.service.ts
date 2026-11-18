@@ -1,0 +1,331 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AttendanceStatus, Prisma, Role } from '@prisma/client';
+import { PrismaService } from '../../../database/prisma.service';
+import { MembershipPaidFirstPreviewInput } from '../../../libs/dto/membership/membership-paid-first-preview.input';
+import type {
+  MembershipPaidFirstPreviewResponse,
+  PaidFirstUsageSource,
+} from '../../../libs/dto/membership/membership-paid-first-preview.response';
+import { parseSeoulDateOnly, seoulDateOnly } from '../../../libs/seoul-time';
+import { planPaidFirstMembership } from '../domain/membership-paid-first';
+
+type UsageRange = { start: Date; end: Date };
+
+@Injectable()
+export class MembershipPaidFirstPreviewService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  public async preview(
+    userId: string,
+    input: MembershipPaidFirstPreviewInput,
+  ): Promise<MembershipPaidFirstPreviewResponse> {
+    if (
+      typeof userId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        userId,
+      )
+    ) {
+      throw new BadRequestException('회원 ID 형식이 올바르지 않습니다.');
+    }
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      Object.keys(input).some(
+        (key) => key !== 'planMonths' && key !== 'startDate',
+      ) ||
+      !Number.isInteger(input.planMonths) ||
+      ![1, 2, 3].includes(input.planMonths)
+    ) {
+      throw new BadRequestException('이용권 개월 수와 시작일을 확인해주세요.');
+    }
+    const preferredStart =
+      typeof input.startDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(input.startDate)
+        ? parseSeoulDateOnly(input.startDate)
+        : null;
+    if (!preferredStart) {
+      throw new BadRequestException(
+        '시작일은 올바른 YYYY-MM-DD 날짜여야 합니다.',
+      );
+    }
+    const memberId = userId.toLowerCase();
+    // Snapshot request primitives before awaiting; no client-provided timeline,
+    // reference clock, cached access dates, pricing or save token is accepted.
+    const requested = {
+      planMonths: input.planMonths,
+      startDate: input.startDate,
+    };
+
+    return await this.prisma.$transaction(
+      async (tx) => {
+        // This must be the first statement. The activity fence is a WRITE and
+        // deliberately cannot be used by this advisory read-only endpoint.
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        const referenceAt = new Date();
+        const member = await tx.user.findUnique({
+          where: { id: memberId },
+          select: { role: true },
+        });
+        if (!member || member.role !== Role.MEMBER) {
+          throw new NotFoundException('회원을 찾을 수 없습니다.');
+        }
+
+        const [payments, grants] = await Promise.all([
+          tx.payment.findMany({
+            // Full exact-member history, not the paginated financial list.
+            where: { userId: memberId },
+            orderBy: { id: 'asc' },
+            select: {
+              id: true,
+              kind: true,
+              status: true,
+              periodStart: true,
+              periodEnd: true,
+              createdAt: true,
+              reviewRequiredAt: true,
+              refundedAt: true,
+              refundedById: true,
+              refundAmount: true,
+              refundCharge: true,
+              refundUsedDays: true,
+              refundExternalReference: true,
+              refundEvidence: true,
+              refundMemo: true,
+              // Any linked challenge protects the payment, even an inconsistent
+              // legacy cross-member link. Never silently filter that link away.
+              studyChallenges: { select: { id: true } },
+            },
+          }),
+          tx.membershipGrant.findMany({
+            where: { userId: memberId },
+            orderBy: { id: 'asc' },
+            select: {
+              id: true,
+              type: true,
+              purpose: true,
+              days: true,
+              periodStart: true,
+              periodEnd: true,
+              originalPeriodStart: true,
+              originalPeriodEnd: true,
+              originalPeriodCapturedAt: true,
+              createdAt: true,
+              cancelledAt: true,
+              sourceChallengeId: true,
+              eligibleStudyChallenge: { select: { id: true } },
+              _count: { select: { reflowItems: true } },
+            },
+          }),
+        ]);
+        const plan = planPaidFirstMembership({
+          referenceAt,
+          preferredStart,
+          planMonths: requested.planMonths,
+          payments: payments.map((payment) => ({
+            ...payment,
+            challengeLinked: payment.studyChallenges.length > 0,
+            reviewRequired: payment.reviewRequiredAt !== null,
+            hasRefundRecord: [
+              payment.refundedAt,
+              payment.refundedById,
+              payment.refundAmount,
+              payment.refundCharge,
+              payment.refundUsedDays,
+              payment.refundExternalReference,
+              payment.refundEvidence,
+              payment.refundMemo,
+            ].some((value) => value !== null),
+          })),
+          grants: grants.map((grant) => ({
+            ...grant,
+            eligibilityChallengeId: grant.eligibleStudyChallenge?.id ?? null,
+          })),
+        });
+        const response: MembershipPaidFirstPreviewResponse = {
+          ...plan,
+          userId: memberId,
+          generatedAt: referenceAt.toISOString(),
+          timeZone: 'Asia/Seoul',
+          requested,
+          usageCheck: { status: 'NOT_CHECKED', checkedAt: null, sources: [] },
+        };
+        if (plan.status === 'BLOCKED') return response;
+
+        // R4F3 cannot attest audit continuity, even if a previous reflow later
+        // restored the original dates. Keep such future credits review-only.
+        const audited = grants.filter(
+          (grant) =>
+            grant.cancelledAt === null &&
+            grant.type === 'TRIAL' &&
+            grant.purpose === 'PROMOTIONAL' &&
+            grant.periodStart > referenceAt &&
+            grant._count.reflowItems > 0,
+        );
+        if (audited.length) {
+          return this.block(
+            response,
+            audited.map((grant) => ({
+              code: 'GRANT_AUDIT_REVIEW_REQUIRED',
+              message: '변경 기록이 있는 무료 이용권은 별도 확인이 필요합니다.',
+              grantId: grant.id,
+            })),
+          );
+        }
+
+        const ranges = this.mergeUsageRanges(
+          plan.requiredUsageRanges.map((range) => ({
+            start: new Date(range.startAt),
+            end: new Date(range.endAtExclusive),
+          })),
+        );
+        if (!ranges.length) {
+          response.usageCheck.status = 'NOT_REQUIRED';
+          return response;
+        }
+        const sources = await this.findUsageSources(
+          tx,
+          memberId,
+          ranges,
+          referenceAt,
+        );
+        response.usageCheck = {
+          status: sources.length ? 'FOUND' : 'CLEAR',
+          checkedAt: referenceAt.toISOString(),
+          sources,
+        };
+        return sources.length
+          ? this.block(response, [
+              {
+                code: 'SERVICE_ALREADY_USED',
+                message:
+                  '이동 전후 무료 이용기간에 작업장 이용 또는 출석 기록이 있어 별도 확인이 필요합니다.',
+              },
+            ])
+          : response;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  private block(
+    response: MembershipPaidFirstPreviewResponse,
+    blockers: MembershipPaidFirstPreviewResponse['blockers'],
+  ): MembershipPaidFirstPreviewResponse {
+    return {
+      ...response,
+      status: 'BLOCKED',
+      newPaidPeriod: null,
+      grantMovements: [],
+      accessWindow: null,
+      requiredUsageRanges: [],
+      blockers,
+    };
+  }
+
+  private mergeUsageRanges(ranges: UsageRange[]): UsageRange[] {
+    const merged: UsageRange[] = [];
+    for (const current of [...ranges].sort(
+      (left, right) => left.start.getTime() - right.start.getTime(),
+    )) {
+      const previous = merged.at(-1);
+      if (!previous || current.start > previous.end) {
+        merged.push({ ...current });
+      } else if (current.end > previous.end) {
+        previous.end = current.end;
+      }
+    }
+    return merged;
+  }
+
+  private async findUsageSources(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    ranges: UsageRange[],
+    referenceAt: Date,
+  ): Promise<PaidFirstUsageSource[]> {
+    const temporalRanges = ranges.map(({ start, end }) => ({
+      OR: [
+        // BREAK, zero-length/corrected rows and anomalous future evidence count.
+        { startedAt: { gte: start, lt: end } },
+        {
+          startedAt: { lt: start },
+          OR: [
+            { endedAt: { gt: start } },
+            // An open old session is not evidence of use in a future period.
+            ...(start < referenceAt ? [{ endedAt: null }] : []),
+          ],
+        },
+      ],
+    }));
+    const dailyRanges = ranges.map(({ start, end }) => ({
+      date: { gte: seoulDateOnly(start), lt: seoulDateOnly(end) },
+    }));
+    const cameraRanges = ranges.map(({ start, end }, index) => ({
+      OR: [
+        dailyRanges[index],
+        { joinedAt: { gte: start, lt: end } },
+        {
+          joinedAt: { lt: start },
+          OR: [
+            { leftAt: { gt: start } },
+            ...(start < referenceAt ? [{ leftAt: null }] : []),
+          ],
+        },
+      ],
+    }));
+    const evidence = await Promise.all([
+      tx.studySession.findFirst({
+        where: { userId, OR: temporalRanges },
+        select: { id: true },
+      }),
+      tx.studyInterval.findFirst({
+        where: { userId, OR: temporalRanges },
+        select: { id: true },
+      }),
+      tx.camSession.findFirst({
+        where: { userId, OR: cameraRanges },
+        select: { id: true },
+      }),
+      tx.attendance.findFirst({
+        where: {
+          userId,
+          OR: [
+            {
+              AND: [
+                { OR: dailyRanges },
+                {
+                  OR: [
+                    { firstStudyAt: { not: null } },
+                    {
+                      status: {
+                        in: [AttendanceStatus.PRESENT, AttendanceStatus.LATE],
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+            // Also fail closed on an inconsistent attendance date whose actual
+            // first-study timestamp falls inside a moved range.
+            ...ranges.map(({ start, end }) => ({
+              firstStudyAt: { gte: start, lt: end },
+            })),
+          ],
+        },
+        select: { id: true },
+      }),
+    ]);
+    const kinds: PaidFirstUsageSource[] = [
+      'STUDY_SESSION',
+      'STUDY_INTERVAL',
+      'CAM_SESSION',
+      'ATTENDANCE',
+    ];
+    return kinds.filter((_kind, index) => evidence[index] !== null);
+  }
+}

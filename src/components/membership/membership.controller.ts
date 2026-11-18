@@ -18,6 +18,7 @@ import type { Request } from 'express';
 import { MembershipService } from './membership.service';
 import { MembershipPeriodPreviewInput } from '../../libs/dto/membership/membership-period-preview.input';
 import { MembershipPeriodApplyInput } from '../../libs/dto/membership/membership-period-apply.input';
+import { MembershipPaidFirstPreviewInput } from '../../libs/dto/membership/membership-paid-first-preview.input';
 import { FreeTrialService } from './services/free-trial.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -148,6 +149,25 @@ export class MembershipController {
   ) {
     console.log('GET: getMemberTimeline');
     return await this.membershipService.getMemberTimeline(userId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:userId/paid-first-preview')
+  public async previewPaidFirst(
+    @Param(
+      'userId',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('회원 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    userId: string,
+    @Body() input: MembershipPaidFirstPreviewInput,
+  ) {
+    console.log('POST: previewPaidFirst');
+    return await this.membershipService.previewPaidFirst(userId, input);
   }
 
   @Roles(Role.ADMIN)

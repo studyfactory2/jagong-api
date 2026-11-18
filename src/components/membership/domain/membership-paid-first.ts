@@ -137,7 +137,7 @@ const byPeriod = (left: Segment, right: Segment) =>
 /**
  * Pure planning only: no database, clock reads, pricing or payment/retry writes.
  * PROPOSED is not usage-verified and must never be treated as an apply receipt.
- * No production caller is wired in R4F2.
+ * Consumed only by the advisory R4F3 preview, never a payment writer.
  */
 export function planPaidFirstMembership(input: {
   referenceAt: Date;

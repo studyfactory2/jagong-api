@@ -769,8 +769,9 @@ deployment occurred. This is local evidence, not proof of production migration.
 
 #### Read-only paid-first scheduling planner (R4F2)
 
-`planPaidFirstMembership` in `domain/membership-paid-first.ts` is a pure helper
-with no runtime payment/service/controller consumer yet. It takes an explicit
+`planPaidFirstMembership` in `domain/membership-paid-first.ts` is a pure helper.
+R4F2 introduced it without a runtime consumer; R4F3 below adds only a read-only
+preview consumer, not a payment writer. It takes an explicit
 reference timestamp, preferred Seoul start date, plan months, payment periods and
 grants. It does not read the clock or database, use cached User dates, calculate
 prices, authorize access, call providers, or write any record. No API endpoint,
@@ -824,6 +825,68 @@ credits, protected/unknown sources, snapshot/audit blockers, overlaps, gaps,
 pre-start promotions, month ends, leap years, overflow, input immutability and
 deterministic input-order permutations. No provider, database, API or browser
 integration is claimed for this unwired helper.
+
+#### Read-only paid-first eligibility preview (R4F3)
+
+ADMIN-only `POST /api/memberships/members/:userId/paid-first-preview` accepts a
+UUID-v4 MEMBER and exactly `{ planMonths: 1 | 2 | 3, startDate: 'YYYY-MM-DD' }`.
+Plan months must be a raw JSON integer and the date must be real and date-only;
+null, numeric strings, booleans, timestamps and unknown fields are rejected.
+Invalid input returns Korean 400 errors; missing/non-member targets return 404.
+Inactive, blocked and pre-registered members remain inspectable across branches.
+The existing RolesGuard verifies the administrator's live role. STAFF/MEMBER and
+unauthenticated callers cannot access this endpoint.
+
+The service uses one RepeatableRead transaction whose first statement is
+`SET TRANSACTION READ ONLY`. It reads all directly linked payments and grants for
+that exact member without pagination or status/date truncation. It never matches
+unlinked payments by name or phone. Any challenge-source/eligibility linkage is
+protected, even an inconsistent cross-member link. The existing pure planner
+retains current/ended history, unclassified and challenge-credit protections,
+original-snapshot requirements, overlaps/gaps and calendar-month policy. Any
+future promotional credit with a reflow audit remains blocked until audit
+continuity is supported, including one restored to its original dates.
+
+The response extends the planner with `userId`, `generatedAt`, Seoul timezone,
+`requested` and `usageCheck`. Status is PROPOSED or BLOCKED, never READY; every
+response remains `readOnly: true`, `applySupported: false`,
+`requiresRevalidation: true`, `requiresUsageCheck: true`. There is no signed token,
+reservation or apply endpoint. Proposed new paid dates, changed grant before/after
+dates and the contiguous access window have inclusive display ends and explicitly
+exclusive backend ends. No price or financial quote is calculated.
+
+Both BEFORE and AFTER ranges of moved credits are merged for bounded existence
+queries against StudySession, StudyInterval (including BREAK and zero-length
+records), CamSession dates/timestamps, and positive attendance. PRESENT/LATE or a
+non-null firstStudyAt count; ABSENT/EXCUSED alone do not. An inconsistent attendance
+date cannot hide a firstStudyAt inside a moved range. Open past temporal records
+count only through the captured reference time, not indefinitely into future
+credits. Explicit anomalous future evidence still blocks. Raw usage rows, member
+notes, receipt details and financial evidence are not returned.
+
+`usageCheck.status` is NOT_CHECKED for structural/audit blockers, NOT_REQUIRED when
+no credit moves, CLEAR when the snapshot has no matching evidence, or FOUND with
+source categories when evidence exists. CLEAR does not prove complete historical
+recording or authorize saving. `checkedAt` is the captured reference timestamp
+only when usage queries ran. FOUND returns SERVICE_ALREADY_USED and clears all
+partial proposed periods, movements, access windows and usage ranges.
+
+No payment/grant/audit/User updates, cache rebuild, activity fence, challenge or
+attendance reconciliation, socket/provider call, receipt signing, schema/migration
+or frontend change occurs. Existing manual/checkout/confirmation/retry behavior
+is unchanged; paid-first scheduling is still NOT activated. Any future writer
+must re-read and revalidate everything under its own activity fence and atomically
+save payment/grant/audit/cache changes. This preview cannot be used as its receipt.
+
+Local verification: 42 disposable PostgreSQL scenarios / 575 assertions passed,
+including full before/after fingerprints of member/payment/grant/audit/challenge/
+usage rows for every preview, PostgreSQL rejection of a write in a read-only
+transaction, and a successful preview with SELECT-only database privileges.
+An isolated HTTP check added 23 assertions using the real controller/facade/guard,
+global validation settings and that disposable database, with a synthetic auth
+verifier rather than real credentials. Independent inline in-memory checks covered
+82 cases / 875 assertions. No spec files or real member data were used; these are
+local checks, not production or full-application/provider verification.
 
 #### Paid-period original snapshots and adjustment audit foundation
 
