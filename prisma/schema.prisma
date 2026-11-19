@@ -235,6 +235,8 @@ model User {
   performedLeaveCancellations LeaveCancellationOperation[] @relation("LeaveCancellationActor")
   leaveApplications LeaveApplicationOperation[] @relation("LeaveApplicationMember")
   performedLeaveApplications LeaveApplicationOperation[] @relation("LeaveApplicationActor")
+  fixedLeaveApplications FixedLeaveApplicationOperation[] @relation("FixedLeaveApplicationMember")
+  performedFixedLeaveApplications FixedLeaveApplicationOperation[] @relation("FixedLeaveApplicationActor")
   camSessions        CamSession[]
   camWarnings        CamWarning[]      @relation("CamWarningUser")
   sentWarnings       CamWarning[]      @relation("CamWarningAdmin")
@@ -347,9 +349,32 @@ model FixedLeave {
   user       User                  @relation(fields: [userId], references: [id])
   exceptions FixedLeaveException[]
   slotCancellations FixedLeaveSlotCancellation[]
+  applicationOperation FixedLeaveApplicationOperation?
 
   @@index([userId, isActive])
   @@index([branchId, isActive])
+}
+
+// Original creation receipt only. Replaying it never reactivates a cancelled rule.
+// Existing rules are not backfilled; only requests carrying a requestId use this.
+model FixedLeaveApplicationOperation {
+  id                 String   @id @default(uuid())
+  requestId          String   @unique @db.Uuid
+  fixedLeaveId       String   @unique
+  userId             String
+  actorUserId        String
+  actorRole          Role
+  requestFingerprint String   @db.VarChar(64)
+  requested          Json
+  result             Json
+  occurredAt         DateTime @default(now())
+
+  rule FixedLeave @relation(fields: [fixedLeaveId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  member User @relation("FixedLeaveApplicationMember", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("FixedLeaveApplicationActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, occurredAt])
+  @@index([actorUserId, occurredAt])
 }
 
 model FixedLeaveException {

@@ -12,7 +12,9 @@ import {
   MaxLength,
   Min,
   ArrayNotEmpty,
+  ValidateIf,
 } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
 import {
   DayOfWeek,
   LeaveType,
@@ -150,36 +152,65 @@ export class GetMemberLeaveCalendarInput {
 }
 
 export class CreateFixedLeaveInput {
+  @Type(() => Object)
+  @Transform(({ obj, key }) => (obj as Record<string, unknown>)[key], {
+    toClassOnly: true,
+  })
+  @ValidateIf((_obj, value) => value !== undefined)
+  @IsString()
+  @IsUUID('4')
+  requestId?: string;
+
+  // Keyed requests must fingerprint raw intent, not implicitly coerced values.
+  // Preserve the legacy conversion contract for callers that omit the key.
+  @Transform(rawFixedLeaveValue, { toClassOnly: true })
   @IsNotEmpty()
   @IsString()
   @IsUUID()
   userId: string;
 
+  @Transform(rawFixedLeaveValue, { toClassOnly: true })
   @IsEnum(DayOfWeek)
   dayOfWeek: DayOfWeek;
 
+  @Transform(rawFixedLeaveValue, { toClassOnly: true })
   @IsArray()
   @ArrayNotEmpty()
   @IsInt({ each: true })
   @Min(1, { each: true })
   slots: number[];
 
+  @Transform(rawFixedLeaveValue, { toClassOnly: true })
   @IsNotEmpty()
   @IsString()
   @MaxLength(500)
   reason: string;
 
+  @Transform(rawFixedLeaveValue, { toClassOnly: true })
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: '시작일은 YYYY-MM-DD 형식이어야 합니다.',
   })
   startDate?: string;
 
+  @Transform(rawFixedLeaveValue, { toClassOnly: true })
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: '종료일은 YYYY-MM-DD 형식이어야 합니다.',
   })
   endDate?: string;
+}
+
+function rawFixedLeaveValue({
+  obj,
+  key,
+  value,
+}: {
+  obj: Record<string, unknown>;
+  key: string;
+  value: unknown;
+}): unknown {
+  return obj.requestId !== undefined ? obj[key] : value;
 }
 
 export class CreateFixedLeaveExceptionInput {

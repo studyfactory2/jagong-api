@@ -47,6 +47,7 @@ import {
   type LeaveSlotCancellation,
 } from './domain/leave-coverage';
 import type { TimetableWindow } from '../timetable/domain/timetable-window';
+import { FixedLeaveApplicationService } from './services/fixed-leave-application.service';
 
 @Injectable()
 export class LeaveService {
@@ -55,6 +56,7 @@ export class LeaveService {
     private readonly calendarQuery: LeaveCalendarQueryService,
     private readonly events: EventsGateway,
     private readonly verifiedAttendance: VerifiedAttendanceService,
+    private readonly fixedApplication: FixedLeaveApplicationService,
   ) {}
 
   // ════════════ USER ════════════
@@ -281,6 +283,11 @@ export class LeaveService {
     authUser: JwtPayload,
     input: CreateFixedLeaveInput,
   ) {
+    // Only an absent key uses the legacy contract. Null/malformed keys must
+    // never fall through and create an unprotected rule.
+    if (input.requestId !== undefined) {
+      return this.fixedApplication.apply(authUser, input);
+    }
     const user = await this.prisma.user.findUnique({
       where: { id: input.userId },
       select: { id: true, branchId: true },

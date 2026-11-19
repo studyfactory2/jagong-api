@@ -550,6 +550,82 @@ Build, non-mutating lint, existing Jest, Prisma validation, scoped formatting an
 diff checks passed; all 58 migrations were applied with zero drift on the
 disposable target. These checks are not production or browser verification.
 
+#### R5D1: durable repeating-leave creation retries
+
+`POST /api/leaves/fixed` keeps its existing ADMIN/STAFF route and branch scopes.
+It now optionally accepts a UUID-v4 `requestId`. Omit it for the unchanged legacy
+creation/FixedLeave response; a present null, malformed or coerced key is rejected,
+never sent down the legacy path. Keyed requests retain raw field types through
+validation, normalize UUIDs, trim the reason and sort/deduplicate slots before the
+first await. Start/end dates remain the explicitly supplied date-only values
+(omitted/null stays null); retries never move them with the clock. Existing
+recurrence/range/overlap policies are not redesigned in this slice.
+
+Keyed response: `{ operationId, requestId, userId, occurredAt, replayed,
+created: { source: 'FIXED', sourceId, branchId, dayOfWeek, slots, reason,
+startDate, endDate } }`. This is immutable evidence of the original creation,
+NOT the rule's current active status. Refresh the existing rule/calendar readers
+to display its current status. Frontend R5D2 must retain and submit the original
+key/payload and understand this response; current no-key frontend calls remain
+compatible but do not gain duplicate-retry protection from this backend alone.
+
+`FixedLeaveApplicationOperation` has unique request/rule IDs, restrictive links
+to the created rule, target and actor, and the original normalized request,
+fingerprint and saved result. No existing rule is backfilled. The application
+treats receipts as append-only; this is not protection against privileged SQL.
+Saved retries use a read-only transaction, validate the receipt and return the
+same creation result. Reusing a key for a different actor, role, target or payload
+returns 409. Current actor activity/role and current member branch access are
+checked for both save and replay, so a receipt cannot bypass a later transfer
+or deactivation. ADMIN retains all-branch access; STAFF retains same-branch access.
+
+New keyed saves first fence the target in SERIALIZABLE, then create the rule,
+receipt and existing today-only ended automatic attendance effects atomically.
+Unique-key/serialization conflicts use bounded retries; high contention may
+return 409, after which the exact original request can be retried. Replays do not
+reactivate cancelled rules, move cutoffs, rerun attendance or emit another event.
+Seoul-midnight crossings roll back. Best-effort refresh events run only after a
+new commit, and notification failure cannot turn it into an apparent failed save.
+Repeat cancellation, historical readers, manual attendance authority, study and
+membership/payment records are unchanged.
+
+Migration `20261119081402_add_fixed_leave_application_receipts` was generated and
+applied with `npx prisma migrate dev --name add_fixed_leave_application_receipts
+--skip-seed --skip-generate`, followed by explicit `prisma generate`, exclusively
+on disposable loopback PostgreSQL `127.0.0.1:55479/jagong_r5d1`. It adds one empty
+table, indexes and restrictive foreign keys only; all 43 pre-existing disposable
+tables retained matching before/after data checksums. The initial implementation
+did not access or migrate normal local or production databases. Apply the migration to an approved
+target before using the keyed backend contract there; generation alone does not
+migrate that target.
+
+With separate approval on 2026-11-19, the same generated migration was applied
+to normal local `localhost:5432/jagong_db` using `prisma migrate deploy`. The live
+Homebrew PostgreSQL 15.18 server/data directory, all 58 existing migration
+checksums, sole pending migration and exact schema delta were verified first.
+A private, fully read-verified custom backup and matching repeatable-read snapshot
+were saved at `/private/tmp/jagong-local-pre-r5d1.Mw1h8W/jagong_db.dump` (238,204
+bytes, mode 0600). After migration, all 43 existing tables and 2,170 rows retained
+matching data checksums; the new receipt table was empty. Prisma Client was
+regenerated, all 59 migration checksums/status matched, and the schema diff was
+empty. Existing local app connections were left running. No reset, seed, real
+record edits, production access, commit or deployment occurred.
+
+Verification (inline fixtures, no new spec files): 55 service assertions included
+eight concurrent same-key attempts, immutable input snapshots, read-only replay,
+payload/actor/member conflicts, branch transfer/deactivation, cancelled-source
+preservation, atomic rollback, receipt integrity and notification failures. Three
+contending attempts returned bounded 409; exact retries found one saved rule and
+receipt. Another 16 assertions used the real attendance service: today's eligible
+automatic coverage changed, while manual/historical attendance, verified study,
+payment and User membership facts remained intact; replay after timetable change
+and forced midnight rollback passed. An independent 29-request HTTP check used
+the real controller/role guard/validation and Prisma with synthetic authentication,
+attendance and events, covering permissions, strict keys and legacy compatibility.
+Build, non-mutating lint, existing Jest, Prisma validation, formatting and diff
+checks passed; disposable migration status/diff showed 59 applied and zero drift.
+These are synthetic local checks, not production or authenticated browser proof.
+
 ### Consultation — `/api/consultations` ✅ (expanded)
 
 ```
