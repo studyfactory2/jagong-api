@@ -19,6 +19,8 @@ import { MembershipService } from './membership.service';
 import { MembershipPeriodPreviewInput } from '../../libs/dto/membership/membership-period-preview.input';
 import { MembershipPeriodApplyInput } from '../../libs/dto/membership/membership-period-apply.input';
 import { MembershipPaidFirstPreviewInput } from '../../libs/dto/membership/membership-paid-first-preview.input';
+import { MembershipReviewPreviewInput } from '../../libs/dto/membership/membership-review-preview.input';
+import { MembershipReviewApplyInput } from '../../libs/dto/membership/membership-review-apply.input';
 import { FreeTrialService } from './services/free-trial.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -196,6 +198,29 @@ export class MembershipController {
 
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
+  @Post(':id/review-preview')
+  public async previewReview(
+    @AuthUser('userId') adminId: string,
+    @Param(
+      'id',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('결제 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    paymentId: string,
+    @Body() input: MembershipReviewPreviewInput,
+  ) {
+    return await this.membershipService.previewReview(
+      adminId,
+      paymentId,
+      input,
+    );
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
   @Post(':id/period-apply')
   public async applyPeriod(
     @AuthUser('userId') adminId: string,
@@ -212,6 +237,25 @@ export class MembershipController {
   ) {
     console.log('POST: applyPeriod');
     return await this.membershipService.applyPeriod(adminId, paymentId, input);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post(':id/review-apply')
+  public async applyReview(
+    @AuthUser('userId') adminId: string,
+    @Param(
+      'id',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('결제 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    paymentId: string,
+    @Body() input: MembershipReviewApplyInput,
+  ) {
+    return await this.membershipService.applyReview(adminId, paymentId, input);
   }
 
   @Roles(Role.ADMIN)

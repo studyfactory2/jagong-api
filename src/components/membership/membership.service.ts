@@ -22,6 +22,10 @@ import { MembershipPeriodApplyInput } from '../../libs/dto/membership/membership
 import { MembershipPeriodApplyService } from './services/membership-period-apply.service';
 import { MembershipPaidFirstPreviewService } from './services/membership-paid-first-preview.service';
 import { MembershipPaidFirstPreviewInput } from '../../libs/dto/membership/membership-paid-first-preview.input';
+import { MembershipReviewPreviewInput } from '../../libs/dto/membership/membership-review-preview.input';
+import { MembershipReviewPreviewService } from './services/membership-review-preview.service';
+import { MembershipReviewApplyInput } from '../../libs/dto/membership/membership-review-apply.input';
+import { MembershipReviewApplyService } from './services/membership-review-apply.service';
 
 type UploadFile = { buffer: Buffer; mimetype: string; size: number };
 
@@ -37,6 +41,8 @@ export class MembershipService {
     private readonly membershipPeriodPreview: MembershipPeriodPreviewService,
     private readonly membershipPeriodApply: MembershipPeriodApplyService,
     private readonly membershipPaidFirstPreview: MembershipPaidFirstPreviewService,
+    private readonly membershipReviewPreview: MembershipReviewPreviewService,
+    private readonly membershipReviewApply: MembershipReviewApplyService,
   ) {}
 
   public async getPlans() {
@@ -137,12 +143,32 @@ export class MembershipService {
     );
   }
 
+  public async previewReview(
+    adminId: string,
+    paymentId: string,
+    input: MembershipReviewPreviewInput,
+  ) {
+    return await this.membershipReviewPreview.preview(
+      adminId,
+      paymentId,
+      input,
+    );
+  }
+
   public async applyPeriod(
     adminId: string,
     paymentId: string,
     input: MembershipPeriodApplyInput,
   ) {
     return await this.membershipPeriodApply.apply(adminId, paymentId, input);
+  }
+
+  public async applyReview(
+    adminId: string,
+    paymentId: string,
+    input: MembershipReviewApplyInput,
+  ) {
+    return await this.membershipReviewApply.apply(adminId, paymentId, input);
   }
 
   public async recordManualPayment(

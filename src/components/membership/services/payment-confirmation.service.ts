@@ -23,6 +23,11 @@ import { assertMembershipPayment } from '../domain/payment-kind';
 import { MembershipPaidFirstPreviewService } from './membership-paid-first-preview.service';
 import { paymentConfirmationReflowFingerprint } from '../domain/payment-confirmation-reflow-evidence';
 import {
+  hasValidMembershipReviewResolution,
+  hasValidReviewResolutionReflowHeader,
+  hasValidReviewResolutionReflowItems,
+} from '../domain/membership-review-resolution-evidence';
+import {
   assertPaidFirstWriteFresh,
   paidFirstWriteConflict,
   writePaymentConfirmationGrantReflow,
@@ -195,7 +200,10 @@ export class PaymentConfirmationService {
     const readPayment = async (tx: Prisma.TransactionClient) => {
       const current = await tx.payment.findUnique({
         where: { id: payment.id },
-        include: { studyChallenges: { select: { id: true } } },
+        include: {
+          studyChallenges: { select: { id: true } },
+          reviewResolution: true,
+        },
       });
       if (!current || current.userId !== userId) {
         throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
@@ -224,7 +232,39 @@ export class PaymentConfirmationService {
           // A foreign request-ID collision can itself cause financial-only
           // review. It is not this payment's audit or a reason to break replay.
           where: { triggerPaymentId: current.id },
+          include: { items: true },
         });
+        if (current.reviewResolution) {
+          const resolution = current.reviewResolution;
+          const referenceAt = new Date();
+          if (
+            !hasValidMembershipReviewResolution(
+              current,
+              resolution,
+              referenceAt,
+            ) ||
+            current.studyChallenges.length !== 0 ||
+            (resolution.grantMovementCount === 0
+              ? audits.length !== 0
+              : audits.length !== 1 ||
+                !hasValidReviewResolutionReflowHeader(
+                  audits[0],
+                  current,
+                  resolution,
+                  referenceAt,
+                ) ||
+                !hasValidReviewResolutionReflowItems(
+                  audits[0],
+                  audits[0].items,
+                  resolution,
+                ))
+          ) {
+            throw new ConflictException(
+              '저장된 이용기간 배정 기록을 확인해주세요. 다시 결제하지 마세요.',
+            );
+          }
+          return current;
+        }
         if (
           audits.length > 1 ||
           audits.some(

@@ -12,6 +12,11 @@ import type {
 } from '../../../libs/dto/membership/membership-paid-first-preview.response';
 import { parseSeoulDateOnly, seoulDateOnly } from '../../../libs/seoul-time';
 import { planPaidFirstMembership } from '../domain/membership-paid-first';
+import {
+  membershipReviewTargetBlockers,
+  type MembershipReviewTarget,
+} from '../domain/membership-review-target';
+import { membershipReviewPaymentSelect } from '../domain/membership-review-resolution-evidence';
 
 type UsageRange = { start: Date; end: Date };
 
@@ -100,6 +105,43 @@ export class MembershipPaidFirstPreviewService {
     input: MembershipPaidFirstPreviewInput,
     referenceTime: Date,
   ): Promise<MembershipPaidFirstPreviewResponse> {
+    return await this.evaluate(tx, userId, input, referenceTime);
+  }
+
+  /** Only a validated, database-read target from the same caller transaction.
+   * This is NOT a public skip-ID option and is not a save/retry authorization.
+   * Ordinary preview/manual/online callers retain the unfiltered timeline.
+   */
+  public async evaluateReviewInTransaction(
+    tx: Prisma.TransactionClient,
+    target: MembershipReviewTarget,
+    startDate: string,
+    referenceTime: Date,
+    captureSnapshot?: (snapshot: unknown) => void,
+  ): Promise<MembershipPaidFirstPreviewResponse> {
+    if (membershipReviewTargetBlockers(target, referenceTime).length) {
+      throw new BadRequestException(
+        '이용기간 배정 대상 결제를 다시 확인해주세요.',
+      );
+    }
+    return await this.evaluate(
+      tx,
+      target.userId,
+      { planMonths: target.planMonths, startDate },
+      referenceTime,
+      target.id,
+      captureSnapshot,
+    );
+  }
+
+  private async evaluate(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: MembershipPaidFirstPreviewInput,
+    referenceTime: Date,
+    reviewTargetPaymentId?: string,
+    captureSnapshot?: (snapshot: unknown) => void,
+  ): Promise<MembershipPaidFirstPreviewResponse> {
     const { memberId, requested, preferredStart } = this.normalizeInput(
       userId,
       input,
@@ -133,6 +175,7 @@ export class MembershipPaidFirstPreviewService {
           periodStart: true,
           periodEnd: true,
           createdAt: true,
+          updatedAt: true,
           reviewRequiredAt: true,
           refundedAt: true,
           refundedById: true,
@@ -144,7 +187,7 @@ export class MembershipPaidFirstPreviewService {
           refundMemo: true,
           // Any linked challenge protects the payment, even an inconsistent
           // legacy cross-member link. Never silently filter that link away.
-          studyChallenges: { select: { id: true } },
+          studyChallenges: { select: { id: true }, orderBy: { id: 'asc' } },
         },
       }),
       tx.membershipGrant.findMany({
@@ -162,6 +205,7 @@ export class MembershipPaidFirstPreviewService {
           originalPeriodEnd: true,
           originalPeriodCapturedAt: true,
           createdAt: true,
+          updatedAt: true,
           cancelledAt: true,
           sourceChallengeId: true,
           eligibleStudyChallenge: { select: { id: true } },
@@ -172,8 +216,11 @@ export class MembershipPaidFirstPreviewService {
             include: {
               reflow: {
                 include: {
+                  items: { orderBy: { id: 'asc' } },
                   triggerPayment: {
                     select: {
+                      ...membershipReviewPaymentSelect,
+                      reviewResolution: true,
                       id: true,
                       userId: true,
                       kind: true,
@@ -196,7 +243,10 @@ export class MembershipPaidFirstPreviewService {
                       refundExternalReference: true,
                       refundEvidence: true,
                       refundMemo: true,
-                      studyChallenges: { select: { id: true } },
+                      studyChallenges: {
+                        select: { id: true },
+                        orderBy: { id: 'asc' },
+                      },
                     },
                   },
                 },
@@ -227,11 +277,34 @@ export class MembershipPaidFirstPreviewService {
         },
       }),
     ]);
+    // Internal review receipt evidence only. Ordinary callers and their public
+    // response shape are unchanged. No clock-dependent checkedAt is hashed.
+    captureSnapshot?.({ member, payments, grants, consultationPayments });
+    if (reviewTargetPaymentId) {
+      const matches = payments.filter(
+        (payment) => payment.id === reviewTargetPaymentId,
+      );
+      if (
+        matches.length !== 1 ||
+        matches[0].status !== 'PAID' ||
+        matches[0].kind !== 'MEMBERSHIP' ||
+        matches[0].periodStart !== null ||
+        matches[0].periodEnd !== null ||
+        matches[0].reviewRequiredAt === null
+      ) {
+        throw new BadRequestException(
+          '이용기간 배정 대상과 회원의 결제 내역이 일치하지 않습니다.',
+        );
+      }
+    }
+    const timelinePayments = reviewTargetPaymentId
+      ? payments.filter((payment) => payment.id !== reviewTargetPaymentId)
+      : payments;
     const plan = planPaidFirstMembership({
       referenceAt,
       preferredStart,
       planMonths: requested.planMonths,
-      payments: payments.map((payment) => ({
+      payments: timelinePayments.map((payment) => ({
         ...payment,
         challengeLinked: payment.studyChallenges.length > 0,
         reviewRequired: payment.reviewRequiredAt !== null,

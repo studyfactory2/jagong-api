@@ -2,39 +2,26 @@ import type {
   MembershipGrant,
   MembershipGrantReflow,
   MembershipGrantReflowItem,
-  Payment,
+  MembershipReviewResolution,
 } from '@prisma/client';
 import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
 import { paymentConfirmationReflowFingerprint } from './payment-confirmation-reflow-evidence';
+import {
+  hasValidReviewResolutionReflowHeader,
+  hasValidReviewResolutionReflowItems,
+  type MembershipReviewPayment,
+} from './membership-review-resolution-evidence';
 
-type TriggerPayment = Pick<
-  Payment,
-  | 'id'
-  | 'userId'
-  | 'kind'
-  | 'status'
-  | 'planMonths'
-  | 'manualRequestId'
-  | 'confirmedById'
-  | 'consultationId'
-  | 'pgTxId'
-  | 'createdAt'
-  | 'originalPeriodStart'
-  | 'originalPeriodEnd'
-  | 'originalPeriodCapturedAt'
-  | 'reviewRequiredAt'
-  | 'refundedAt'
-  | 'refundedById'
-  | 'refundAmount'
-  | 'refundCharge'
-  | 'refundUsedDays'
-  | 'refundExternalReference'
-  | 'refundEvidence'
-  | 'refundMemo'
-> & { studyChallenges: ReadonlyArray<{ id: string }> };
+type TriggerPayment = MembershipReviewPayment & {
+  studyChallenges: ReadonlyArray<{ id: string }>;
+  reviewResolution?: MembershipReviewResolution | null;
+};
 
 export type GrantReflowEvidenceItem = MembershipGrantReflowItem & {
-  reflow: MembershipGrantReflow & { triggerPayment: TriggerPayment };
+  reflow: MembershipGrantReflow & {
+    triggerPayment: TriggerPayment;
+    items?: ReadonlyArray<MembershipGrantReflowItem>;
+  };
 };
 
 type GrantSubject = Pick<
@@ -81,8 +68,11 @@ function period(start: unknown, end: unknown, days?: number): boolean {
 
 /** Keep manual provenance separate from verified, actorless online settlement. */
 function hasValidSource(
-  header: MembershipGrantReflow,
+  header: MembershipGrantReflow & {
+    items?: ReadonlyArray<MembershipGrantReflowItem>;
+  },
   payment: TriggerPayment,
+  referenceAt: Date,
 ): boolean {
   if (header.source === 'MANUAL_PAYMENT') {
     return (
@@ -107,6 +97,20 @@ function hasValidSource(
         header.occurredAt.getTime() &&
       header.requestFingerprint ===
         paymentConfirmationReflowFingerprint(payment)
+    );
+  }
+  if (header.source === 'ADMIN_REVIEW_RESOLUTION') {
+    const resolution = payment.reviewResolution;
+    return Boolean(
+      resolution &&
+      Array.isArray(header.items) &&
+      hasValidReviewResolutionReflowHeader(
+        header,
+        payment,
+        resolution,
+        referenceAt,
+      ) &&
+      hasValidReviewResolutionReflowItems(header, header.items, resolution),
     );
   }
   return false;
@@ -160,6 +164,18 @@ export function hasValidGrantReflowEvidence(
   for (const item of ordered) {
     const header = item.reflow;
     const payment = header.triggerPayment;
+    // Resolution is the first assignment, not an original automated period.
+    // Later effective edits must not alter this immutable chain anchor.
+    const resolved = header.source === 'ADMIN_REVIEW_RESOLUTION';
+    const anchorStart = resolved
+      ? payment?.reviewResolution?.afterStartAt
+      : payment?.originalPeriodStart;
+    const anchorEnd = resolved
+      ? payment?.reviewResolution?.afterEndAtExclusive
+      : payment?.originalPeriodEnd;
+    const anchorCapturedAt = resolved
+      ? payment?.reviewResolution?.occurredAt
+      : payment?.originalPeriodCapturedAt;
     if (
       !nonblank(item.id) ||
       !nonblank(header.id) ||
@@ -167,6 +183,28 @@ export function hasValidGrantReflowEvidence(
       reflowIds.has(header.id) ||
       item.grantId !== grant.id ||
       item.reflowId !== header.id ||
+      (resolved &&
+        (!Array.isArray(header.items) ||
+          !header.items.some(
+            (entry) =>
+              entry?.id === item.id &&
+              entry.grantId === item.grantId &&
+              entry.reflowId === item.reflowId &&
+              instant(entry.beforeStartAt) &&
+              instant(entry.beforeEndAtExclusive) &&
+              instant(entry.afterStartAt) &&
+              instant(entry.afterEndAtExclusive) &&
+              instant(item.beforeStartAt) &&
+              instant(item.beforeEndAtExclusive) &&
+              instant(item.afterStartAt) &&
+              instant(item.afterEndAtExclusive) &&
+              entry.beforeStartAt.getTime() === item.beforeStartAt.getTime() &&
+              entry.beforeEndAtExclusive.getTime() ===
+                item.beforeEndAtExclusive.getTime() &&
+              entry.afterStartAt.getTime() === item.afterStartAt.getTime() &&
+              entry.afterEndAtExclusive.getTime() ===
+                item.afterEndAtExclusive.getTime(),
+          ))) ||
       header.userId !== grant.userId ||
       header.policyVersion !== 1 ||
       !nonblank(header.reason) ||
@@ -197,10 +235,10 @@ export function hasValidGrantReflowEvidence(
       ![1, 2, 3].includes(payment.planMonths) ||
       !instant(payment.createdAt) ||
       payment.createdAt > header.occurredAt ||
-      !instant(payment.originalPeriodCapturedAt) ||
-      payment.originalPeriodCapturedAt > header.occurredAt ||
-      !period(payment.originalPeriodStart, payment.originalPeriodEnd) ||
-      item.afterStartAt < payment.originalPeriodEnd ||
+      !instant(anchorCapturedAt) ||
+      anchorCapturedAt > header.occurredAt ||
+      !period(anchorStart, anchorEnd) ||
+      item.afterStartAt < anchorEnd ||
       !Array.isArray(payment.studyChallenges) ||
       payment.studyChallenges.length !== 0 ||
       [
@@ -214,7 +252,7 @@ export function hasValidGrantReflowEvidence(
         payment.refundEvidence,
         payment.refundMemo,
       ].some((value) => value !== null) ||
-      !hasValidSource(header, payment)
+      !hasValidSource(header, payment, referenceAt)
     ) {
       return false;
     }

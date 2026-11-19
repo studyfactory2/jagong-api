@@ -16,6 +16,8 @@ import { MembershipTimelineService } from './services/membership-timeline.servic
 import { MembershipPeriodPreviewService } from './services/membership-period-preview.service';
 import { MembershipPeriodApplyService } from './services/membership-period-apply.service';
 import { MembershipPaidFirstPreviewService } from './services/membership-paid-first-preview.service';
+import { MembershipReviewPreviewService } from './services/membership-review-preview.service';
+import { MembershipReviewApplyService } from './services/membership-review-apply.service';
 
 @Module({
   imports: [AuthModule, RealtimeModule, StorageModule, CamSessionModule],
@@ -27,6 +29,8 @@ import { MembershipPaidFirstPreviewService } from './services/membership-paid-fi
     MembershipAdminService,
     MembershipTimelineService,
     MembershipPaidFirstPreviewService,
+    MembershipReviewPreviewService,
+    MembershipReviewApplyService,
     MembershipPeriodPreviewService,
     MembershipPeriodApplyService,
     MembershipExpirationService,

@@ -1100,6 +1100,116 @@ formatting and diff checks passed. No new spec or verification script was saved.
 
 No schema/migration, frontend, new spec files, production access, commit or deployment.
 
+#### R4F5C1: ADMIN-only captured-payment resolution preview
+
+This initial preview-only contract is extended by R4F5C2 below with signed preview
+receipts and a separate audited apply endpoint. Its eligibility and read boundary
+remain; the current outer response advertises apply support only with that backend.
+
+`POST /memberships/:id/review-preview` accepts only `startDate` (a strict Seoul
+date) and a required reason up to 500 characters. It is advisory and read-only:
+`readOnly=true`, `applySupported=false`, `requiresRevalidation=true`; no save token
+or apply endpoint exists in this slice. Duration comes from the saved 1/2/3-month
+plan, never today's price catalog, caller money or the member's access cache.
+
+The route is ADMIN-only; the service rechecks the active administrator. Its first
+transaction statement is `SET TRANSACTION READ ONLY`, using REPEATABLE READ for
+the target, full membership timeline, grant provenance, consultation quotes and
+study/attendance usage checks. No activity fence or provider request runs.
+
+Only a directly linked MEMBER online PAID review with no effective/original
+period fields, supported captured provider evidence, and no refund/challenge/
+adjustment/reflow history is eligible. Partial/legacy/inconsistent records block.
+An unknown paidAt remains null and produces a warning, never a fabricated date.
+The exact validated target alone is excluded from entitlement planning; all other
+held payments remain blockers. Ordinary paid-first preview and writers have no
+skip option and retain their existing behavior. Past starts, unsafe gaps,
+consultation conflicts and used/protected/ambiguous free credits still block.
+
+The response separates unchanged saved payment/current-access facts from the
+proposed paid period, free-credit movements, access window and blockers. A proposal
+does not clear review, grant access, change prices, move dates or create history.
+The next slice needs explicit resolution audit storage and transactional save;
+existing non-null before-date adjustment history must not be fabricated or reused
+as if an earlier service period existed. Frontend integration remains separate.
+
+Verification: build, non-mutating lint, the existing Jest unit test, offline Prisma
+validation, scoped formatting and diff checks passed. 119 stdin-only synthetic
+checks passed across 71 mocked read-only transactions with zero mutation/fence
+calls. They cover ADMIN guards, malformed DTO/direct calls, saved-plan duration,
+date boundaries, frozen inputs, unknown paidAt, target eligibility/history,
+other held payments, consultation conflicts, grants and all four usage sources.
+Six ordinary paid-first scenarios retained byte-for-byte identical responses to
+the pre-change baseline. This verifies service/guard contracts with controlled
+Prisma responses, not a real database, authenticated full-app or provider flow.
+No verification script or new test/spec file was saved.
+
+No schema/migration, frontend, production access, new spec files, commit or deployment.
+
+#### R4F5C2: audited first assignment after captured-payment review
+
+`POST /memberships/:id/review-apply` is ADMIN-only and accepts the original
+`startDate`, reason, `mrp1` preview receipt and UUID request ID. Preview remains
+read-only; a proposed result now includes an actor/member/payment/request/snapshot/
+proposal-bound receipt expiring after five minutes or at Seoul midnight. It is
+domain-separated from ordinary period-edit receipts. Blocked previews have no
+receipt; missing signing configuration fails closed. Apply rereads after the member
+activity fence inside SERIALIZABLE, never trusting the browser's proposed dates.
+
+`MembershipReviewResolution` records who/when/why, the previous review timestamp,
+explicit null-before dates, assigned exclusive-end period, saved plan, immutable
+financial-fact fingerprint, request/receipt identity and grant movement count. It
+is unique by payment and request. Payment originals remain uncaptured/null; money,
+plan, provider approval date/key/method and receipts are not rewritten. The payment's
+effective dates and review flag, resolution audit, permitted unused promotional
+credit movements and rebuilt access cache commit together or roll back together.
+
+Grant movements use a distinct `ADMIN_REVIEW_RESOLUTION` source. Full immutable
+resolution and movement evidence is validated by future paid-first readers and
+saved online-payment retries; later effective period edits do not change the
+resolution anchor. Existing MANUAL_PAYMENT and PAYMENT_CONFIRMATION provenance
+remain separate. Original dates are never backfilled from this manual assignment.
+
+An already-saved identical request is resolved in a read-only transaction before
+fencing or replanning, even after its original receipt expires. Actor, payment,
+request payload and receipt identity must match; different reuse conflicts.
+Historical replay reads only its payment's audits, so an unrelated later UUID
+collision cannot invalidate its receipt. New requests check collisions before
+writing. Access reconciliation occurs after commit and its failure cannot make
+the committed save look unsuccessful. As with ordinary period edits, those
+socket/camera hooks also run on replay and can perform routine access maintenance;
+the saved membership-resolution replay transaction itself does not write or replan.
+STAFF permissions are unchanged.
+
+Migration `20261119021006_add_membership_review_resolution` was generated with
+`prisma migrate dev --name add_membership_review_resolution --skip-seed
+--skip-generate` and first applied to an explicitly approved, fresh disposable local
+PostgreSQL database. It adds the audit table, indexes/relations and reflow enum value;
+it does not rewrite existing payment/member data. Prisma Client was regenerated
+locally, and migration status reported all 56 migrations up to date on that target.
+The normal local development database was subsequently migrated with separate
+approval on 2026-11-19: the loopback PostgreSQL target and all migration checksums
+were verified, a private custom-format backup was created and read back, and
+`prisma migrate deploy` applied the one pending migration without a reset or seed.
+All 2,150 existing rows across 37 tables matched before/after checksums. Prisma Client
+was regenerated; all 56 migrations are current and schema comparison found no drift.
+Production has not been migrated. Apply this additive migration before running the
+schema-dependent backend in any other environment; use compatible readers and
+writers together before producing the new audit source.
+
+Verification: build, non-mutating lint, the existing unit test, Prisma validation,
+formatting and diff checks passed. Isolated receipt/evidence and mocked transaction
+checks passed. Real Prisma/PostgreSQL checks passed 18 cases / 194 assertions for
+atomic saves, same/different-request concurrency, saved read-only retries, stale or
+expired previews, usage blockers and rollback after each write boundary. A separate
+49-assertion compatibility run verified resolution -> manual -> online grant reflows,
+subsequent ordinary period edits and read-only provider replay without changing
+financial facts, grant originals or uncaptured payment originals. Both database runs
+used synthetic fixtures only, with post-commit socket/camera adapters stubbed and
+no provider calls; they are not production, real-provider or authenticated full-app
+verification. No new spec or verification script was saved. No frontend change,
+production access or deployment occurred; existing normal local data was preserved.
+
 #### Paid-period original snapshots and adjustment audit foundation
 
 `Payment.periodStart` / `periodEnd` remain the effective service dates. The nullable

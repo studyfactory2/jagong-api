@@ -1,5 +1,9 @@
 import { ConflictException } from '@nestjs/common';
 import type { Payment, Prisma } from '@prisma/client';
+import {
+  hasValidMembershipReviewResolution,
+  membershipReviewPaymentSelect,
+} from './membership-review-resolution-evidence';
 
 type ReplayPayment = Pick<
   Payment,
@@ -57,6 +61,26 @@ export async function resolvePaymentReplayPeriod(
     return {
       periodStart: payment.originalPeriodStart,
       periodEnd: payment.originalPeriodEnd,
+    };
+  }
+
+  const resolution = await tx.membershipReviewResolution.findUnique({
+    where: { paymentId: payment.id },
+  });
+  if (resolution) {
+    const savedPayment = await tx.payment.findUnique({
+      where: { id: payment.id },
+      select: membershipReviewPaymentSelect,
+    });
+    if (
+      !savedPayment ||
+      savedPayment.userId !== payment.userId ||
+      !hasValidMembershipReviewResolution(savedPayment, resolution, new Date())
+    )
+      unavailable();
+    return {
+      periodStart: resolution.afterStartAt,
+      periodEnd: resolution.afterEndAtExclusive,
     };
   }
 

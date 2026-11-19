@@ -1,8 +1,9 @@
 import { ConflictException } from '@nestjs/common';
-import { Payment, Prisma } from '@prisma/client';
+import { MembershipReviewResolution, Payment, Prisma } from '@prisma/client';
 import type { MembershipPaidFirstPreviewResponse } from '../../../libs/dto/membership/membership-paid-first-preview.response';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { paymentConfirmationReflowFingerprint } from './payment-confirmation-reflow-evidence';
+import { hasValidMembershipReviewResolution } from './membership-review-resolution-evidence';
 
 export function paidFirstWriteConflict(): ConflictException {
   return new ConflictException({
@@ -122,6 +123,38 @@ export async function writePaymentConfirmationGrantReflow(
     reason: '온라인 결제 승인에 따른 미사용 프로모션 무료 이용권 후순위 배치',
     requestId: payment.id,
     requestFingerprint: paymentConfirmationReflowFingerprint(payment),
+  });
+}
+
+/** The caller saves the resolution and period atomically before this writer. */
+export async function writeReviewResolutionGrantReflow(
+  tx: Prisma.TransactionClient,
+  payment: Payment,
+  resolution: MembershipReviewResolution,
+  proposal: MembershipPaidFirstPreviewResponse,
+  occurredAt: Date,
+): Promise<void> {
+  assertPaidFirstWriteFresh(proposal, occurredAt);
+  if (
+    !hasValidMembershipReviewResolution(payment, resolution, occurredAt) ||
+    resolution.occurredAt.getTime() !== occurredAt.getTime() ||
+    resolution.grantMovementCount !== proposal.grantMovements.length ||
+    payment.userId !== proposal.userId ||
+    resolution.afterStartAt.toISOString() !== proposal.newPaidPeriod?.startAt ||
+    resolution.afterEndAtExclusive.toISOString() !==
+      proposal.newPaidPeriod?.endAtExclusive ||
+    payment.periodStart?.getTime() !== resolution.afterStartAt.getTime() ||
+    payment.periodEnd?.getTime() !== resolution.afterEndAtExclusive.getTime()
+  )
+    throw paidFirstWriteConflict();
+  if (!proposal.grantMovements.length) return;
+  await writeGrantReflow(tx, payment, proposal, occurredAt, {
+    actorUserId: resolution.actorUserId,
+    actorRole: 'ADMIN',
+    source: 'ADMIN_REVIEW_RESOLUTION',
+    reason: resolution.reason,
+    requestId: resolution.requestId,
+    requestFingerprint: resolution.requestFingerprint,
   });
 }
 

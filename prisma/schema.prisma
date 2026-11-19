@@ -185,6 +185,7 @@ enum MembershipGrantPurpose {
 enum MembershipGrantReflowSource {
   MANUAL_PAYMENT
   PAYMENT_CONFIRMATION
+  ADMIN_REVIEW_RESOLUTION
 }
 
 model Branch {
@@ -238,6 +239,8 @@ model User {
   refundsProcessed   Payment[]         @relation("PaymentRefundedBy")
   membershipPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentMember")
   performedMembershipPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentActor")
+  membershipReviewResolutions MembershipReviewResolution[] @relation("MembershipReviewResolutionMember")
+  performedMembershipReviewResolutions MembershipReviewResolution[] @relation("MembershipReviewResolutionActor")
   membershipGrantReflows MembershipGrantReflow[] @relation("MembershipGrantReflowMember")
   performedMembershipGrantReflows MembershipGrantReflow[] @relation("MembershipGrantReflowActor")
   monthlyGoals       MonthlyGoal[]
@@ -779,13 +782,45 @@ model Payment {
   targetedPeriodAdjustments MembershipPeriodAdjustment[] @relation("MembershipPeriodAdjustmentTarget")
   periodAdjustmentItems MembershipPeriodAdjustmentItem[] @relation("MembershipPeriodAdjustmentItemPayment")
   triggeredGrantReflows MembershipGrantReflow[] @relation("MembershipGrantReflowPayment")
+  reviewResolution MembershipReviewResolution? @relation("MembershipReviewResolutionPayment")
 
   @@index([userId])
   @@index([consultationId])
   @@index([refundedById])
 }
 
-// Storage foundation only: the controlled preview/apply flow is a later slice.
+// First assignment after a captured payment was held for review. The null-before
+// dates are deliberate; original settlement dates on Payment remain uncaptured.
+model MembershipReviewResolution {
+  id                    String   @id @default(uuid())
+  paymentId             String   @unique
+  userId                String
+  actorUserId           String
+  actorRole             Role
+  reason                String   @db.VarChar(500)
+  occurredAt            DateTime @default(now())
+  requestId             String   @unique @db.Uuid
+  requestFingerprint    String   @db.VarChar(64)
+  previewReceiptHash    String   @db.VarChar(64)
+  paymentFingerprint    String   @db.VarChar(64)
+  planMonths            Int
+  grantMovementCount    Int      @default(0)
+  requestedStartAt      DateTime
+  beforeReviewRequiredAt DateTime
+  beforeStartAt         DateTime?
+  beforeEndAtExclusive  DateTime?
+  afterStartAt          DateTime
+  afterEndAtExclusive   DateTime
+
+  payment Payment @relation("MembershipReviewResolutionPayment", fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  member  User @relation("MembershipReviewResolutionMember", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor   User @relation("MembershipReviewResolutionActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, occurredAt])
+  @@index([actorUserId, occurredAt])
+}
+
+// Controlled edits to already assigned periods retain their separate history.
 model MembershipPeriodAdjustment {
   id                 String   @id @default(uuid())
   userId             String
