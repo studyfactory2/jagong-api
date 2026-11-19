@@ -5,10 +5,15 @@ import { AuthModule } from '../auth/auth.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 import { AttendanceModule } from '../attendance/attendance.module';
 import { LeaveCalendarQueryService } from './services/leave-calendar-query.service';
+import { LeaveCancellationService } from './services/leave-cancellation.service';
 
 @Module({
   imports: [AuthModule, RealtimeModule, AttendanceModule],
   controllers: [LeaveController],
-  providers: [LeaveService, LeaveCalendarQueryService],
+  providers: [
+    LeaveService,
+    LeaveCalendarQueryService,
+    LeaveCancellationService,
+  ],
 })
 export class LeaveModule {}

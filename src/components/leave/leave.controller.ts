@@ -6,6 +6,8 @@ import {
   Param,
   Query,
   UseGuards,
+  ParseUUIDPipe,
+  BadRequestException,
 } from '@nestjs/common';
 import { LeaveService } from './leave.service';
 import { MembershipGuard } from '../auth/guards/membership.guard';
@@ -26,10 +28,18 @@ import {
   LeaveCalendarQuery,
 } from '../../libs/dto/leave/leave.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
+import { LeaveCancellationService } from './services/leave-cancellation.service';
+import {
+  CancelLeaveSlotInput,
+  CancelLeaveDatesInput,
+} from '../../libs/dto/leave/leave-cancellation.input';
 
 @Controller('leaves')
 export class LeaveController {
-  constructor(private readonly leaveService: LeaveService) {}
+  constructor(
+    private readonly leaveService: LeaveService,
+    private readonly cancellationService: LeaveCancellationService,
+  ) {}
 
   // ════════════ USER ════════════
   @UseGuards(MembershipGuard)
@@ -70,6 +80,46 @@ export class LeaveController {
   }
 
   // ════════════ ADMIN / STAFF ════════════
+
+  // New granular actions are ADMIN-only; existing manager routes retain their
+  // established branch scopes and STAFF access below.
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:userId/cancel-slot')
+  public async cancelMemberLeaveSlot(
+    @AuthUser() authUser: JwtPayload,
+    @Param(
+      'userId',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('회원 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    userId: string,
+    @Body() input: CancelLeaveSlotInput,
+  ) {
+    return await this.cancellationService.cancelSlot(userId, input, authUser);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:userId/cancel-dates')
+  public async cancelMemberLeaveDates(
+    @AuthUser() authUser: JwtPayload,
+    @Param(
+      'userId',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('회원 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    userId: string,
+    @Body() input: CancelLeaveDatesInput,
+  ) {
+    return await this.cancellationService.cancelDates(userId, input, authUser);
+  }
 
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)

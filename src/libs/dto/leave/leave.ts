@@ -9,4 +9,7 @@ export class LeaveDto {
   status: LeaveStatus;
   createdAt: Date;
   updatedAt: Date;
+  originalSlots?: number[];
+  effectiveSlots?: number[];
+  cancelledSlots?: number[];
 }

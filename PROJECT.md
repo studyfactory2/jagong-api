@@ -370,6 +370,105 @@ but cannot show this preserved history until the new readers are running.
 This slice does not change one-off/special leave, add per-period cancellation,
 alter fixed-rule creation, or expose new frontend actions.
 
+#### R5A: audited per-period and selected-date leave cancellation
+
+The new ADMIN-only routes are:
+
+- `POST /api/leaves/members/:userId/cancel-slot` with
+  `{ requestId, source: 'LEAVE_REQUEST' | 'FIXED' | 'SPECIAL', sourceId, date, slot }`.
+- `POST /api/leaves/members/:userId/cancel-dates` with
+  `{ requestId, dates: string[] }` (1–42 distinct calendar dates).
+
+Member/source/request IDs are UUID-v4. Dates are real date-only `YYYY-MM-DD`
+values; slots are raw JSON integers referring to actual STUDY timetable IDs,
+not displayed ordinal numbers. Unknown fields and implicit string/boolean
+coercions are rejected. An active ADMIN is rechecked in the transaction. The
+target must be a MEMBER, including inactive/blocked/pre-registered accounts.
+Existing STAFF routes and member ownership/today-or-future cancellation rules
+are unchanged; these new routes do not grant new STAFF/MEMBER permissions.
+
+`LeaveCancellationOperation` stores a unique request ID, actor/member, kind,
+canonical-request fingerprint, requested payload and immutable saved result.
+`LeaveRequestSlotCancellation`, `FixedLeaveSlotCancellation` and
+`SpecialLeaveSlotCancellation` link concrete source/date/slot exclusions to that
+operation. Unique source/date/slot keys prevent duplicate exclusions; restrictive
+foreign keys retain linked evidence. They are application-owned append-only
+records, not protection against privileged SQL modification. No legacy history
+is reconstructed or backfilled.
+
+Partial cancellation preserves original leaveType, reason, slots and rule dates.
+It removes only that source's selected occurrence/slot; overlapping leave still
+applies. Cancelling the last remaining slot, or all leave on selected dates, uses
+the existing whole-occurrence states: normal status CANCELLED, special inactive,
+fixed full-date exception. The fixed rule itself continues on other dates. Whole
+ordinary cancellations from R5A cannot be resurrected through legacy approval,
+even after rejection or timetable changes. Partial normal requests retain their
+original FULL=2/half=1 weekly quota and same-day restriction until wholly cancelled.
+
+Selected-date cancellation snapshots only currently applicable concrete sources,
+never a permanent member/date blacklist. Empty results are saved too. Identical
+saved retries return the original result read-only, before rereading the timetable
+or resolving new leave. Changed actor/member/payload reuse returns 409. A new
+request fences member activity FIRST in SERIALIZABLE; the receipt, exclusions,
+whole-state changes and eligible attendance reconciliation commit together or
+roll back together. Bounded uniqueness/serialization retries reread saved results.
+Only a new changed commit sends best-effort leave:updated events; notification
+failure cannot turn the committed cancellation into an apparent save failure.
+
+Response: `{ operationId, requestId, userId, kind, occurredAt, changed, replayed,
+changes: [{ source, sourceId, date, cancelledSlots, wholeOccurrence }] }`.
+Preserve the entire original request/ID after an uncertain response. A changed
+intent needs a new request ID after the previous outcome has been reconciled.
+
+Calendar/list readers add originalSlots/effectiveSlots/cancelledSlots while keeping
+raw source fields. Unified calendar items and attendance coverage use remaining
+slots. Ordinary originalSlots is the CURRENT timetable expansion of the original
+leaveType, not an invented historical timetable snapshot. MORNING means the first
+two chronological STUDY windows; AFTERNOON means the remainder. Break rows do not
+count. Fixed occurrences honor both whole-date exceptions and slot exclusions.
+Attendance filters exclusions before choosing overlapping coverage, preserving
+SPECIAL → ordinary → FIXED precedence and older valid sources.
+
+R5A reconciles only today's affected ended automatic attendance periods, within
+the existing finalization checkpoint. Admins may cancel past leave without
+recomputing historical attendance. Manual attendance decisions and verified
+study remain authoritative; study/session records, payments, challenge history,
+grants and membership values are not changed by these actions.
+
+Migration `20261119052645_add_leave_slot_cancellations` was generated with
+`npx prisma migrate dev --name add_leave_slot_cancellations --skip-seed --skip-generate`
+on a fresh disposable loopback database, followed by explicit Prisma generation.
+It adds four empty tables, an enum, indexes and foreign keys only. Apply it before
+running the schema-dependent backend in any other environment. The initial R5A
+implementation migrated only the disposable database; production is not migrated.
+
+With separate approval on 2026-11-19, the same generated migration was applied to
+the verified normal local `localhost:5432/jagong_db` using `prisma migrate deploy`.
+The loopback Homebrew PostgreSQL instance, existing migration checksums and exact
+pending schema diff were verified first. A private custom-format backup was made
+from a consistent snapshot and read back before applying. All 2,150 existing rows
+across 38 tables retained matching fingerprints, and the four new tables were
+empty. Prisma Client was regenerated; all 57 migrations are applied with zero
+schema drift. No reset, seed, production access, commit or deployment occurred.
+
+The backend routes/readers are wired; frontend actions remain R5B. Old clients may
+ignore effectiveSlots and still show raw FULL/half-day or special slots, so do not
+enable granular actions until compatible calendar/attendance consumers are ready.
+R5B maps calendar source LEAVE to LEAVE_REQUEST and coverage source FIXED_LEAVE to
+FIXED. Do not roll back to cancellation-unaware readers after recording exclusions.
+No frontend changes, new spec files, production access or deployment in this slice.
+
+Local verification: 42 disposable PostgreSQL cases / 209 assertions passed for
+partial/whole cancellation, overlapping coverage, immutable original fields,
+quota, read-only saved retries, no-op target snapshots, concurrent requests,
+rollback after write boundaries and later batch targets, legacy approval guards,
+fixed cutoffs, manual/study-backed attendance and historical protection. Migration
+fingerprints matched across all 38 pre-existing fixture tables; the four new
+tables started empty. All 57 migrations are applied on the disposable target with
+zero schema drift. Another 65 isolated HTTP cases / 140 assertions exercised the
+real controller, RolesGuard and validation settings with synthetic auth/services.
+These are synthetic local checks, not real-provider or production verification.
+
 ### Consultation — `/api/consultations` ✅ (expanded)
 
 ```

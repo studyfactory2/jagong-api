@@ -1,5 +1,9 @@
 import { DayOfWeek } from '@prisma/client';
 import { leaveDateKey, leaveDayOfWeek } from './leave-date';
+import {
+  leaveSlotCoverage,
+  type LeaveSlotCancellation,
+} from './leave-coverage';
 
 type FixedLeavePeriod = {
   dayOfWeek: DayOfWeek;
@@ -14,6 +18,7 @@ type FixedLeaveCalendarSource = FixedLeavePeriod & {
   slots: number[];
   reason: string;
   exceptions: Array<{ date: Date }>;
+  slotCancellations?: readonly LeaveSlotCancellation[];
 };
 
 type FixedLeaveCalendarItem = {
@@ -24,6 +29,9 @@ type FixedLeaveCalendarItem = {
   status: 'ACTIVE';
   reason: string;
   slots: number[];
+  originalSlots: number[];
+  effectiveSlots: number[];
+  cancelledSlots: number[];
 };
 
 export function fixedLeaveAppliesOn(
@@ -63,6 +71,12 @@ export function expandFixedLeaves(
         fixedLeaveAppliesOn(fixedLeave, occurrence) &&
         !exceptionDates.has(leaveDateKey(occurrence))
       ) {
+        const coverage = leaveSlotCoverage(
+          fixedLeave.slots,
+          fixedLeave.slotCancellations ?? [],
+          occurrence,
+        );
+        if (coverage.effectiveSlots.length === 0) continue;
         items.push({
           source: 'FIXED',
           id: fixedLeave.id,
@@ -70,7 +84,8 @@ export function expandFixedLeaves(
           type: 'FIXED',
           status: 'ACTIVE',
           reason: fixedLeave.reason,
-          slots: fixedLeave.slots,
+          ...coverage,
+          slots: coverage.effectiveSlots,
         });
       }
     }

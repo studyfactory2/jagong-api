@@ -36,6 +36,12 @@ import {
   todayInSeoul,
 } from './domain/leave-date';
 import { LeaveCalendarQueryService } from './services/leave-calendar-query.service';
+import {
+  leaveSlotCoverage,
+  ordinaryLeaveSlots,
+  type LeaveSlotCancellation,
+} from './domain/leave-coverage';
+import type { TimetableWindow } from '../timetable/domain/timetable-window';
 
 @Injectable()
 export class LeaveService {
@@ -115,10 +121,15 @@ export class LeaveService {
   }
 
   public async getMyLeaves(userId: string): Promise<LeaveDto[]> {
-    return await this.prisma.leaveRequest.findMany({
-      where: { userId },
-      orderBy: { date: 'desc' },
-    });
+    const [leaves, timetable] = await this.prisma.$transaction([
+      this.prisma.leaveRequest.findMany({
+        where: { userId },
+        include: { slotCancellations: { select: { date: true, slot: true } } },
+        orderBy: { date: 'desc' },
+      }),
+      this.prisma.timetable.findMany(),
+    ]);
+    return leaves.map((leave) => this.withOrdinaryCoverage(leave, timetable));
   }
 
   public async getCalendar(userId: string, month: string) {
@@ -194,18 +205,27 @@ export class LeaveService {
       ];
     }
 
-    const [list, total] = await this.prisma.$transaction([
+    const [list, total, timetable] = await this.prisma.$transaction([
       this.prisma.leaveRequest.findMany({
         where,
-        include: { user: { select: { id: true, name: true, branchId: true } } },
+        include: {
+          user: { select: { id: true, name: true, branchId: true } },
+          slotCancellations: { select: { date: true, slot: true } },
+        },
         orderBy: { date: 'desc' },
         skip,
         take: limit,
       }),
       this.prisma.leaveRequest.count({ where }),
+      this.prisma.timetable.findMany(),
     ]);
 
-    return paginated(list, total, page, limit);
+    return paginated(
+      list.map((leave) => this.withOrdinaryCoverage(leave, timetable)),
+      total,
+      page,
+      limit,
+    );
   }
 
   public async approveLeave(
@@ -319,6 +339,10 @@ export class LeaveService {
         include: {
           user: { select: { id: true, name: true, branchId: true } },
           exceptions: { orderBy: { date: 'asc' } },
+          slotCancellations: {
+            select: { date: true, slot: true },
+            orderBy: [{ date: 'asc' }, { slot: 'asc' }],
+          },
         },
         orderBy: [{ user: { name: 'asc' } }, { createdAt: 'desc' }],
         skip,
@@ -408,9 +432,20 @@ export class LeaveService {
           '해당 날짜에는 적용되는 고정 휴무가 없습니다.',
         );
       }
+      const existing = await tx.fixedLeaveException.findUnique({
+        where: { fixedLeaveId_date: { fixedLeaveId: id, date } },
+      });
+      if (existing) {
+        return {
+          exception: existing,
+          userId: fixedLeave.userId,
+          branchId: fixedLeave.user.branchId,
+          changed: false,
+        };
+      }
       const updated = await tx.fixedLeaveException.upsert({
         where: { fixedLeaveId_date: { fixedLeaveId: id, date } },
-        update: { createdBy: authUser.userId },
+        update: {},
         create: { fixedLeaveId: id, date, createdBy: authUser.userId },
       });
       await this.reconcileAttendanceForLeaveChangeInTransaction(
@@ -423,14 +458,17 @@ export class LeaveService {
         exception: updated,
         userId: fixedLeave.userId,
         branchId: fixedLeave.user.branchId,
+        changed: true,
       };
     });
-    this.emitLeaveUpdated(result.userId, result.branchId, {
-      action: 'FIXED_LEAVE_OCCURRENCE_CANCELLED',
-      source: 'FIXED_LEAVE',
-      sourceId: id,
-      date: input.date,
-    });
+    if (result.changed) {
+      this.emitLeaveUpdated(result.userId, result.branchId, {
+        action: 'FIXED_LEAVE_OCCURRENCE_CANCELLED',
+        source: 'FIXED_LEAVE',
+        sourceId: id,
+        date: input.date,
+      });
+    }
     return result.exception;
   }
 
@@ -443,65 +481,98 @@ export class LeaveService {
     const userScope: Prisma.UserWhereInput = {};
     if (branchId) userScope.branchId = branchId;
 
-    const [leaveRequests, fixedLeaves] = await this.prisma.$transaction([
-      this.prisma.leaveRequest.findMany({
-        where: {
-          date,
-          status: { notIn: [LeaveStatus.REJECTED, LeaveStatus.CANCELLED] },
-          user: userScope,
-        },
-        include: { user: { select: { id: true, name: true, branchId: true } } },
-      }),
-      this.prisma.fixedLeave.findMany({
-        where: {
-          OR: [
-            { isActive: true, cancelledFromDate: null },
-            { cancelledFromDate: { gt: date } },
-          ],
-          dayOfWeek: leaveDayOfWeek(date),
-          user: userScope,
-          AND: [
-            { OR: [{ startDate: null }, { startDate: { lte: date } }] },
-            { OR: [{ endDate: null }, { endDate: { gte: date } }] },
-          ],
-        },
-        include: {
-          user: { select: { id: true, name: true, branchId: true } },
-          exceptions: { where: { date } },
-        },
-      }),
-    ]);
+    const [leaveRequests, fixedLeaves, timetable] =
+      await this.prisma.$transaction([
+        this.prisma.leaveRequest.findMany({
+          where: {
+            date,
+            status: { notIn: [LeaveStatus.REJECTED, LeaveStatus.CANCELLED] },
+            user: userScope,
+          },
+          include: {
+            user: { select: { id: true, name: true, branchId: true } },
+            slotCancellations: {
+              where: { date },
+              select: { date: true, slot: true },
+            },
+          },
+        }),
+        this.prisma.fixedLeave.findMany({
+          where: {
+            OR: [
+              { isActive: true, cancelledFromDate: null },
+              { cancelledFromDate: { gt: date } },
+            ],
+            dayOfWeek: leaveDayOfWeek(date),
+            user: userScope,
+            AND: [
+              { OR: [{ startDate: null }, { startDate: { lte: date } }] },
+              { OR: [{ endDate: null }, { endDate: { gte: date } }] },
+            ],
+          },
+          include: {
+            user: { select: { id: true, name: true, branchId: true } },
+            exceptions: { where: { date } },
+            slotCancellations: {
+              where: { date },
+              select: { date: true, slot: true },
+            },
+          },
+        }),
+        this.prisma.timetable.findMany(),
+      ]);
 
-    const requestedUserIds = new Set(
-      leaveRequests.map((leave) => leave.userId),
+    const effectiveRequests = leaveRequests.map((leave) =>
+      this.withOrdinaryCoverage(leave, timetable),
     );
+    const requestedSlotsByUser = new Map<string, Set<number>>();
+    for (const leave of effectiveRequests) {
+      const slots = requestedSlotsByUser.get(leave.userId) ?? new Set<number>();
+      for (const slot of leave.effectiveSlots) slots.add(slot);
+      requestedSlotsByUser.set(leave.userId, slots);
+    }
     return {
       date: input.date,
       items: [
-        ...leaveRequests.map((leave) => ({
-          source: 'LEAVE_REQUEST',
-          sourceId: leave.id,
-          user: leave.user,
-          leaveType: leave.leaveType,
-          slots: [] as number[],
-          reason: leave.reason,
-          status: leave.status,
-        })),
-        ...fixedLeaves
-          .filter(
-            (leave) =>
-              leave.exceptions.length === 0 &&
-              !requestedUserIds.has(leave.userId),
-          )
+        ...effectiveRequests
+          .filter((leave) => leave.effectiveSlots.length > 0)
           .map((leave) => ({
-            source: 'FIXED_LEAVE',
+            source: 'LEAVE_REQUEST',
             sourceId: leave.id,
             user: leave.user,
-            leaveType: null,
-            slots: leave.slots,
+            leaveType: leave.leaveType,
+            slots: leave.effectiveSlots,
+            originalSlots: leave.originalSlots,
+            effectiveSlots: leave.effectiveSlots,
+            cancelledSlots: leave.cancelledSlots,
             reason: leave.reason,
-            status: 'ACTIVE',
+            status: leave.status,
           })),
+        ...fixedLeaves
+          .filter((leave) => leave.exceptions.length === 0)
+          .map((leave) => {
+            const coverage = leaveSlotCoverage(
+              leave.slots,
+              leave.slotCancellations,
+              date,
+            );
+            // Keep the existing ordinary-before-fixed presentation precedence,
+            // but only for the slots the ordinary request still covers.
+            const slots = coverage.effectiveSlots.filter(
+              (slot) => !requestedSlotsByUser.get(leave.userId)?.has(slot),
+            );
+            return {
+              source: 'FIXED_LEAVE',
+              sourceId: leave.id,
+              user: leave.user,
+              leaveType: null,
+              ...coverage,
+              slots,
+              reason: leave.reason,
+              status: 'ACTIVE',
+            };
+          })
+          .filter((leave) => leave.slots.length > 0),
       ],
     };
   }
@@ -576,11 +647,18 @@ export class LeaveService {
       where.date = { gte: start, lt: end };
     }
 
-    return await this.prisma.specialLeave.findMany({
+    const leaves = await this.prisma.specialLeave.findMany({
       where,
-      include: { user: { select: { id: true, name: true, branchId: true } } },
+      include: {
+        user: { select: { id: true, name: true, branchId: true } },
+        slotCancellations: { select: { date: true, slot: true } },
+      },
       orderBy: { date: 'asc' },
     });
+    return leaves.map(({ slotCancellations, ...leave }) => ({
+      ...leave,
+      ...leaveSlotCoverage(leave.slots, slotCancellations, leave.date),
+    }));
   }
 
   public async cancelSpecialLeave(id: string, authUser: JwtPayload) {
@@ -638,15 +716,47 @@ export class LeaveService {
     assertManagerCanAccessBranch(authUser, leave.user.branchId);
 
     const updated = await this.runSerializable(async (tx) => {
+      const current = await tx.leaveRequest.findUnique({
+        where: { id },
+        include: { user: { select: { branchId: true } } },
+      });
+      if (!current) throw new NotFoundException('휴가 신청을 찾을 수 없습니다');
+      assertManagerCanAccessBranch(authUser, current.user.branchId);
+      if (status === LeaveStatus.APPROVED) {
+        const wholeCancellation = await tx.leaveCancellationOperation.findFirst(
+          {
+            where: {
+              userId: current.userId,
+              result: {
+                path: ['changes'],
+                array_contains: [
+                  {
+                    source: 'LEAVE_REQUEST',
+                    sourceId: current.id,
+                    date: leaveDateKey(current.date),
+                    wholeOccurrence: true,
+                  },
+                ],
+              },
+            },
+            select: { id: true },
+          },
+        );
+        if (wholeCancellation) {
+          throw new ConflictException(
+            '이미 전체 취소한 휴가는 다시 승인할 수 없습니다. 새로 신청해 주세요.',
+          );
+        }
+      }
       const changed = await tx.leaveRequest.update({
         where: { id },
         data: { status },
       });
       await this.reconcileAttendanceForLeaveChangeInTransaction(
         tx,
-        leave.userId,
-        leave.date,
-        leave.leaveType,
+        current.userId,
+        current.date,
+        current.leaveType,
       );
       return changed;
     });
@@ -704,6 +814,29 @@ export class LeaveService {
 
   private leaveUnits(leaveType: LeaveType): number {
     return leaveType === LeaveType.FULL ? 2 : 1;
+  }
+
+  private withOrdinaryCoverage<
+    T extends {
+      date: Date;
+      leaveType: LeaveType;
+      status: LeaveStatus;
+      slotCancellations: readonly LeaveSlotCancellation[];
+    },
+  >(leave: T, timetable: readonly TimetableWindow[]) {
+    const { slotCancellations, ...record } = leave;
+    const coverage = leaveSlotCoverage(
+      ordinaryLeaveSlots(leave.leaveType, timetable),
+      slotCancellations,
+      leave.date,
+    );
+    if (
+      leave.status === LeaveStatus.CANCELLED ||
+      leave.status === LeaveStatus.REJECTED
+    ) {
+      coverage.effectiveSlots = [];
+    }
+    return { ...record, ...coverage };
   }
 
   private assertNoSameDayConflict(

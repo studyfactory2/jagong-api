@@ -791,12 +791,29 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
 
     const [specialLeave, leaveRequest, fixedLeave] = await Promise.all([
       tx.specialLeave.findFirst({
-        where: { userId, date, isActive: true, slots: { has: slot } },
+        where: {
+          userId,
+          date,
+          isActive: true,
+          slots: { has: slot },
+          slotCancellations: { none: { date, slot } },
+        },
         select: { type: true, reason: true },
         orderBy: { createdAt: 'desc' },
       }),
       tx.leaveRequest.findFirst({
-        where: { userId, date, status: LeaveStatus.APPROVED },
+        where: {
+          userId,
+          date,
+          status: LeaveStatus.APPROVED,
+          leaveType: {
+            in: [
+              LeaveType.FULL,
+              periodIndex < 2 ? LeaveType.MORNING : LeaveType.AFTERNOON,
+            ],
+          },
+          slotCancellations: { none: { date, slot } },
+        },
         select: { leaveType: true, reason: true },
         orderBy: { createdAt: 'desc' },
       }),
@@ -814,6 +831,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
             { OR: [{ endDate: null }, { endDate: { gte: date } }] },
           ],
           exceptions: { none: { date } },
+          slotCancellations: { none: { date, slot } },
         },
         select: { reason: true },
         orderBy: { createdAt: 'desc' },
@@ -827,12 +845,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
       };
     }
 
-    if (
-      leaveRequest &&
-      (leaveRequest.leaveType === LeaveType.FULL ||
-        (leaveRequest.leaveType === LeaveType.MORNING && periodIndex < 2) ||
-        (leaveRequest.leaveType === LeaveType.AFTERNOON && periodIndex >= 2))
-    ) {
+    if (leaveRequest) {
       return {
         reasonType: this.leaveRequestLabel(leaveRequest.leaveType),
         reason: leaveRequest.reason?.trim() || null,

@@ -31,6 +31,11 @@ enum LeaveStatus {
   CANCELLED
 }
 
+enum LeaveCancellationKind {
+  SLOT
+  DATES
+}
+
 enum SpecialLeaveType {
   OUTING // 외출
   MOCK_EXAM // 모의
@@ -225,6 +230,8 @@ model User {
   leaveRequests      LeaveRequest[]
   fixedLeaves        FixedLeave[]
   specialLeaves      SpecialLeave[]
+  leaveCancellations LeaveCancellationOperation[] @relation("LeaveCancellationMember")
+  performedLeaveCancellations LeaveCancellationOperation[] @relation("LeaveCancellationActor")
   camSessions        CamSession[]
   camWarnings        CamWarning[]      @relation("CamWarningUser")
   sentWarnings       CamWarning[]      @relation("CamWarningAdmin")
@@ -315,6 +322,7 @@ model LeaveRequest {
   updatedAt DateTime    @updatedAt
 
   user User @relation(fields: [userId], references: [id])
+  slotCancellations LeaveRequestSlotCancellation[]
 }
 
 model FixedLeave {
@@ -335,6 +343,7 @@ model FixedLeave {
 
   user       User                  @relation(fields: [userId], references: [id])
   exceptions FixedLeaveException[]
+  slotCancellations FixedLeaveSlotCancellation[]
 
   @@index([userId, isActive])
   @@index([branchId, isActive])
@@ -367,6 +376,76 @@ model SpecialLeave {
   createdAt   DateTime         @default(now())
 
   user User @relation(fields: [userId], references: [id])
+  slotCancellations SpecialLeaveSlotCancellation[]
+}
+
+// One immutable request receipt, including no-op outcomes. Retrying a date-wide
+// cancellation must never target leave created after the original operation.
+model LeaveCancellationOperation {
+  id                 String                @id @default(uuid())
+  requestId          String                @unique @db.Uuid
+  userId             String
+  actorUserId        String
+  actorRole          Role
+  kind               LeaveCancellationKind
+  requestFingerprint String                @db.VarChar(64)
+  requested          Json
+  result             Json
+  occurredAt         DateTime              @default(now())
+
+  member User @relation("LeaveCancellationMember", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("LeaveCancellationActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  leaveRequestSlots LeaveRequestSlotCancellation[]
+  fixedLeaveSlots FixedLeaveSlotCancellation[]
+  specialLeaveSlots SpecialLeaveSlotCancellation[]
+
+  @@index([userId, occurredAt])
+  @@index([actorUserId, occurredAt])
+}
+
+model LeaveRequestSlotCancellation {
+  id             String   @id @default(uuid())
+  leaveRequestId String
+  date           DateTime @db.Date
+  slot           Int
+  operationId    String
+  createdAt      DateTime @default(now())
+
+  leaveRequest LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  operation LeaveCancellationOperation @relation(fields: [operationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([leaveRequestId, date, slot])
+  @@index([operationId])
+}
+
+model FixedLeaveSlotCancellation {
+  id           String   @id @default(uuid())
+  fixedLeaveId String
+  date         DateTime @db.Date
+  slot         Int
+  operationId  String
+  createdAt    DateTime @default(now())
+
+  fixedLeave FixedLeave @relation(fields: [fixedLeaveId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  operation LeaveCancellationOperation @relation(fields: [operationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([fixedLeaveId, date, slot])
+  @@index([operationId])
+}
+
+model SpecialLeaveSlotCancellation {
+  id             String   @id @default(uuid())
+  specialLeaveId String
+  date           DateTime @db.Date
+  slot           Int
+  operationId    String
+  createdAt      DateTime @default(now())
+
+  specialLeave SpecialLeave @relation(fields: [specialLeaveId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  operation LeaveCancellationOperation @relation(fields: [operationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([specialLeaveId, date, slot])
+  @@index([operationId])
 }
 
 model CamSession {
