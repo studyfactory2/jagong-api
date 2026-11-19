@@ -3,6 +3,7 @@ import {
   IsString,
   IsOptional,
   IsEnum,
+  IsIn,
   IsArray,
   IsBoolean,
   IsInt,
@@ -78,7 +79,16 @@ export class CreateSpecialLeaveInput {
   })
   date: string;
 
-  @IsEnum(SpecialLeaveType)
+  // Generic leave belongs to the separate audited ADMIN application route.
+  // Extending the database enum must not expand this legacy STAFF contract.
+  @IsIn(
+    [
+      SpecialLeaveType.OUTING,
+      SpecialLeaveType.MOCK_EXAM,
+      SpecialLeaveType.STUDY,
+    ],
+    { message: '특별 일정은 외출, 모의시험, 스터디만 등록할 수 있습니다.' },
+  )
   type: SpecialLeaveType;
 
   @IsNotEmpty()

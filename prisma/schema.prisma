@@ -40,6 +40,7 @@ enum SpecialLeaveType {
   OUTING // 외출
   MOCK_EXAM // 모의
   STUDY // 스터디
+  GENERIC // 관리자 지정 휴무
 }
 
 enum DayOfWeek {
@@ -232,6 +233,8 @@ model User {
   specialLeaves      SpecialLeave[]
   leaveCancellations LeaveCancellationOperation[] @relation("LeaveCancellationMember")
   performedLeaveCancellations LeaveCancellationOperation[] @relation("LeaveCancellationActor")
+  leaveApplications LeaveApplicationOperation[] @relation("LeaveApplicationMember")
+  performedLeaveApplications LeaveApplicationOperation[] @relation("LeaveApplicationActor")
   camSessions        CamSession[]
   camWarnings        CamWarning[]      @relation("CamWarningUser")
   sentWarnings       CamWarning[]      @relation("CamWarningAdmin")
@@ -374,9 +377,34 @@ model SpecialLeave {
   createdBy   String
   branchId    String?
   createdAt   DateTime         @default(now())
+  applicationOperationId String?
 
   user User @relation(fields: [userId], references: [id])
+  applicationOperation LeaveApplicationOperation? @relation(fields: [applicationOperationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   slotCancellations SpecialLeaveSlotCancellation[]
+
+  @@index([applicationOperationId])
+}
+
+// Immutable request receipt for ADMIN generic applications. Original result
+// survives later cancellation; replay never recreates its historical sources.
+model LeaveApplicationOperation {
+  id                 String   @id @default(uuid())
+  requestId          String   @unique @db.Uuid
+  userId             String
+  actorUserId        String
+  actorRole          Role
+  requestFingerprint String   @db.VarChar(64)
+  requested          Json
+  result             Json
+  occurredAt         DateTime @default(now())
+
+  member User @relation("LeaveApplicationMember", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("LeaveApplicationActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  leaves SpecialLeave[]
+
+  @@index([userId, occurredAt])
+  @@index([actorUserId, occurredAt])
 }
 
 // One immutable request receipt, including no-op outcomes. Retrying a date-wide

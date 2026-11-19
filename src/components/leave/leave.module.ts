@@ -6,6 +6,7 @@ import { RealtimeModule } from '../realtime/realtime.module';
 import { AttendanceModule } from '../attendance/attendance.module';
 import { LeaveCalendarQueryService } from './services/leave-calendar-query.service';
 import { LeaveCancellationService } from './services/leave-cancellation.service';
+import { LeaveApplicationService } from './services/leave-application.service';
 
 @Module({
   imports: [AuthModule, RealtimeModule, AttendanceModule],
@@ -14,6 +15,7 @@ import { LeaveCancellationService } from './services/leave-cancellation.service'
     LeaveService,
     LeaveCalendarQueryService,
     LeaveCancellationService,
+    LeaveApplicationService,
   ],
 })
 export class LeaveModule {}

@@ -29,6 +29,8 @@ import {
 } from '../../libs/dto/leave/leave.input';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import { LeaveCancellationService } from './services/leave-cancellation.service';
+import { LeaveApplicationService } from './services/leave-application.service';
+import { ApplyMemberLeaveInput } from '../../libs/dto/leave/leave-application.input';
 import {
   CancelLeaveSlotInput,
   CancelLeaveDatesInput,
@@ -39,6 +41,7 @@ export class LeaveController {
   constructor(
     private readonly leaveService: LeaveService,
     private readonly cancellationService: LeaveCancellationService,
+    private readonly applicationService: LeaveApplicationService,
   ) {}
 
   // ════════════ USER ════════════
@@ -83,6 +86,25 @@ export class LeaveController {
 
   // New granular actions are ADMIN-only; existing manager routes retain their
   // established branch scopes and STAFF access below.
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:userId/apply')
+  public async applyMemberLeave(
+    @AuthUser() authUser: JwtPayload,
+    @Param(
+      'userId',
+      new ParseUUIDPipe({
+        version: '4',
+        exceptionFactory: () =>
+          new BadRequestException('회원 ID 형식이 올바르지 않습니다.'),
+      }),
+    )
+    userId: string,
+    @Body() input: ApplyMemberLeaveInput,
+  ) {
+    return await this.applicationService.apply(userId, input, authUser);
+  }
+
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
   @Post('members/:userId/cancel-slot')

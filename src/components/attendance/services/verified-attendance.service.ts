@@ -799,7 +799,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
           slotCancellations: { none: { date, slot } },
         },
         select: { type: true, reason: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
       tx.leaveRequest.findFirst({
         where: {
@@ -815,7 +815,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
           slotCancellations: { none: { date, slot } },
         },
         select: { leaveType: true, reason: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
       tx.fixedLeave.findFirst({
         where: {
@@ -834,7 +834,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
           slotCancellations: { none: { date, slot } },
         },
         select: { reason: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
     ]);
 
@@ -922,6 +922,7 @@ export class VerifiedAttendanceService implements OnApplicationBootstrap {
   }
 
   private specialLeaveLabel(type: SpecialLeaveType): string {
+    if (type === SpecialLeaveType.GENERIC) return '휴무';
     if (type === SpecialLeaveType.OUTING) return '외출';
     if (type === SpecialLeaveType.MOCK_EXAM) return '모의시험';
     return '스터디';

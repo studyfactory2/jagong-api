@@ -4,7 +4,12 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
-import { LeaveStatus, LeaveType, Prisma } from '@prisma/client';
+import {
+  LeaveStatus,
+  LeaveType,
+  Prisma,
+  SpecialLeaveType,
+} from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import {
   CreateFixedLeaveExceptionInput,
@@ -481,8 +486,19 @@ export class LeaveService {
     const userScope: Prisma.UserWhereInput = {};
     if (branchId) userScope.branchId = branchId;
 
-    const [leaveRequests, fixedLeaves, timetable] =
+    const [specialLeaves, leaveRequests, fixedLeaves, timetable] =
       await this.prisma.$transaction([
+        this.prisma.specialLeave.findMany({
+          where: { date, isActive: true, user: userScope },
+          include: {
+            user: { select: { id: true, name: true, branchId: true } },
+            slotCancellations: {
+              where: { date },
+              select: { date: true, slot: true },
+            },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
         this.prisma.leaveRequest.findMany({
           where: {
             date,
@@ -496,6 +512,7 @@ export class LeaveService {
               select: { date: true, slot: true },
             },
           },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
         this.prisma.fixedLeave.findMany({
           where: {
@@ -518,6 +535,7 @@ export class LeaveService {
               select: { date: true, slot: true },
             },
           },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
         this.prisma.timetable.findMany(),
       ]);
@@ -525,15 +543,40 @@ export class LeaveService {
     const effectiveRequests = leaveRequests.map((leave) =>
       this.withOrdinaryCoverage(leave, timetable),
     );
-    const requestedSlotsByUser = new Map<string, Set<number>>();
-    for (const leave of effectiveRequests) {
-      const slots = requestedSlotsByUser.get(leave.userId) ?? new Set<number>();
-      for (const slot of leave.effectiveSlots) slots.add(slot);
-      requestedSlotsByUser.set(leave.userId, slots);
+    const claimedSlotsByUser = new Map<string, Set<number>>();
+    function claimPresentationSlots(userId: string, effectiveSlots: number[]) {
+      const claimed = claimedSlotsByUser.get(userId) ?? new Set<number>();
+      const slots = effectiveSlots.filter((slot) => !claimed.has(slot));
+      for (const slot of slots) claimed.add(slot);
+      claimedSlotsByUser.set(userId, claimed);
+      return slots;
     }
     return {
       date: input.date,
       items: [
+        ...specialLeaves
+          .map((leave) => {
+            const coverage = leaveSlotCoverage(
+              leave.slots,
+              leave.slotCancellations,
+              date,
+            );
+            return {
+              source: 'SPECIAL',
+              sourceId: leave.id,
+              user: leave.user,
+              leaveType: null,
+              type: leave.type,
+              ...coverage,
+              slots: claimPresentationSlots(
+                leave.userId,
+                coverage.effectiveSlots,
+              ),
+              reason: leave.reason,
+              status: 'ACTIVE',
+            };
+          })
+          .filter((leave) => leave.slots.length > 0),
         ...effectiveRequests
           .filter((leave) => leave.effectiveSlots.length > 0)
           .map((leave) => ({
@@ -541,13 +584,14 @@ export class LeaveService {
             sourceId: leave.id,
             user: leave.user,
             leaveType: leave.leaveType,
-            slots: leave.effectiveSlots,
+            slots: claimPresentationSlots(leave.userId, leave.effectiveSlots),
             originalSlots: leave.originalSlots,
             effectiveSlots: leave.effectiveSlots,
             cancelledSlots: leave.cancelledSlots,
             reason: leave.reason,
             status: leave.status,
-          })),
+          }))
+          .filter((leave) => leave.slots.length > 0),
         ...fixedLeaves
           .filter((leave) => leave.exceptions.length === 0)
           .map((leave) => {
@@ -556,10 +600,11 @@ export class LeaveService {
               leave.slotCancellations,
               date,
             );
-            // Keep the existing ordinary-before-fixed presentation precedence,
-            // but only for the slots the ordinary request still covers.
-            const slots = coverage.effectiveSlots.filter(
-              (slot) => !requestedSlotsByUser.get(leave.userId)?.has(slot),
+            // Presentation matches attendance: SPECIAL > ordinary > FIXED.
+            // Only `slots` loses precedence; effective/source metadata is intact.
+            const slots = claimPresentationSlots(
+              leave.userId,
+              coverage.effectiveSlots,
             );
             return {
               source: 'FIXED_LEAVE',
@@ -594,6 +639,18 @@ export class LeaveService {
     authUser: JwtPayload,
     input: CreateSpecialLeaveInput,
   ) {
+    if (
+      !input ||
+      ![
+        SpecialLeaveType.OUTING,
+        SpecialLeaveType.MOCK_EXAM,
+        SpecialLeaveType.STUDY,
+      ].some((type) => type === input.type)
+    ) {
+      throw new BadRequestException(
+        '특별 일정은 외출, 모의시험, 스터디만 등록할 수 있습니다. 일반 휴무는 관리자 신청 기능을 이용해 주세요.',
+      );
+    }
     const user = await this.prisma.user.findUnique({
       where: { id: input.userId },
       select: { id: true, branchId: true },
@@ -670,6 +727,12 @@ export class LeaveService {
       throw new NotFoundException('특별 일정을 찾을 수 없습니다');
     }
     assertManagerCanAccessBranch(authUser, leave.user.branchId);
+
+    if (leave.type === SpecialLeaveType.GENERIC) {
+      throw new ConflictException(
+        '일반 휴무는 관리자 달력의 날짜 취소 또는 교시 삭제 기능을 이용해 주세요.',
+      );
+    }
 
     const cancelled = await this.runSerializable(async (tx) => {
       const updated = await tx.specialLeave.update({
