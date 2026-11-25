@@ -303,9 +303,21 @@ model Attendance {
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
 
-  user User @relation(fields: [userId], references: [id])
+  user        User                   @relation(fields: [userId], references: [id])
+  presentUndo AttendancePresentUndo?
 
   @@unique([userId, date, slot])
+}
+
+model AttendancePresentUndo {
+  id                 String            @id @default(uuid())
+  attendanceId       String            @unique
+  attendance         Attendance        @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  previousStatus     AttendanceStatus?
+  previousMarkedBy   String?
+  previousReasonType String?
+  previousReason     String?
+  createdAt          DateTime          @default(now())
 }
 
 model AttendanceFinalizationCursor {

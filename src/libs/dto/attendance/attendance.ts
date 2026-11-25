@@ -11,6 +11,7 @@ export class AttendanceDto {
   markedBy?: string | null;
   reasonType?: string | null;
   reason?: string | null;
+  presentUndoId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -18,4 +19,9 @@ export class AttendanceDto {
 export class AttendanceListDto {
   list: AttendanceDto[];
   total: number;
+}
+
+export interface UndoPresentAttendanceResult {
+  outcome: 'UNDONE' | 'NOT_CURRENT';
+  record: AttendanceDto | null;
 }

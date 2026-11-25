@@ -10,7 +10,7 @@ import {
 } from 'class-validator';
 import { AttendanceStatus } from '@prisma/client';
 
-export class MarkAttendanceInput {
+class AttendanceCellInput {
   @IsNotEmpty()
   @IsString()
   @IsUUID()
@@ -25,7 +25,14 @@ export class MarkAttendanceInput {
   @IsInt()
   @Min(1)
   slot: number;
+}
 
+export class UndoPresentAttendanceInput extends AttendanceCellInput {
+  @IsUUID('4')
+  undoId: string;
+}
+
+export class MarkAttendanceInput extends AttendanceCellInput {
   @IsEnum(AttendanceStatus)
   status: AttendanceStatus;
 

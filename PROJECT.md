@@ -326,6 +326,16 @@ drop the column/index when rolling back application code.
 `from=YYYY-MM-DD&to=YYYY-MM-DD` range of at most 42 calendar days. Attendance
 uses PRESENT/LATE/ABSENT/EXCUSED; one global timetable remains authoritative.
 
+For a new manual PRESENT on a member, `POST /api/attendance/mark` returns
+`presentUndoId` to the marking ADMIN. Repeating the same mark is not an undo.
+The manager attendance list exposes the token only to its owner, including
+after reload. To undo, that admin posts `{userId,date,slot,undoId}` to
+`/api/attendance/undo-present`. A successful response is `{outcome:"UNDONE",record}`;
+`record` is null if the cell is blank. A stale or already consumed token returns
+`NOT_CURRENT` without changing attendance. Older and automatic PRESENT rows
+are not backfilled. Undo restores a previous manual correction or resolves
+automatic attendance from available evidence; it never edits leave or study records.
+
 ### Leave — `/api/leaves` ✅ (core; #5 adds cancel/month/admin-events)
 
 ```

@@ -1,6 +1,12 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+} from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import {
+  type Attendance,
   AttendanceStatus,
   DayOfWeek,
   LeaveStatus,
@@ -57,12 +63,189 @@ type AttendanceFinalizationCursorState = Readonly<{
   completedThrough: Date;
 }>;
 
+type BeforeManualPresent = Readonly<{
+  previousStatus: AttendanceStatus | null;
+  previousMarkedBy: string | null;
+  previousReasonType: string | null;
+  previousReason: string | null;
+}>;
+
 @Injectable()
 export class VerifiedAttendanceService implements OnApplicationBootstrap {
   private readonly logger = new Logger(VerifiedAttendanceService.name);
   private activeSyncRunning = false;
 
   constructor(private readonly prisma: PrismaService) {}
+
+  // The caller has authorized and fenced this precise manual mark in its transaction.
+  public async restoreAfterManualPresentInTransaction(
+    tx: Prisma.TransactionClient,
+    current: Attendance,
+    before: BeforeManualPresent,
+    referenceAt: Date = new Date(),
+  ): Promise<Attendance | null> {
+    const { id, userId, date, slot, firstStudyAt, lateSeconds } = current;
+    const unsafe = () =>
+      new ConflictException(
+        '기존 출석 근거를 확인할 수 없어 취소하지 않았습니다.',
+      );
+    if (
+      !current.markedBy ||
+      current.status !== AttendanceStatus.PRESENT ||
+      Number.isNaN(referenceAt.getTime())
+    )
+      throw unsafe();
+
+    const restoreBefore = () => {
+      if (!before.previousStatus) throw unsafe();
+      return tx.attendance.update({
+        where: { id },
+        data: {
+          status: before.previousStatus,
+          reasonType: before.previousReasonType,
+          reason: before.previousReason,
+          markedBy: before.previousMarkedBy,
+        },
+      });
+    };
+    if (before.previousMarkedBy) return restoreBefore();
+    if (
+      (firstStudyAt === null) !== (lateSeconds === null) ||
+      (lateSeconds !== null && lateSeconds < 0)
+    )
+      throw unsafe();
+
+    const timetable = await tx.timetable.findMany({ orderBy: { slot: 'asc' } });
+    const periods = this.studyPeriodsForSeoulDate(timetable, date);
+    const period = periods.find((item) => item.window.slot === slot);
+    const removeFreshMark = async () => {
+      if (before.previousStatus || firstStudyAt || lateSeconds !== null)
+        throw unsafe();
+      await tx.attendance.delete({ where: { id } });
+      return null;
+    };
+    // Timetable has no historical versions. Edited work windows may change
+    // the interval boundaries or which periods a half-day leave covered.
+    if (
+      !period ||
+      (period.bounds.endsAt <= referenceAt &&
+        timetable.some(
+          (row) =>
+            isStudyTimetableWindow(row) &&
+            row.updatedAt > period.bounds.startedAt,
+        ))
+    ) {
+      if (!firstStudyAt && before.previousStatus) return restoreBefore();
+      if (!firstStudyAt && date > seoulDateOnly(referenceAt))
+        return removeFreshMark();
+      throw unsafe();
+    }
+
+    const { startedAt, endsAt } = period.bounds;
+    const cursor = await tx.attendanceFinalizationCursor.findUnique({
+      where: { key: ATTENDANCE_FINALIZATION_CURSOR_KEY },
+      select: { enabledFrom: true, completedThrough: true },
+    });
+    const endedInFinalizationEra =
+      !!cursor && startedAt >= cursor.enabledFrom && endsAt <= referenceAt;
+    const inCurrentPeriod =
+      startedAt <= referenceAt &&
+      referenceAt < endsAt &&
+      !isOvernightAccountingWindow(referenceAt) &&
+      resolveCurrentTimetableWindow(timetable, referenceAt)?.slot === slot;
+
+    const verifiedAt =
+      inCurrentPeriod || endedInFinalizationEra
+        ? await this.firstVerifiedStudyAt(
+            tx,
+            userId,
+            period.bounds,
+            referenceAt,
+          )
+        : null;
+    // Do not reinterpret an existing schedule-relative fact using a changed
+    // timetable, or remove it because an old interval is no longer queryable.
+    if (
+      firstStudyAt &&
+      (firstStudyAt < startedAt ||
+        firstStudyAt >= endsAt ||
+        (verifiedAt && verifiedAt.getTime() !== firstStudyAt.getTime()))
+    )
+      throw unsafe();
+    const arrival = firstStudyAt ?? verifiedAt;
+    const coverage = () =>
+      this.approvedLeaveCoverageInTransaction(
+        tx,
+        userId,
+        date,
+        slot,
+        periods.map((item) => item.window),
+      );
+    if (arrival) {
+      const seconds =
+        lateSeconds ??
+        Math.max(
+          0,
+          Math.floor((arrival.getTime() - startedAt.getTime()) / 1000),
+        );
+      const classified = classifyVerifiedAttendanceArrival(seconds);
+      const leave =
+        classified === AttendanceStatus.ABSENT ? await coverage() : null;
+      return tx.attendance.update({
+        where: { id },
+        data: {
+          status: leave ? AttendanceStatus.EXCUSED : classified,
+          markedBy: null,
+          reasonType: leave?.reasonType ?? null,
+          reason: leave?.reason ?? null,
+          firstStudyAt: arrival,
+          lateSeconds: seconds,
+        },
+      });
+    }
+    // Old positive rows can predate stored arrival facts. Do not turn those
+    // historical records into absences just because their proof is unavailable.
+    if (
+      before.previousStatus === AttendanceStatus.PRESENT ||
+      before.previousStatus === AttendanceStatus.LATE
+    )
+      return restoreBefore();
+    // Leave reconciliation can have finalized this one cell before the batch
+    // cursor advanced. Its previous automatic non-arrival is evidence of that.
+    const hadAutomaticNonArrival =
+      before.previousStatus === AttendanceStatus.ABSENT ||
+      before.previousStatus === AttendanceStatus.EXCUSED;
+    if (
+      endedInFinalizationEra &&
+      cursor &&
+      (endsAt <= cursor.completedThrough || hadAutomaticNonArrival)
+    ) {
+      const member = await tx.user.findUnique({
+        where: { id: userId },
+        select: {
+          role: true,
+          isActive: true,
+          memberStatus: true,
+          branchId: true,
+          startDate: true,
+          membershipEnd: true,
+        },
+      });
+      if (member?.branchId && isMemberEligibleAt(member, startedAt)) {
+        const leave = await coverage();
+        return tx.attendance.update({
+          where: { id },
+          data: {
+            status: leave ? AttendanceStatus.EXCUSED : AttendanceStatus.ABSENT,
+            markedBy: null,
+            reasonType: leave?.reasonType ?? null,
+            reason: leave?.reason ?? null,
+          },
+        });
+      }
+    }
+    return before.previousStatus ? restoreBefore() : removeFreshMark();
+  }
 
   public async onApplicationBootstrap(): Promise<void> {
     const referenceAt = new Date();
