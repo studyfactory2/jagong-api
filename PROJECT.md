@@ -239,7 +239,52 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔴 GET  /api/users                  list (passwords stripped)
 🔴 POST /api/users/update/:id
 🔴 POST /api/users/delete/:id       soft delete
+🔴 GET  /api/users/members/:id/deletion-preview  ADMIN only; impact report, no delete
 ```
+
+#### Permanent member deletion — impact preview only (D1)
+
+`GET /api/users/members/:id/deletion-preview` takes one exact UUID v4. The roles
+guard requires an authenticated ADMIN; STAFF and MEMBER are forbidden. Unknown
+IDs and non-member targets return the same 404. Inactive, blocked, expired and
+pre-registered members can still have history and are included. No name/phone
+matching. The successful response is private/no-store.
+
+- `mode: PREVIEW_ONLY`, `executable: false`, `generatedAt`, and `member`
+  (ID, name, branch ID, active flag, access status) identify the snapshot.
+- `proposedErasure` counts account profiles (including credentials and member
+  memo), preferences, study sessions/intervals and stored challenge weeks.
+  Ordinary daily and weekly totals are derived, not additional records.
+- `finance.disposition: SEPARATE_RETENTION_REVIEW` reports candidates, **not**
+  approval to archive or destroy every field or photo. Includes payment counts
+  by status, pending / cancelled-or-superseded consultation membership orders
+  to reconcile, open admin reviews, refund evidence, retry keys and linked
+  membership history. Payments belong to the target directly or via a linked
+  consultation when payment.userId is null. Conflicting non-null owners are
+  counted separately and excluded from attributed totals. Receipt counts
+  distinguish external URLs, Jagong-format upload keys, unclassified values
+  and missing references; they do not establish availability or provider
+  ownership. No URLs, file keys, financial identifiers, or memo text returned.
+- `policyReview` counts other explicitly linked record groups (e.g. attendance,
+  leave, challenge history, plans, cam history, consultations, consent, chats
+  and attachments). These are **not** erasure instructions. Consent ownership
+  conflicts are reported separately. Counts describe named categories, not
+  every child row or a total that should be summed across categories.
+- `camera` reports database evidence: open sessions (leftAt is null), open
+  sessions with a recorded track, any sessions with remaining binding SIDs
+  (including closed rows), and open study sessions/intervals. A historical
+  binding timestamp alone is not a binding. `NO_SESSION_EVIDENCE` means no open
+  camera row or remaining binding, **not** confirmed offline. Provider presence,
+  preview connections and outstanding tokens are unknown.
+- `blockers` lists observed conditions requiring reconciliation or policy review.
+  An empty array is never permission to erase. The unconditional `limitations`
+  cover external providers, holds/retention policy, non-linked data, stored files
+  and backups. This report does not search free text or attribute staff actions
+  on other accounts to the target.
+
+All impact queries share one PostgreSQL REPEATABLE READ, READ ONLY transaction.
+No deletion job, audit row, camera disconnect, receipt signing, storage request,
+or schema change. The existing soft-deactivation POST is unchanged.
 
 #### One editable memo per member (R4C1)
 

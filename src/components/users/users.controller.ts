@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Header,
   Body,
   Param,
   UseGuards,
@@ -35,6 +36,7 @@ import type { ConsentContext } from '../../libs/dto/policy/policy';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import { UpdateMemberStatusInput } from '../../libs/dto/user/member-status.input';
 import { MemberStatusService } from './member-status.service';
+import { MemberDeletionPreviewService } from './deletion-preview/member-deletion-preview.service';
 import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
 
 @Controller('users')
@@ -42,6 +44,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly memberStatusService: MemberStatusService,
+    private readonly deletionPreview: MemberDeletionPreviewService,
   ) {}
 
   private clientKey(request: Request): string {
@@ -161,6 +164,17 @@ export class UsersController {
   ) {
     console.log('GET: getUsers');
     return await this.usersService.getUsers(input, authUser);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Get('members/:id/deletion-preview')
+  @Header('Cache-Control', 'private, no-store')
+  public getMemberDeletionPreview(
+    @AuthUser() actor: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) userId: string,
+  ) {
+    return this.deletionPreview.preview(actor, userId);
   }
 
   @Roles(Role.ADMIN)
