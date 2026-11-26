@@ -8,10 +8,16 @@ import { MemberStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import type { JwtPayload } from '../../libs/dto/user/user';
 import { lockUserAccessRow } from './member-access-lock';
+import { ClosedMemberCameraService } from '../cam-session/services/closed-member-camera.service';
+import { EventsGateway } from '../realtime/events.gateway';
 
 @Injectable()
 export class MemberAccessClosureService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cameras: ClosedMemberCameraService,
+    private readonly events: EventsGateway,
+  ) {}
 
   public async close(actor: JwtPayload, memberId: string, confirmedId: string) {
     if (actor.role !== Role.ADMIN) {
@@ -49,11 +55,17 @@ export class MemberAccessClosureService {
       });
     });
 
+    // The permanent access decision must survive a LiveKit outage.
+    const [media] = await Promise.all([
+      this.cameras.evictAndVerify(memberId),
+      this.events.revokeBlockedMemberWorkingPresence(memberId),
+      this.events.revokeBlockedMemberSockets(memberId),
+    ]);
     return {
       ...closure,
       accessStatus: 'CLOSED' as const,
       memberDeleted: false,
-      cameraEviction: 'NOT_VERIFIED' as const,
+      ...media,
     };
   }
 }

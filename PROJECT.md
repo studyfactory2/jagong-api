@@ -304,9 +304,35 @@ Closed accounts cannot sign in, claim a pre-registration, resume access with an
 existing Jagong JWT, open a new authenticated socket, or obtain a new workroom
 or preview token. The normal admin status and reactivation paths cannot reopen them.
 Closure preserves membership dates, payment/receipt records and study history.
-The response deliberately says `memberDeleted: false` and
-`cameraEviction: NOT_VERIFIED`. Removing an existing participant, handling a
-LiveKit token already issued and updating an open camera wall are separate steps.
+The response still says `memberDeleted: false`. D2B reports the outcome of a
+separate media check after the transaction; closure is never rolled back
+because a camera provider cannot be reached.
+
+#### Disconnect closed members' cameras (D2B)
+
+After closure, Jagong asks the gateway to disconnect that user's application
+sockets and checks LiveKit for their publisher (exact member UUID) and all
+their previews (`preview:<member UUID>:<timestamp>`), across rooms. It does
+not match on a display name, infer ownership from metadata, or remove a room.
+A `CamSession` row or a participant-left webhook is not proof of absence.
+
+- `cameraEviction: ABSENT_AS_OF` with `cameraVerifiedAt` means a fresh,
+  complete provider check found no matching participant. It is an observation,
+  not an assertion that an already-issued token can never reconnect.
+- `cameraEviction: PENDING` with a null timestamp means absence could not be
+  confirmed. Repeating the ADMIN request uses the original closure receipt
+  but makes a new camera observation. Missing provider configuration is not
+  treated as an empty roster.
+- The scheduled sweep uses the permanent closure records to catch missed
+  disconnects and late joins after restart. Joined/published webhook events for
+  a closed identity go to eviction before the normal camera/study binding path.
+  Token lifetime and provider-side revocation behavior are unchanged; an old
+  token can briefly rejoin before Jagong observes and removes it.
+
+No member, receipt, payment, past study record, or roster card is deleted by
+this operation. The existing blocked-member study reconciliation still ends
+open study sessions. Updating already-open camera-wall screens is a separate
+frontend task.
 
 #### One editable memo per member (R4C1)
 

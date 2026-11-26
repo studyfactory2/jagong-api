@@ -19,6 +19,7 @@ import { VerifiedStudyResumeController } from './verified-study-resume.controlle
 import { LiveKitPreviewAccessService } from './services/livekit-preview-access.service';
 import { AttendanceModule } from '../attendance/attendance.module';
 import { LiveKitWorkroomModeService } from './services/livekit-workroom-mode.service';
+import { ClosedMemberCameraService } from './services/closed-member-camera.service';
 
 @Module({
   imports: [
@@ -43,7 +44,8 @@ import { LiveKitWorkroomModeService } from './services/livekit-workroom-mode.ser
     LiveKitPreviewAccessService,
     LiveKitWorkroomModeService,
     MemberAccessRevocationService,
+    ClosedMemberCameraService,
   ],
-  exports: [CamSessionService],
+  exports: [CamSessionService, ClosedMemberCameraService],
 })
 export class CamSessionModule {}

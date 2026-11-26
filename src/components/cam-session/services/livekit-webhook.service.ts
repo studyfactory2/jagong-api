@@ -11,6 +11,7 @@ import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StudyRoomEntryService } from '../../study-room-entry/study-room-entry.service';
 import { LiveKitCameraBindingService } from './livekit-camera-binding.service';
 import { LiveKitPreviewAccessService } from './livekit-preview-access.service';
+import { ClosedMemberCameraService } from './closed-member-camera.service';
 
 const DAILY_WORK_ROOM_SLOT = 0;
 const LIVEKIT_TRACK_TYPE_VIDEO = 1;
@@ -47,6 +48,7 @@ export class LiveKitWebhookService {
     private readonly bindings: LiveKitCameraBindingService,
     private readonly studyRoomEntry: StudyRoomEntryService,
     private readonly previewAccess: LiveKitPreviewAccessService,
+    private readonly closedMemberCameras: ClosedMemberCameraService,
   ) {}
 
   public async handleLiveKitWebhook(
@@ -55,6 +57,22 @@ export class LiveKitWebhookService {
   ) {
     console.log('handle livekit webhook');
     const event = await this.verifyLiveKitWebhook(rawBody, headers);
+
+    if (
+      (event.event === 'participant_joined' ||
+        event.event === 'track_published') &&
+      event.participant?.identity &&
+      (await this.closedMemberCameras.evictClosedJoin(
+        event.room?.name,
+        event.participant.identity,
+      ))
+    ) {
+      return {
+        ok: true,
+        event: event.event,
+        status: 'closed_member_eviction_requested',
+      };
+    }
 
     switch (event.event) {
       case 'participant_joined':
