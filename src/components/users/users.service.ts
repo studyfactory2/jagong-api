@@ -35,6 +35,7 @@ import { EventsGateway } from '../realtime/events.gateway';
 import { CamSessionService } from '../cam-session/cam-session.service';
 import { runSerializableTransaction } from '../../database/serializable-transaction';
 import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
+import { lockUserAccessRow } from './member-access-lock';
 import type {
   MemberMemoResponse,
   UpdateMemberMemoResponse,
@@ -162,35 +163,45 @@ export class UsersService {
     this.assertLoginAllowed(this.accountLoginAttempts, accountKey);
     this.assertLoginAllowed(this.ipLoginAttempts, ipKey);
 
-    const response = await this.prisma.user.findFirst({
-      where: { name, branchId, isActive: true },
-      include: { branch: true },
+    const eligible: Prisma.UserWhereInput = {
+      name,
+      branchId,
+      isActive: true,
+      accessClosure: null,
+      OR: [
+        { role: { not: Role.MEMBER } },
+        { memberStatus: MemberStatus.ACTIVE },
+      ],
+    };
+    const candidate = await this.prisma.user.findFirst({
+      where: eligible,
+      select: { id: true, password: true },
     });
-
-    if (!response) return this.rejectLogin(accountKey, ipKey);
-
-    if (
-      response.role === Role.MEMBER &&
-      response.memberStatus !== MemberStatus.ACTIVE
-    ) {
-      return this.rejectLogin(accountKey, ipKey);
-    }
-
-    if (!response.password) return this.rejectLogin(accountKey, ipKey);
+    if (!candidate?.password) return this.rejectLogin(accountKey, ipKey);
 
     const isMatch = await this.authService.comparePasswords(
       password,
-      response.password,
+      candidate.password,
     );
 
     if (!isMatch) return this.rejectLogin(accountKey, ipKey);
 
-    const token = await this.authService.createToken(response, autoLogin);
+    const result = await this.prisma.$transaction(async (tx) => {
+      await lockUserAccessRow(tx, candidate.id);
+      const account = await tx.user.findFirst({
+        where: { ...eligible, id: candidate.id },
+        include: { branch: true },
+      });
+      if (!account || account.password !== candidate.password) {
+        return this.rejectLogin(accountKey, ipKey);
+      }
+      return {
+        token: await this.authService.createToken(account, autoLogin),
+        user: this.excludeAccountNotes(this.excludePassword(account)),
+      };
+    });
     this.clearLoginAttempts(accountKey, ipKey);
-    return {
-      token,
-      user: this.excludeAccountNotes(this.excludePassword(response)),
-    };
+    return result;
   }
 
   public async register(
@@ -200,14 +211,18 @@ export class UsersService {
     const { name, branchId, password } = input;
     this.policyService.assertRegistrationConsent(input);
 
+    const eligible: Prisma.UserWhereInput = {
+      name,
+      branchId,
+      role: Role.MEMBER,
+      isActive: false,
+      memberStatus: MemberStatus.ACTIVE,
+      password: '',
+      accessClosure: null,
+    };
     const response = await this.prisma.user.findFirst({
-      where: {
-        name,
-        branchId,
-        isActive: false,
-        memberStatus: MemberStatus.ACTIVE,
-        password: '',
-      },
+      where: eligible,
+      select: { id: true },
     });
 
     if (!response) {
@@ -218,10 +233,19 @@ export class UsersService {
 
     const hashedPassword = await this.authService.hashPassword(password);
 
-    const user = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.user.update({
-        where: { id: response.id },
+    return this.prisma.$transaction(async (tx) => {
+      await lockUserAccessRow(tx, response.id);
+      const updatedRows = await tx.user.updateMany({
+        where: { ...eligible, id: response.id },
         data: { password: hashedPassword, isActive: true },
+      });
+      if (!updatedRows.count) {
+        throw new NotFoundException(
+          '사전 등록된 사용자를 찾을 수 없습니다. 관리자에게 문의해주세요',
+        );
+      }
+      const updated = await tx.user.findUniqueOrThrow({
+        where: { id: response.id },
         include: { branch: true },
       });
 
@@ -232,14 +256,11 @@ export class UsersService {
         consentContext,
       );
 
-      return updated;
+      return {
+        token: await this.authService.createToken(updated),
+        user: this.excludeAccountNotes(this.excludePassword(updated)),
+      };
     });
-
-    const token = await this.authService.createToken(user);
-    return {
-      token,
-      user: this.excludeAccountNotes(this.excludePassword(user)),
-    };
   }
 
   public async getOnlineCount(): Promise<{ count: number }> {
@@ -525,6 +546,7 @@ export class UsersService {
       role: Role.MEMBER,
       isActive: false,
       memberStatus: MemberStatus.ACTIVE,
+      accessClosure: null,
       password: '',
     };
 
@@ -854,11 +876,25 @@ export class UsersService {
       data.phone = this.cleanPhone(input.phone);
     }
 
-    const response = await this.prisma.user
-      .update({
-        where: { id: userId },
-        data,
-        include: { branch: true },
+    const response = await this.prisma
+      .$transaction(async (tx) => {
+        if (input.isActive === true) {
+          await lockUserAccessRow(tx, userId);
+          if (
+            await tx.memberAccessClosure.findUnique({
+              where: { memberId: userId },
+            })
+          ) {
+            throw new ConflictException(
+              '접근이 종료된 회원은 재활성화할 수 없습니다.',
+            );
+          }
+        }
+        return tx.user.update({
+          where: { id: userId },
+          data,
+          include: { branch: true },
+        });
       })
       .catch((error: unknown) => {
         if (

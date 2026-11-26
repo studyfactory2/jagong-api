@@ -1,9 +1,10 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { MemberStatus, Role, User } from '@prisma/client';
+import { MemberStatus, Prisma, Role, User } from '@prisma/client';
 import { JwtPayload } from '../../libs/dto/user/user';
 import { PrismaService } from '../../database/prisma.service';
+import { lockUserAccessRow } from '../users/member-access-lock';
 
 @Injectable()
 export class AuthService {
@@ -41,8 +42,28 @@ export class AuthService {
 
   public async verifyToken(token: string): Promise<JwtPayload> {
     const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.userId },
+    return this.currentPrincipal(this.prisma, payload.userId);
+  }
+
+  public async admitSocket(
+    token: string,
+    joinPrivateRoom: (user: JwtPayload) => Promise<void>,
+  ): Promise<JwtPayload> {
+    const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
+    return this.prisma.$transaction(async (tx) => {
+      await lockUserAccessRow(tx, payload.userId);
+      const user = await this.currentPrincipal(tx, payload.userId);
+      await joinPrivateRoom(user);
+      return user;
+    });
+  }
+
+  private async currentPrincipal(
+    db: Pick<Prisma.TransactionClient, 'user'>,
+    userId: string,
+  ): Promise<JwtPayload> {
+    const user = await db.user.findUnique({
+      where: { id: userId, accessClosure: null },
       select: {
         id: true,
         name: true,

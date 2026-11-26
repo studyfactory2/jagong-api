@@ -48,21 +48,21 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         client.handshake.auth?.token ||
         client.handshake.headers?.authorization?.split(' ')[1];
 
-      const user = await this.authService.verifyToken(token);
-
-      // Stash identity on the socket so later events know who's talking.
-      client.data.userId = user.userId;
-      client.data.name = user.name;
-      client.data.role = user.role;
-      client.data.branchId = user.branchId;
-
-      // Join the stable private room first. Database revalidation below assigns
-      // exactly one current admin, staff, or eligible-member authority room.
-      await client.join(`user:${user.userId}`);
+      const user = await this.authService.admitSocket(
+        token,
+        async (current) => {
+          client.data.userId = current.userId;
+          client.data.name = current.name;
+          client.data.role = current.role;
+          client.data.branchId = current.branchId;
+          await client.join(`user:${current.userId}`);
+          if (!client.connected) return;
+          this.addOnline(current.userId);
+          client.data.onlineRegistered = true;
+        },
+      );
 
       if (!client.connected) return;
-      this.addOnline(user.userId);
-      client.data.onlineRegistered = true;
       await this.refreshUserSockets(user.userId);
       if (!client.connected) return;
 
@@ -232,7 +232,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (authenticatedSockets.length === 0) return;
 
     const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+      where: { id: userId, accessClosure: null },
       select: {
         role: true,
         branchId: true,

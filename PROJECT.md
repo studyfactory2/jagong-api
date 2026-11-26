@@ -240,6 +240,7 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔴 POST /api/users/update/:id
 🔴 POST /api/users/delete/:id       soft delete
 🔴 GET  /api/users/members/:id/deletion-preview  ADMIN only; impact report, no delete
+🔴 POST /api/users/members/:id/close-access      ADMIN only; close access, no delete
 ```
 
 #### Permanent member deletion — impact preview only (D1)
@@ -285,6 +286,27 @@ matching. The successful response is private/no-store.
 All impact queries share one PostgreSQL REPEATABLE READ, READ ONLY transaction.
 No deletion job, audit row, camera disconnect, receipt signing, storage request,
 or schema change. The existing soft-deactivation POST is unchanged.
+
+#### Close a member's access (D2A)
+
+`POST /api/users/members/:id/close-access` requires ADMIN and a JSON body
+`{ "confirmedMemberId": "<same UUID v4 as the path>" }`. Unknown IDs and
+non-member targets return the same 404. This is a separate operation from
+ordinary blocking or D1's read-only preview; it does not authorize a purge.
+
+The target's user row serializes access closure, activation, and new admissions.
+One transaction marks the account inactive/blocked and creates a
+`MemberAccessClosure` with the member ID, authenticated admin ID and closure time.
+Retrying returns the original closure (HTTP 200), not a new timestamp or actor.
+Existing accounts have no closure row after migration. There is no reopen endpoint.
+
+Closed accounts cannot sign in, claim a pre-registration, resume access with an
+existing Jagong JWT, open a new authenticated socket, or obtain a new workroom
+or preview token. The normal admin status and reactivation paths cannot reopen them.
+Closure preserves membership dates, payment/receipt records and study history.
+The response deliberately says `memberDeleted: false` and
+`cameraEviction: NOT_VERIFIED`. Removing an existing participant, handling a
+LiveKit token already issued and updating an open camera wall are separate steps.
 
 #### One editable memo per member (R4C1)
 

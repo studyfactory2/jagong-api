@@ -266,8 +266,21 @@ model User {
   challengeLifecycleEvents StudyChallengeLifecycleEvent[] @relation("StudyChallengeLifecycleActor")
   entryGrants        StudyRoomEntryGrant[] @relation("StudyRoomEntryGrantMember")
   grantedEntries     StudyRoomEntryGrant[] @relation("StudyRoomEntryGrantAdmin")
+  accessClosure      MemberAccessClosure?  @relation("ClosedMemberAccess")
+  accessClosuresPerformed MemberAccessClosure[] @relation("MemberAccessClosedBy")
 
   @@unique([name, branchId])
+}
+
+model MemberAccessClosure {
+  memberId   String   @id
+  closedById String
+  closedAt   DateTime @default(now())
+
+  member   User @relation("ClosedMemberAccess", fields: [memberId], references: [id], onDelete: Restrict)
+  closedBy User @relation("MemberAccessClosedBy", fields: [closedById], references: [id], onDelete: Restrict)
+
+  @@index([closedById])
 }
 
 model StudyRoomEntryGrant {

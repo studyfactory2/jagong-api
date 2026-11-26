@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import { UserDto } from '../../libs/dto/user/user';
 import { CamSessionService } from '../cam-session/cam-session.service';
 import { EventsGateway } from '../realtime/events.gateway';
 import { UsersService } from './users.service';
+import { lockUserAccessRow } from './member-access-lock';
 
 @Injectable()
 export class MemberStatusService {
@@ -50,26 +52,38 @@ export class MemberStatusService {
     userId: string,
     input: UpdateMemberStatusInput,
   ): Promise<UserDto> {
-    const member = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true, memberStatus: true },
-    });
-
-    if (!member) {
-      throw new NotFoundException('회원을 찾을 수 없습니다.');
-    }
-    if (member.role !== Role.MEMBER) {
-      throw new BadRequestException(
-        '회원 계정만 접근 상태를 변경할 수 있습니다.',
-      );
-    }
-
-    if (member.memberStatus !== input.memberStatus) {
-      await this.prisma.user.update({
+    await this.prisma.$transaction(async (tx) => {
+      await lockUserAccessRow(tx, userId);
+      const member = await tx.user.findUnique({
         where: { id: userId },
-        data: { memberStatus: input.memberStatus },
+        select: {
+          role: true,
+          memberStatus: true,
+          accessClosure: { select: { memberId: true } },
+        },
       });
-    }
+
+      if (!member) {
+        throw new NotFoundException('회원을 찾을 수 없습니다.');
+      }
+      if (member.role !== Role.MEMBER) {
+        throw new BadRequestException(
+          '회원 계정만 접근 상태를 변경할 수 있습니다.',
+        );
+      }
+      if (member.accessClosure) {
+        throw new ConflictException(
+          '접근이 종료된 회원의 상태는 변경할 수 없습니다.',
+        );
+      }
+
+      if (member.memberStatus !== input.memberStatus) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { memberStatus: input.memberStatus },
+        });
+      }
+    });
 
     if (input.memberStatus === MemberStatus.BLOCKED) {
       await Promise.all([

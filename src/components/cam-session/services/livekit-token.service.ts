@@ -5,7 +5,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { MemberStatus, Role } from '@prisma/client';
+import { MemberStatus, Role, type User } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { CamTokenInput } from '../../../libs/dto/cam-session/cam-session.input';
 import { CamTokenDto } from '../../../libs/dto/cam-session/cam-session';
@@ -15,6 +15,7 @@ import {
 } from '../../../libs/enums/workroom-mode.enum';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StudyRoomEntryService } from '../../study-room-entry/study-room-entry.service';
+import { lockUserAccessRow } from '../../users/member-access-lock';
 
 @Injectable()
 export class LiveKitTokenService {
@@ -30,7 +31,7 @@ export class LiveKitTokenService {
     console.log('issue cam token');
 
     const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+      where: { id: userId, accessClosure: null },
       select: {
         id: true,
         name: true,
@@ -129,7 +130,9 @@ export class LiveKitTokenService {
         'LIVEKIT stub: set LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET to enable real tokens',
       );
       return {
-        token: `stub.${identity}.${room}`,
+        token: await this.signIfStillAuthorized(user, () =>
+          Promise.resolve(`stub.${identity}.${room}`),
+        ),
         url,
         room,
         identity,
@@ -190,11 +193,42 @@ export class LiveKitTokenService {
     });
 
     return {
-      token: await token.toJwt(),
+      token: await this.signIfStillAuthorized(user, () => token.toJwt()),
       url,
       room,
       identity,
       canPublish,
     };
+  }
+
+  private async signIfStillAuthorized(
+    user: Pick<
+      User,
+      'id' | 'role' | 'branchId' | 'startDate' | 'membershipEnd'
+    >,
+    sign: () => Promise<string>,
+  ): Promise<string> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockUserAccessRow(tx, user.id);
+      const authorized = await tx.user.findUnique({
+        where: {
+          id: user.id,
+          role: user.role,
+          branchId: user.branchId,
+          isActive: true,
+          accessClosure: null,
+          ...(user.role === Role.MEMBER && {
+            memberStatus: MemberStatus.ACTIVE,
+            startDate: user.startDate,
+            membershipEnd: user.membershipEnd,
+          }),
+        },
+        select: { id: true },
+      });
+      if (!authorized) {
+        throw new ForbiddenException('작업장 입장 권한이 없습니다.');
+      }
+      return sign();
+    });
   }
 }

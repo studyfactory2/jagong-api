@@ -3,6 +3,7 @@ import {
   Post,
   Get,
   Header,
+  HttpCode,
   Body,
   Param,
   UseGuards,
@@ -38,6 +39,8 @@ import { UpdateMemberStatusInput } from '../../libs/dto/user/member-status.input
 import { MemberStatusService } from './member-status.service';
 import { MemberDeletionPreviewService } from './deletion-preview/member-deletion-preview.service';
 import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
+import { MemberAccessClosureService } from './member-access-closure.service';
+import { CloseMemberAccessInput } from '../../libs/dto/user/member-access-closure.input';
 
 @Controller('users')
 export class UsersController {
@@ -45,6 +48,7 @@ export class UsersController {
     private readonly usersService: UsersService,
     private readonly memberStatusService: MemberStatusService,
     private readonly deletionPreview: MemberDeletionPreviewService,
+    private readonly accessClosure: MemberAccessClosureService,
   ) {}
 
   private clientKey(request: Request): string {
@@ -175,6 +179,20 @@ export class UsersController {
     @Param('id', new ParseUUIDPipe({ version: '4' })) userId: string,
   ) {
     return this.deletionPreview.preview(actor, userId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:id/close-access')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public closeMemberAccess(
+    @AuthUser() actor: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) memberId: string,
+    @Body() input: CloseMemberAccessInput,
+  ) {
+    console.log('POST: closeMemberAccess');
+    return this.accessClosure.close(actor, memberId, input.confirmedMemberId);
   }
 
   @Roles(Role.ADMIN)
