@@ -145,6 +145,34 @@ export class CamQueryService {
     });
   }
 
+  public async getCameraRoster(
+    authUser: JwtPayload,
+    requestedBranchId?: string,
+  ) {
+    const branchId = managerBranchScope(authUser, requestedBranchId);
+    return await this.prisma.user.findMany({
+      where: { role: Role.MEMBER, branchId, accessClosure: null },
+      select: {
+        id: true,
+        name: true,
+        role: true,
+        branchId: true,
+        displayOrder: true,
+        createdAt: true,
+        phone: true,
+        examType: true,
+        residenceArea: true,
+        age: true,
+        membershipEnd: true,
+      },
+      orderBy: [
+        { displayOrder: { sort: 'asc', nulls: 'last' } },
+        { createdAt: 'asc' },
+        { id: 'asc' },
+      ],
+    });
+  }
+
   // The monitoring grid: who is currently present in the all-day work room.
   public async getSessions(
     input: GetSessionsInput,

@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Header,
   Body,
   Query,
   Req,
@@ -20,6 +21,7 @@ import {
   JoinCamInput,
   LeaveCamInput,
   CamTokenInput,
+  GetCamRosterInput,
   GetSessionsInput,
   UpdateWorkroomModeInput,
   WarnStudentInput,
@@ -103,6 +105,21 @@ export class CamSessionController {
   }
 
   // ════════════ ADMIN / STAFF (manager) ════════════
+  @Roles(Role.ADMIN, Role.STAFF)
+  @UseGuards(RolesGuard)
+  @Get('roster')
+  @Header('Cache-Control', 'private, no-store')
+  public async getCameraRoster(
+    @AuthUser() authUser: JwtPayload,
+    @Query() input: GetCamRosterInput,
+  ) {
+    console.log('GET: getCameraRoster');
+    return await this.camSessionService.getCameraRoster(
+      authUser,
+      input.branchId,
+    );
+  }
+
   @Roles(Role.ADMIN, Role.STAFF)
   @UseGuards(RolesGuard)
   @Get('sessions')

@@ -43,6 +43,12 @@ export class GetSessionsInput {
   branchId?: string;
 }
 
+export class GetCamRosterInput {
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
+}
+
 export class CamTokenInput {
   @IsOptional()
   @IsUUID()

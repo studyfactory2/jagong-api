@@ -68,6 +68,10 @@ export class CamSessionService {
     return await this.queries.getRoomMembers(userId);
   }
 
+  public async getCameraRoster(authUser: JwtPayload, branchId?: string) {
+    return await this.queries.getCameraRoster(authUser, branchId);
+  }
+
   public async issueCamToken(
     userId: string,
     input: CamTokenInput = {},

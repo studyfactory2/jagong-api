@@ -334,6 +334,27 @@ this operation. The existing blocked-member study reconciliation still ends
 open study sessions. Updating already-open camera-wall screens is a separate
 frontend task.
 
+#### Manager camera roster (D2C1)
+
+`GET /api/cam/roster` is the authoritative member list for the manager camera
+wall. ADMIN may request all branches or pass `?branchId=<UUID>`. STAFF can
+read only their assigned branch; a different requested branch or no assigned
+branch is forbidden. Responses are private and not cached.
+
+It returns member ID, name, role, branch ID, display order, creation time,
+phone, qualification, region, age and membership end, for the existing card
+layout, search and paging. Numbered members come first; ties use creation
+time and then ID. The only member exclusion is a permanent access closure:
+offline, inactive, expired, and ordinarily blocked members remain. The shared
+member directory, session reads, and payment and study history are unchanged.
+
+After the **first committed** closure, all admins and only staff in the
+affected branch receive `cam:roster-removed` with `{ userId }`. A member
+with no branch notifies admins only. This notification does not wait for or
+prove LiveKit eviction. Normal `cam:leave` still only means a change of
+presence. A closure retry does not replay roster removal; clients should
+refetch the roster on initial load and reconnect to recover missed events.
+
 #### One editable memo per member (R4C1)
 
 The admin's member-name / memo / payment-history view reuses `User.notes` as one
