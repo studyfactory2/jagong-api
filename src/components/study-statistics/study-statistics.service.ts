@@ -117,36 +117,54 @@ export class StudyStatisticsService {
   ): Promise<AdminCameraWeeklyStudyDto> {
     const branchId = managerBranchScope(authUser);
     const window = this.studyDuration.currentWeekWindow(generatedAt);
+    const windows = {
+      today: this.studyDuration.todayWindow(generatedAt),
+      currentWeek: window,
+      previousWeek: {
+        startsAt: addSeoulDays(window.startsAt, -7),
+        endsAtExclusive: window.startsAt,
+      },
+    };
 
-    return await this.prisma.$transaction(async (tx) => {
-      const members = await tx.user.findMany({
-        where: {
-          role: Role.MEMBER,
-          ...(branchId ? { branchId } : {}),
-        },
-        select: { id: true },
-        orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
-        take: 1000,
-      });
-      const totals = await this.studyDuration.aggregateUsersInTransaction(
-        tx,
-        members.map((member) => member.id),
-        window,
-        generatedAt,
-      );
-      const totalsByUserId = new Map(
-        totals.map((total) => [total.userId, total.studySeconds]),
-      );
-
-      return {
-        generatedAt,
-        window,
-        members: members.map((member) => ({
-          userId: member.id,
-          studySeconds: totalsByUserId.get(member.id) ?? 0,
-        })),
-      };
-    });
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        const members = await tx.user.findMany({
+          where: {
+            role: Role.MEMBER,
+            ...(branchId ? { branchId } : {}),
+          },
+          select: { id: true },
+          orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+          take: 1000,
+        });
+        const totals =
+          await this.studyDuration.aggregateCameraWindowsInTransaction(
+            tx,
+            members.map((member) => member.id),
+            windows,
+            generatedAt,
+          );
+        const byId = new Map(totals.map((total) => [total.userId, total]));
+        return {
+          generatedAt,
+          window,
+          windows,
+          members: members.map(({ id }) => {
+            const total = byId.get(id);
+            const currentWeekStudySeconds = total?.currentWeekStudySeconds ?? 0;
+            return {
+              userId: id,
+              studySeconds: currentWeekStudySeconds,
+              todayStudySeconds: total?.todayStudySeconds ?? 0,
+              currentWeekStudySeconds,
+              previousWeekStudySeconds: total?.previousWeekStudySeconds ?? 0,
+            };
+          }),
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   public async getWeeklyLeaderboard(

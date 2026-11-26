@@ -27,6 +27,13 @@ export type StudyDurationBucket = Readonly<{
 
 type StudyIntervalClient = Pick<Prisma.TransactionClient, 'studyInterval'>;
 
+type CameraStudyTotals = {
+  userId: string;
+  todayStudySeconds: number;
+  currentWeekStudySeconds: number;
+  previousWeekStudySeconds: number;
+};
+
 @Injectable()
 export class StudyDurationAggregationService {
   constructor(private readonly prisma: PrismaService) {}
@@ -96,6 +103,47 @@ export class StudyDurationAggregationService {
     now: Date = new Date(),
   ): Promise<UserStudyDuration[]> {
     return await this.aggregateUsersWithClient(tx, userIds, window, now);
+  }
+
+  public async aggregateCameraWindowsInTransaction(
+    tx: Prisma.TransactionClient,
+    userIds: string[],
+    windows: {
+      today: StudyDurationWindow;
+      currentWeek: StudyDurationWindow;
+      previousWeek: StudyDurationWindow;
+    },
+    now: Date,
+  ): Promise<CameraStudyTotals[]> {
+    if (!userIds.length) return [];
+
+    // Prisma DateTime columns store UTC clock values as timestamp without time zone.
+    const utc = (date: Date) =>
+      Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+    const secondsIn = (window: StudyDurationWindow) => {
+      const start = utc(window.startsAt);
+      const end = utc(
+        window.endsAtExclusive < now ? window.endsAtExclusive : now,
+      );
+      return Prisma.sql`FLOOR(SUM(EXTRACT(EPOCH FROM GREATEST(
+        interval '0 seconds',
+        LEAST(COALESCE("endedAt", ${end}), ${end}) - GREATEST("startedAt", ${start})
+      ))))::double precision`;
+    };
+
+    // One grouped read per camera poll; do not transfer individual study intervals.
+    return tx.$queryRaw<CameraStudyTotals[]>`
+      SELECT "userId",
+             ${secondsIn(windows.today)} AS "todayStudySeconds",
+             ${secondsIn(windows.currentWeek)} AS "currentWeekStudySeconds",
+             ${secondsIn(windows.previousWeek)} AS "previousWeekStudySeconds"
+      FROM "StudyInterval"
+      WHERE "userId" IN (${Prisma.join(userIds)})
+        AND "state" = 'STUDY'
+        AND "startedAt" < ${utc(now)}
+        AND ("endedAt" IS NULL OR "endedAt" > ${utc(windows.previousWeek.startsAt)})
+      GROUP BY "userId"
+    `;
   }
 
   private async aggregateUserWithClient(

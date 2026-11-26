@@ -739,12 +739,20 @@ No schema migration, consultation read tracking, or payment changes in this slic
 🔵 GET /api/study-statistics/me/weekly?limit=12&before=YYYY-MM-DD  own full-week history
 🔴 GET /api/study-statistics/members/:id/weekly?limit=12&before=YYYY-MM-DD  exact member full-week history
 🔵 GET /api/study-statistics/leaderboard/weekly         same-branch weekly ranking
+🔴 GET /api/study-statistics/camera/weekly              camera roster study totals (ADMIN / same-branch STAFF)
 ```
 
 > Monthly reports query overlapping `STUDY` intervals once, split them at Seoul midnights,
 > include every selected-month date (including zero/future dates), and derive clipped
 > Monday–Sunday week totals plus the month total from those daily buckets. Open intervals are
 > counted only through `generatedAt`; no timetable or camera-on time is inferred as study.
+
+Camera totals use one read-only roster snapshot. `windows.today`, `windows.currentWeek`
+and `windows.previousWeek` describe half-open Seoul calendar windows (Monday–Sunday
+weeks); open intervals and the current day/week are counted only through `generatedAt`.
+Each roster member has `todayStudySeconds`, `currentWeekStudySeconds` and
+`previousWeekStudySeconds`, including zeros. The existing `window` and member
+`studySeconds` still mean the current week. No membership or payment data is returned.
 
 #### Read-only Monday–Sunday history
 

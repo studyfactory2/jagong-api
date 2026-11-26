@@ -17,11 +17,19 @@ export class StudyStatisticsDto {
 export class AdminCameraWeeklyStudyMemberDto {
   userId: string;
   studySeconds: number;
+  todayStudySeconds: number;
+  currentWeekStudySeconds: number;
+  previousWeekStudySeconds: number;
 }
 
 export class AdminCameraWeeklyStudyDto {
   generatedAt: Date;
   window: StudyStatisticsWindowDto;
+  windows: {
+    today: StudyStatisticsWindowDto;
+    currentWeek: StudyStatisticsWindowDto;
+    previousWeek: StudyStatisticsWindowDto;
+  };
   members: AdminCameraWeeklyStudyMemberDto[];
 }
 
