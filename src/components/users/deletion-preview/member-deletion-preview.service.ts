@@ -3,10 +3,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
+import { MemberStatus, Prisma, Role } from '@prisma/client';
+import { ClosedMemberCameraService } from '../../cam-session/services/closed-member-camera.service';
 import { PrismaService } from '../../../database/prisma.service';
 import type { JwtPayload } from '../../../libs/dto/user/user';
 import { readMemberDeletionFinance } from './member-deletion-finance';
+import { readMemberReadinessChecks } from './member-deletion-readiness-checks';
 
 const limits = [
   'PROVIDER_PRESENCE_AND_OUTSTANDING_TOKENS_NOT_CHECKED',
@@ -66,9 +68,57 @@ async function readCamera(tx: Prisma.TransactionClient, userId: string) {
 
 @Injectable()
 export class MemberDeletionPreviewService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cameras: ClosedMemberCameraService,
+  ) {}
 
-  public preview(actor: JwtPayload, userId: string) {
+  public async preview(actor: JwtPayload, userId: string) {
+    return (await this.snapshot(actor, userId, false)).impact;
+  }
+
+  public async readiness(actor: JwtPayload, userId: string) {
+    const { impact, closedAt, extraBlockers } = await this.snapshot(
+      actor,
+      userId,
+      true,
+    );
+    const blockers = [...impact.blockers, ...extraBlockers];
+    if (!closedAt) blockers.push('PERMANENT_ACCESS_CLOSURE_REQUIRED');
+    else if (
+      impact.member.isActive ||
+      impact.member.memberStatus !== MemberStatus.BLOCKED
+    )
+      blockers.push('ACCESS_CLOSURE_STATE_INCONSISTENT');
+
+    // Only an otherwise eligible snapshot needs a provider read. Never hold
+    // the database transaction open for LiveKit, or evict participants here.
+    const camera = blockers.length
+      ? { state: 'NOT_CHECKED' as const, checkedAt: null }
+      : await this.cameras.observePresence(impact.member.id);
+    if (camera.state === 'PRESENT') blockers.push('CAMERA_PARTICIPANT_PRESENT');
+    if (camera.state === 'UNKNOWN')
+      blockers.push('CAMERA_ABSENCE_NOT_VERIFIED');
+    return {
+      mode: 'READINESS_ONLY' as const,
+      executable: false as const,
+      status: blockers.length
+        ? ('BLOCKED' as const)
+        : ('READY_FOR_FINAL_RECHECK' as const),
+      memberId: impact.member.id,
+      snapshotAt: impact.generatedAt,
+      closedAt,
+      blockers,
+      camera,
+      limitations: [
+        'PROVIDER_OBSERVATION_IS_POINT_IN_TIME',
+        'RETENTION_PERIODS_AND_EXTERNAL_HOLDS_NOT_VERIFIED',
+        'UNLINKED_RECORDS_EXTERNAL_FILES_AND_BACKUPS_NOT_INSPECTED',
+      ] as const,
+    };
+  }
+
+  private snapshot(actor: JwtPayload, userId: string, forReadiness: boolean) {
     if (actor?.role !== Role.ADMIN || !actor.userId) {
       throw new ForbiddenException(
         '관리자만 회원 삭제 영향을 조회할 수 있습니다.',
@@ -86,6 +136,7 @@ export class MemberDeletionPreviewService {
             branchId: true,
             isActive: true,
             memberStatus: true,
+            accessClosure: forReadiness && { select: { closedAt: true } },
             userPref: { select: { userId: true } },
             chatRoom: { select: { userId: true } },
             _count: {
@@ -113,7 +164,13 @@ export class MemberDeletionPreviewService {
         });
         if (!row) throw new NotFoundException('회원을 찾을 수 없습니다.');
         const generatedAt = new Date();
-        const { _count: counts, userPref, chatRoom, ...member } = row;
+        const {
+          _count: counts,
+          userPref,
+          chatRoom,
+          accessClosure,
+          ...member
+        } = row;
         const [
           camera,
           finance,
@@ -125,6 +182,7 @@ export class MemberDeletionPreviewService {
           notifications,
           camAlerts,
           challengeEvents,
+          extraBlockers,
         ] = await Promise.all([
           readCamera(tx, userId),
           readMemberDeletionFinance(tx, userId),
@@ -147,6 +205,7 @@ export class MemberDeletionPreviewService {
           tx.studyChallengeLifecycleEvent.count({
             where: { challenge: { userId } },
           }),
+          forReadiness ? readMemberReadinessChecks(tx, userId) : [],
         ]);
 
         const policyReview = {
@@ -198,7 +257,7 @@ export class MemberDeletionPreviewService {
         }
         if (Object.values(policyReview).some((n) => n > 0))
           blockers.push('RELATED_RECORDS_REQUIRE_POLICY_REVIEW');
-        return {
+        const impact = {
           mode: 'PREVIEW_ONLY' as const,
           executable: false as const,
           generatedAt,
@@ -220,6 +279,11 @@ export class MemberDeletionPreviewService {
           camera,
           blockers,
           limitations: limits,
+        };
+        return {
+          impact,
+          closedAt: accessClosure?.closedAt ?? null,
+          extraBlockers,
         };
       },
       {

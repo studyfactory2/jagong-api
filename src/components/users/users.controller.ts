@@ -183,6 +183,17 @@ export class UsersController {
 
   @Roles(Role.ADMIN)
   @UseGuards(RolesGuard)
+  @Get('members/:id/deletion-readiness')
+  @Header('Cache-Control', 'private, no-store')
+  public getMemberDeletionReadiness(
+    @AuthUser() actor: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) userId: string,
+  ) {
+    return this.deletionPreview.readiness(actor, userId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
   @Post('members/:id/close-access')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')

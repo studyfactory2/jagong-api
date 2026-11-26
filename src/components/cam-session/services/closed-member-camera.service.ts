@@ -9,6 +9,10 @@ type Rooms = Pick<
 >;
 type Seen = { room: string; identity: string; memberId: string };
 type Census = { complete: boolean; seen: Seen[] };
+type Presence = {
+  state: 'PRESENT' | 'UNKNOWN' | 'ABSENT_AS_OF';
+  checkedAt: string | null;
+};
 type Eviction = {
   cameraEviction: 'PENDING' | 'ABSENT_AS_OF';
   cameraVerifiedAt: string | null;
@@ -34,6 +38,38 @@ export class ClosedMemberCameraService {
   private retrying = false;
 
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Read-only provider observation, not an eviction or proof against re-entry. */
+  public async observePresence(memberId: string): Promise<Presence> {
+    const unknown: Presence = { state: 'UNKNOWN', checkedAt: null };
+    if (!UUID.test(memberId)) return unknown;
+    const budget = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        this.createLiveKitClient().then((client) =>
+          this.census(client, true, budget.signal),
+        ),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            budget.abort();
+            resolve(null);
+          }, 8000);
+        }),
+      ]);
+      if (!result) return unknown;
+      const present = result.seen.some((p) => p.memberId === memberId);
+      if (!present && !result.complete) return unknown;
+      return {
+        state: present ? 'PRESENT' : 'ABSENT_AS_OF',
+        checkedAt: new Date().toISOString(),
+      };
+    } catch {
+      return unknown;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   public async evictAndVerify(memberId: string): Promise<Eviction> {
     try {
@@ -128,10 +164,24 @@ export class ClosedMemberCameraService {
   }
 
   private async census(
-    client: Rooms,
+    client: Pick<Rooms, 'listRooms' | 'listParticipants'>,
     checkRoomChanges = false,
+    observation?: AbortSignal,
   ): Promise<Census> {
-    const rooms = await client.listRooms();
+    const readRooms = async () => {
+      observation?.throwIfAborted();
+      const rooms = await client.listRooms();
+      if (
+        observation &&
+        (rooms.length > 32 ||
+          rooms.some((r) => !r.name || !r.sid) ||
+          new Set(rooms.map((r) => r.name)).size !== rooms.length)
+      ) {
+        throw new Error('Cannot verify camera room inventory');
+      }
+      return rooms;
+    };
+    const rooms = await readRooms();
     // Room names are reusable. Guard a verification census against new rooms
     // and room generations changing underneath listParticipants(name).
     const generation = (rs: typeof rooms) =>
@@ -141,6 +191,7 @@ export class ClosedMemberCameraService {
     let complete = true;
     const seen: Seen[] = [];
     for (let i = 0; i < rooms.length; i += 4) {
+      observation?.throwIfAborted();
       await Promise.all(
         rooms.slice(i, i + 4).map(async (room) => {
           try {
@@ -160,10 +211,7 @@ export class ClosedMemberCameraService {
         }),
       );
     }
-    if (
-      checkRoomChanges &&
-      generation(rooms) !== generation(await client.listRooms())
-    )
+    if (checkRoomChanges && generation(rooms) !== generation(await readRooms()))
       complete = false;
     return { complete, seen };
   }

@@ -240,6 +240,7 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔴 POST /api/users/update/:id
 🔴 POST /api/users/delete/:id       soft delete
 🔴 GET  /api/users/members/:id/deletion-preview  ADMIN only; impact report, no delete
+🔴 GET  /api/users/members/:id/deletion-readiness  ADMIN only; read-only safety checks
 🔴 POST /api/users/members/:id/close-access      ADMIN only; close access, no delete
 ```
 
@@ -354,6 +355,30 @@ with no branch notifies admins only. This notification does not wait for or
 prove LiveKit eviction. Normal `cam:leave` still only means a change of
 presence. A closure retry does not replay roster removal; clients should
 refetch the roster on initial load and reconnect to recover missed events.
+
+#### Permanent member deletion — readiness (D3A)
+
+`GET /api/users/members/:id/deletion-readiness` checks one exact member UUID
+for ADMIN only. It does not accept a previous preview, a camera result or
+an override from the caller. It does not close access, evict, archive or delete.
+The separate D1 impact preview remains database-only, with its original contract.
+
+- The response is private/no-store. A read-only repeatable-read snapshot reuses
+  D1's blockers (including unsettled payments, conflicting ownership and
+  financial/policy review). D3A also requires a permanent closure with consistent
+  access flags and checks for actor-side or conflicting study ownership links.
+  Ordinary blocking or expiry is not permanent closure.
+- If database checks block, the camera is `NOT_CHECKED`. Otherwise, outside
+  the transaction, check LiveKit for the publisher and previews without
+  disconnecting anyone. A matching participant (`PRESENT`) or inconclusive
+  observation (`UNKNOWN`) blocks; only a complete observation can say
+  `ABSENT_AS_OF`. A missing configuration or unavailable provider is not absence.
+- Both `BLOCKED` and `READY_FOR_FINAL_RECHECK` are non-executable. The latter
+  means the implemented checks found no current blocker, not clearance to erase.
+  External holds, retention policy, outstanding tokens, files, backups and
+  changes after the observations are not ruled out. A future deletion operation
+  must re-check ownership, blockers and provider state, independently resolve
+  retention, and preserve the durable access-closure protection.
 
 #### One editable memo per member (R4C1)
 
