@@ -9,3 +9,8 @@ export class PermanentMemberDeletionInput extends CloseMemberAccessInput {
   @Equals('DELETE_PERMANENTLY')
   confirmation!: 'DELETE_PERMANENTLY';
 }
+
+export class CloseStaffAccessInput {
+  @IsUUID('4')
+  confirmedStaffId!: string;
+}

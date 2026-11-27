@@ -40,8 +40,10 @@ import { MemberStatusService } from './member-status.service';
 import { MemberDeletionPreviewService } from './deletion-preview/member-deletion-preview.service';
 import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
 import { MemberAccessClosureService } from './member-access-closure.service';
+import { StaffAccessClosureService } from './staff-access-closure.service';
 import {
   CloseMemberAccessInput,
+  CloseStaffAccessInput,
   PermanentMemberDeletionInput,
 } from '../../libs/dto/user/member-access-closure.input';
 import { MemberPermanentDeletionService } from './member-permanent-deletion.service';
@@ -54,6 +56,7 @@ export class UsersController {
     private readonly deletionPreview: MemberDeletionPreviewService,
     private readonly accessClosure: MemberAccessClosureService,
     private readonly permanentDeletion: MemberPermanentDeletionService,
+    private readonly staffAccessClosure: StaffAccessClosureService,
   ) {}
 
   private clientKey(request: Request): string {
@@ -143,6 +146,23 @@ export class UsersController {
   public async createStaff(@Body() input: CreateStaffInput) {
     console.log('POST: createStaff');
     return await this.usersService.createStaff(input);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('staff/:id/close-access')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public closeStaffAccess(
+    @AuthUser() actor: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) staffId: string,
+    @Body() input: CloseStaffAccessInput,
+  ) {
+    return this.staffAccessClosure.close(
+      actor,
+      staffId,
+      input.confirmedStaffId,
+    );
   }
 
   @Roles(Role.ADMIN, Role.STAFF)

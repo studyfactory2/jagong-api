@@ -236,6 +236,7 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔴 POST /api/users/pre-register     { name, branchId, age?, phone?, examType?, notes? }
 🔴 GET  /api/users/pre-registrations pending registration list (pagination/branch/search)
 🔴 POST /api/users/staff
+🔴 POST /api/users/staff/:id/close-access       ADMIN only; close STAFF access, preserve history
 🔴 GET  /api/users                  list (passwords stripped)
 🔴 POST /api/users/update/:id
 🔴 POST /api/users/delete/:id       soft delete
@@ -288,6 +289,16 @@ matching. The successful response is private/no-store.
 All impact queries share one PostgreSQL REPEATABLE READ, READ ONLY transaction.
 No deletion job, audit row, camera disconnect, receipt signing, storage request,
 or schema change. The existing soft-deactivation POST is unchanged.
+
+#### Close a staff account's access
+
+For **직원 이용 종료**, send `{ "confirmedStaffId": "<same staff UUID>" }` to
+`POST /api/users/staff/:id/close-access`. Only a current ADMIN can close a STAFF
+account. The user and past attendance/undo records stay intact. The closure removes
+the account from directory reads and denies login, authenticated requests, and new
+socket/camera sessions. A retry returns the original actor and timestamp and checks
+connections again. If LiveKit cannot confirm eviction, `cameraEviction: "PENDING"`
+means camera cleanup will retry; the staff account is already closed.
 
 #### Close a member's access (D2A)
 

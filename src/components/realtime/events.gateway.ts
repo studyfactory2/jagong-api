@@ -244,6 +244,19 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
     const referenceAt = new Date();
 
+    if (
+      !user &&
+      authenticatedSockets.some((socket) => socket.data.role === Role.STAFF)
+    ) {
+      // Closed staff are absent from the authorized account query. Notify all
+      // their tabs before disconnecting, including on the periodic retry.
+      await this.disconnectWithNotice(authenticatedSockets, {
+        code: 'STAFF_ACCESS_CLOSED',
+        message: '관리자에 의해 직원 이용이 종료되었습니다.',
+      });
+      return;
+    }
+
     for (const socket of authenticatedSockets) {
       if (
         !user ||
@@ -300,8 +313,18 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         socket.data?.userId === userId && socket.data.onlineRegistered === true,
     );
 
+    await this.disconnectWithNotice(
+      authenticatedSockets,
+      MEMBER_BLOCKED_SESSION_PAYLOAD,
+    );
+  }
+
+  private async disconnectWithNotice(
+    sockets: Awaited<ReturnType<Server['fetchSockets']>>,
+    payload: { code: string; message: string },
+  ): Promise<void> {
     await Promise.all(
-      authenticatedSockets.map(async (socket) => {
+      sockets.map(async (socket) => {
         for (const room of [...socket.rooms]) {
           if (this.isAuthorityRoom(room)) socket.leave(room);
         }
@@ -316,11 +339,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
           };
 
           const timeout = setTimeout(settle, SESSION_REVOKED_ACK_TIMEOUT_MS);
-          socket.emit(
-            'session:revoked',
-            MEMBER_BLOCKED_SESSION_PAYLOAD,
-            settle,
-          );
+          socket.emit('session:revoked', payload, settle);
         });
         socket.disconnect(true);
       }),

@@ -8,6 +8,7 @@ import { CamSessionModule } from '../cam-session/cam-session.module';
 import { MemberStatusService } from './member-status.service';
 import { MemberDeletionPreviewService } from './deletion-preview/member-deletion-preview.service';
 import { MemberAccessClosureService } from './member-access-closure.service';
+import { StaffAccessClosureService } from './staff-access-closure.service';
 import {
   MEMBER_ERASURE_CLEARANCE,
   MemberPermanentDeletionService,
@@ -22,6 +23,7 @@ import {
     MemberStatusService,
     MemberDeletionPreviewService,
     MemberAccessClosureService,
+    StaffAccessClosureService,
     MemberPermanentDeletionService,
     {
       provide: MEMBER_ERASURE_CLEARANCE,
