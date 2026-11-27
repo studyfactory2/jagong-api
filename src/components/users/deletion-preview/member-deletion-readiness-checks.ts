@@ -44,6 +44,7 @@ export async function readMemberReadinessChecks(
     tx.$queryRaw<{ actor: boolean; study: boolean }[]>`
       SELECT (
         EXISTS (SELECT 1 FROM "Payment" WHERE "confirmedById" = ${memberId} OR "discountedById" = ${memberId})
+        OR EXISTS (SELECT 1 FROM "MemberDeletionReceipt" WHERE "deletedById" = ${memberId})
         OR EXISTS (SELECT 1 FROM "Consultation" WHERE "reviewedById" = ${memberId})
         OR EXISTS (SELECT 1 FROM "CamAlert" WHERE "acknowledgedById" = ${memberId})
         OR EXISTS (SELECT 1 FROM "Attendance" WHERE "markedBy" = ${memberId})

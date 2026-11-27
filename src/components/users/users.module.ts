@@ -8,6 +8,11 @@ import { CamSessionModule } from '../cam-session/cam-session.module';
 import { MemberStatusService } from './member-status.service';
 import { MemberDeletionPreviewService } from './deletion-preview/member-deletion-preview.service';
 import { MemberAccessClosureService } from './member-access-closure.service';
+import {
+  MEMBER_ERASURE_CLEARANCE,
+  MemberPermanentDeletionService,
+  unavailableErasureClearance,
+} from './member-permanent-deletion.service';
 
 @Module({
   imports: [AuthModule, PolicyModule, RealtimeModule, CamSessionModule],
@@ -17,6 +22,11 @@ import { MemberAccessClosureService } from './member-access-closure.service';
     MemberStatusService,
     MemberDeletionPreviewService,
     MemberAccessClosureService,
+    MemberPermanentDeletionService,
+    {
+      provide: MEMBER_ERASURE_CLEARANCE,
+      useValue: unavailableErasureClearance,
+    },
   ],
 })
 export class UsersModule {}

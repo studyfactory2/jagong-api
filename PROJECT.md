@@ -241,6 +241,7 @@ All routes prefixed `/api`. Legend: 🟢 public · 🔵 user (AuthGuard) · 🔴
 🔴 POST /api/users/delete/:id       soft delete
 🔴 GET  /api/users/members/:id/deletion-preview  ADMIN only; impact report, no delete
 🔴 GET  /api/users/members/:id/deletion-readiness  ADMIN only; read-only safety checks
+🔴 POST /api/users/members/:id/permanent-deletion  ADMIN only; independently cleared, closed members only
 🔴 POST /api/users/members/:id/close-access      ADMIN only; close access, no delete
 ```
 
@@ -379,6 +380,40 @@ The separate D1 impact preview remains database-only, with its original contract
   changes after the observations are not ruled out. A future deletion operation
   must re-check ownership, blockers and provider state, independently resolve
   retention, and preserve the durable access-closure protection.
+
+#### Permanent member deletion — guarded transaction (D3B)
+
+This is separate from both ordinary access restriction and permanent access
+closure. The endpoint never closes an account implicitly. It requires an ADMIN,
+the exact member UUID v4, and
+`{ "confirmedMemberId": "<same UUID>", "confirmation": "DELETE_PERMANENTLY" }`.
+The confirmation is not a retention waiver. No client-supplied clearance,
+preview or provider timestamp can unlock the operation.
+
+- **Default: no erasure.** There is no trusted external-hold/retention reviewer
+  connected. The server-side clearance provider returns no approval, so an
+  otherwise eligible new request gets 409 `EXTERNAL_RETENTION_CLEARANCE_REQUIRED`.
+  The successful path is exercised only with independent, expiring clearance
+  bound to the exact member and closure in disposable tests. No payment,
+  refund, receipt file, external storage or backup purge is implemented.
+- Every new attempt reads D3A afresh and requires observed provider absence.
+  The final serializable transaction locks the member, rechecks the admin,
+  closure, ownership, and all database blockers and enforces observation and
+  clearance freshness. Existing payments, grants, policy-review records, open
+  study/camera activity, incomplete provider results, and competing ownership
+  cannot be overridden. Only the exact member's eligible completed study
+  intervals/sessions, preferences, closure and profile are removed.
+- In that same transaction, a minimal `MemberDeletionReceipt` survives the
+  profile: opaque member ID, acting admin ID and completion timestamp, with
+  no name, contact, financial data or profile FK. Errors roll back *all*
+  changes. The original result is recoverable by exact member ID after a lost
+  response. HTTP 200 returns only `memberId`, `deletedAt` and status
+  (`DELETED` or `ALREADY_DELETED`); a blocked request never creates a receipt.
+- After successful erasure, refreshing the existing directory/search/count no
+  longer returns the old user. That UUID remains denied by the camera webhook
+  and reconciliation sweep for late joins, including preview identities. The
+  provider can still briefly accept an old token before it is removed.
+  The new migration is required before starting this backend version.
 
 #### One editable memo per member (R4C1)
 

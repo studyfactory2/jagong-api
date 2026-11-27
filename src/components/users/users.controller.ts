@@ -40,7 +40,11 @@ import { MemberStatusService } from './member-status.service';
 import { MemberDeletionPreviewService } from './deletion-preview/member-deletion-preview.service';
 import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
 import { MemberAccessClosureService } from './member-access-closure.service';
-import { CloseMemberAccessInput } from '../../libs/dto/user/member-access-closure.input';
+import {
+  CloseMemberAccessInput,
+  PermanentMemberDeletionInput,
+} from '../../libs/dto/user/member-access-closure.input';
+import { MemberPermanentDeletionService } from './member-permanent-deletion.service';
 
 @Controller('users')
 export class UsersController {
@@ -49,6 +53,7 @@ export class UsersController {
     private readonly memberStatusService: MemberStatusService,
     private readonly deletionPreview: MemberDeletionPreviewService,
     private readonly accessClosure: MemberAccessClosureService,
+    private readonly permanentDeletion: MemberPermanentDeletionService,
   ) {}
 
   private clientKey(request: Request): string {
@@ -204,6 +209,24 @@ export class UsersController {
   ) {
     console.log('POST: closeMemberAccess');
     return this.accessClosure.close(actor, memberId, input.confirmedMemberId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:id/permanent-deletion')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  public deleteMemberPermanently(
+    @AuthUser() actor: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) memberId: string,
+    @Body() input: PermanentMemberDeletionInput,
+  ) {
+    return this.permanentDeletion.erase(
+      actor,
+      memberId,
+      input.confirmedMemberId,
+      input.confirmation,
+    );
   }
 
   @Roles(Role.ADMIN)

@@ -78,18 +78,10 @@ export class MemberDeletionPreviewService {
   }
 
   public async readiness(actor: JwtPayload, userId: string) {
-    const { impact, closedAt, extraBlockers } = await this.snapshot(
+    const { impact, closedAt, blockers } = await this.databaseReadiness(
       actor,
       userId,
-      true,
     );
-    const blockers = [...impact.blockers, ...extraBlockers];
-    if (!closedAt) blockers.push('PERMANENT_ACCESS_CLOSURE_REQUIRED');
-    else if (
-      impact.member.isActive ||
-      impact.member.memberStatus !== MemberStatus.BLOCKED
-    )
-      blockers.push('ACCESS_CLOSURE_STATE_INCONSISTENT');
 
     // Only an otherwise eligible snapshot needs a provider read. Never hold
     // the database transaction open for LiveKit, or evict participants here.
@@ -118,16 +110,42 @@ export class MemberDeletionPreviewService {
     };
   }
 
-  private snapshot(actor: JwtPayload, userId: string, forReadiness: boolean) {
+  public async databaseReadiness(
+    actor: JwtPayload,
+    userId: string,
+    transaction?: Prisma.TransactionClient,
+  ) {
+    const { impact, closedAt, extraBlockers } = await this.snapshot(
+      actor,
+      userId,
+      true,
+      transaction,
+    );
+    const blockers = [...impact.blockers, ...extraBlockers];
+    if (!closedAt) blockers.push('PERMANENT_ACCESS_CLOSURE_REQUIRED');
+    else if (
+      impact.member.isActive ||
+      impact.member.memberStatus !== MemberStatus.BLOCKED
+    )
+      blockers.push('ACCESS_CLOSURE_STATE_INCONSISTENT');
+    return { impact, closedAt, blockers };
+  }
+
+  private snapshot(
+    actor: JwtPayload,
+    userId: string,
+    forReadiness: boolean,
+    transaction?: Prisma.TransactionClient,
+  ) {
     if (actor?.role !== Role.ADMIN || !actor.userId) {
       throw new ForbiddenException(
         '관리자만 회원 삭제 영향을 조회할 수 있습니다.',
       );
     }
 
-    return this.prisma.$transaction(
+    return this.withSnapshot(
+      // Execution uses exactly the same ownership and blocker queries under its write lock.
       async (tx) => {
-        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
         const row = await tx.user.findFirst({
           where: { id: userId, role: Role.MEMBER },
           select: {
@@ -285,6 +303,20 @@ export class MemberDeletionPreviewService {
           closedAt: accessClosure?.closedAt ?? null,
           extraBlockers,
         };
+      },
+      transaction,
+    );
+  }
+
+  private withSnapshot<T>(
+    read: (tx: Prisma.TransactionClient) => Promise<T>,
+    transaction?: Prisma.TransactionClient,
+  ) {
+    if (transaction) return read(transaction);
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        return read(tx);
       },
       {
         isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,

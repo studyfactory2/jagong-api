@@ -283,6 +283,13 @@ model MemberAccessClosure {
   @@index([closedById])
 }
 
+// This minimal receipt must outlive the deleted profile for retries and camera eviction.
+model MemberDeletionReceipt {
+  memberId    String   @id
+  deletedAt   DateTime @default(now())
+  deletedById String
+}
+
 model StudyRoomEntryGrant {
   id              String   @id @default(uuid())
   userId          String

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import { Prisma } from '@prisma/client';
 import type { RoomServiceClient } from 'livekit-server-sdk';
 import { PrismaService } from '../../../database/prisma.service';
 
@@ -113,21 +114,13 @@ export class ClosedMemberCameraService {
     if (this.retrying) return;
     this.retrying = true;
     try {
-      if (
-        !(await this.prisma.memberAccessClosure.findFirst({
-          select: { memberId: true },
-        }))
-      )
-        return;
+      if (!(await this.deniedMemberIds()).length) return;
       const client = await this.createLiveKitClient();
       const first = await this.census(client);
       const ids = [...new Set(first.seen.map((p) => p.memberId))];
       const closed = new Set<string>();
       for (let i = 0; i < ids.length; i += 150) {
-        const rows = await this.prisma.memberAccessClosure.findMany({
-          where: { memberId: { in: ids.slice(i, i + 150) } },
-          select: { memberId: true },
-        });
+        const rows = await this.deniedMemberIds(ids.slice(i, i + 150));
         for (const row of rows) closed.add(row.memberId);
       }
       const matches = first.seen.filter((p) => closed.has(p.memberId));
@@ -155,12 +148,23 @@ export class ClosedMemberCameraService {
   }
 
   private async isClosed(memberId: string): Promise<boolean> {
-    return Boolean(
-      await this.prisma.memberAccessClosure.findUnique({
-        where: { memberId },
-        select: { memberId: true },
-      }),
-    );
+    return (await this.deniedMemberIds([memberId])).length > 0;
+  }
+
+  private async deniedMemberIds(
+    ids?: string[],
+  ): Promise<{ memberId: string }[]> {
+    if (ids?.length === 0) return [];
+    // A purge hands off closure to its receipt in one commit. Read both
+    // anchors in one snapshot so a concurrent handoff never opens a gap.
+    return this.prisma.$queryRaw(Prisma.sql`
+      SELECT "memberId" FROM (
+        SELECT "memberId" FROM "MemberAccessClosure"
+        UNION ALL
+        SELECT "memberId" FROM "MemberDeletionReceipt"
+      ) AS denied
+      ${ids ? Prisma.sql`WHERE "memberId" IN (${Prisma.join(ids)})` : Prisma.sql`LIMIT 1`}
+    `);
   }
 
   private async census(
