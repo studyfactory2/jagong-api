@@ -135,7 +135,7 @@ export class UsersService {
     memberStatus?: MemberStatus;
     text?: string;
   }): Prisma.UserWhereInput {
-    const where: Prisma.UserWhereInput = {};
+    const where: Prisma.UserWhereInput = { accessClosure: null };
 
     if (input.branchId) where.branchId = input.branchId;
     if (input.role) where.role = input.role;
@@ -661,6 +661,7 @@ export class UsersService {
     const branchId = authUser ? managerBranchScope(authUser) : undefined;
     const memberWhere: Prisma.UserWhereInput = {
       role: Role.MEMBER,
+      accessClosure: null,
       ...(branchId ? { branchId } : {}),
     };
     const memberRelationWhere: Prisma.UserWhereInput = {

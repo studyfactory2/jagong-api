@@ -306,6 +306,11 @@ Closed accounts cannot sign in, claim a pre-registration, resume access with an
 existing Jagong JWT, open a new authenticated socket, or obtain a new workroom
 or preview token. The normal admin status and reactivation paths cannot reopen them.
 Closure preserves membership dates, payment/receipt records and study history.
+This is the endpoint used by **사원현황 → 회원 이용 종료**, after a single
+confirmation. Closed members are excluded from both paged and full employee/member
+directories and their member counts. The payment ledger still uses the retained
+payment and user records: an admin can search the former member by name and view
+their payments, refunds and linked receipts. This action never calls permanent deletion.
 The response still says `memberDeleted: false`. D2B reports the outcome of a
 separate media check after the transaction; closure is never rolled back
 because a camera provider cannot be reached.
@@ -331,10 +336,9 @@ A `CamSession` row or a participant-left webhook is not proof of absence.
   Token lifetime and provider-side revocation behavior are unchanged; an old
   token can briefly rejoin before Jagong observes and removes it.
 
-No member, receipt, payment, past study record, or roster card is deleted by
-this operation. The existing blocked-member study reconciliation still ends
-open study sessions. Updating already-open camera-wall screens is a separate
-frontend task.
+No member, receipt, payment or past study record is erased by this operation.
+The camera roster drops the closed member even when media eviction is pending.
+The existing blocked-member study reconciliation still ends open study sessions.
 
 #### Manager camera roster (D2C1)
 
@@ -348,7 +352,8 @@ phone, qualification, region, age and membership end, for the existing card
 layout, search and paging. Numbered members come first; ties use creation
 time and then ID. The only member exclusion is a permanent access closure:
 offline, inactive, expired, and ordinarily blocked members remain. The shared
-member directory, session reads, and payment and study history are unchanged.
+member directory also excludes permanently closed members; payment and study
+history remain intact.
 
 After the **first committed** closure, all admins and only staff in the
 affected branch receive `cam:roster-removed` with `{ userId }`. A member
