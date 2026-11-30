@@ -42,6 +42,8 @@ import { MemberDeletionPreviewService } from './deletion-preview/member-deletion
 import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
 import { MemberAccessClosureService } from './member-access-closure.service';
 import { StaffAccessClosureService } from './staff-access-closure.service';
+import { MemberOrderSwapService } from './member-order-swap.service';
+import { MemberOrderSwapInput } from '../../libs/dto/user/member-order-swap.input';
 import {
   CloseMemberAccessInput,
   CloseStaffAccessInput,
@@ -58,6 +60,7 @@ export class UsersController {
     private readonly accessClosure: MemberAccessClosureService,
     private readonly permanentDeletion: MemberPermanentDeletionService,
     private readonly staffAccessClosure: StaffAccessClosureService,
+    private readonly memberOrderSwap: MemberOrderSwapService,
   ) {}
 
   private clientKey(request: Request): string {
@@ -230,6 +233,18 @@ export class UsersController {
   ) {
     console.log('POST: closeMemberAccess');
     return this.accessClosure.close(actor, memberId, input.confirmedMemberId);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:id/swap-order')
+  @HttpCode(200)
+  public swapMemberOrder(
+    @AuthUser() actor: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) memberId: string,
+    @Body() input: MemberOrderSwapInput,
+  ) {
+    return this.memberOrderSwap.swap(actor, memberId, input);
   }
 
   @Roles(Role.ADMIN)

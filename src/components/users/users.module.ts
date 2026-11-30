@@ -9,6 +9,7 @@ import { MemberStatusService } from './member-status.service';
 import { MemberDeletionPreviewService } from './deletion-preview/member-deletion-preview.service';
 import { MemberAccessClosureService } from './member-access-closure.service';
 import { StaffAccessClosureService } from './staff-access-closure.service';
+import { MemberOrderSwapService } from './member-order-swap.service';
 import {
   MEMBER_ERASURE_CLEARANCE,
   MemberPermanentDeletionService,
@@ -24,6 +25,7 @@ import {
     MemberDeletionPreviewService,
     MemberAccessClosureService,
     StaffAccessClosureService,
+    MemberOrderSwapService,
     MemberPermanentDeletionService,
     {
       provide: MEMBER_ERASURE_CLEARANCE,

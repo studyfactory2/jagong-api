@@ -502,6 +502,15 @@ Keeping the same number is allowed. Clearing releases it for another member.
 No other members are shifted or renumbered. Inactive/blocked accounts retain and
 reserve their numbers until an admin explicitly clears or changes them.
 
+The separate ADMIN-only `POST /api/users/members/:id/swap-order` action exchanges
+two existing numbers. Send `{ direction: "UP" | "DOWN", neighborId, expectedOrder,
+expectedNeighborOrder }` using the two displayed member IDs and their saved numbers.
+Adjacency is checked against the entire unfiltered open-member roster, not just
+one branch or visible page. Staff, closed accounts and unnumbered members cannot
+be moved by this action. Both numbers change in one transaction or neither does.
+A stale position or neighbor returns 409; refresh before considering a new move
+and do not automatically submit another swap after a lost response.
+
 Existing password-stripped user responses (including `/users`,
 `/users/members/all`, the update result, and own-account responses) expose the
 nullable field; it is admin-writable, not a secret admin-only read field. JWTs,
