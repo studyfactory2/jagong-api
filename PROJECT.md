@@ -366,6 +366,13 @@ offline, inactive, expired, and ordinarily blocked members remain. The shared
 member directory also excludes permanently closed members; payment and study
 history remain intact.
 
+사원현황 opts into this same member order with
+`GET /api/users?role=MEMBER&order=directory`. Filtering and sorting happen
+before pagination: saved numbers ascending, unnumbered last, then creation time
+and ID ascending. The directory appends the `role=STAFF&order=directory` rows
+after the members (newest staff first, then ID ascending for ties). Omitting
+`order` preserves the existing list behavior. These reads never assign or change 순번.
+
 After the **first committed** closure, all admins and only staff in the
 affected branch receive `cam:roster-removed` with `{ userId }`. A member
 with no branch notifies admins only. This notification does not wait for or

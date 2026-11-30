@@ -15,6 +15,7 @@ import {
   CreateStaffInput,
   GetPreRegistrationsInput,
   GetUsersInput,
+  GetUsersPageInput,
 } from '../../libs/dto/user/user.input';
 import {
   UpdateMyProfileInput,
@@ -36,6 +37,7 @@ import { CamSessionService } from '../cam-session/cam-session.service';
 import { runSerializableTransaction } from '../../database/serializable-transaction';
 import { UpdateMemberMemoInput } from '../../libs/dto/user/member-memo.input';
 import { lockUserAccessRow } from './member-access-lock';
+import { memberRosterOrder } from './member-roster-order';
 import type {
   MemberMemoResponse,
   UpdateMemberMemoResponse,
@@ -600,7 +602,7 @@ export class UsersService {
   }
 
   public async getUsers(
-    input: GetUsersInput,
+    input: GetUsersPageInput,
     authUser?: JwtPayload,
   ): Promise<PaginatedResult<UserDto>> {
     const { page, limit, skip } = pagination(input);
@@ -609,11 +611,24 @@ export class UsersService {
       : input.branchId;
     const where = this.buildUserSearchWhere({ ...input, branchId });
 
+    let orderBy: Prisma.UserOrderByWithRelationInput[] = [
+      { createdAt: 'desc' },
+    ];
+    if (input.order === 'directory') {
+      if (input.role === Role.MEMBER) orderBy = memberRosterOrder;
+      else if (input.role === Role.STAFF)
+        orderBy = [{ createdAt: 'desc' }, { id: 'asc' }];
+      else
+        throw new BadRequestException(
+          '사원현황 정렬은 회원 또는 직원 목록에서만 사용할 수 있습니다.',
+        );
+    }
+
     const [list, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
         where,
         include: { branch: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy,
         skip,
         take: limit,
       }),

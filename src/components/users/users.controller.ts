@@ -26,6 +26,7 @@ import {
   CreateStaffInput,
   GetPreRegistrationsInput,
   GetUsersInput,
+  GetUsersPageInput,
 } from '../../libs/dto/user/user.input';
 import {
   UpdateMyProfileInput,
@@ -189,7 +190,7 @@ export class UsersController {
   @Get()
   public async getUsers(
     @AuthUser() authUser: JwtPayload,
-    @Query() input: GetUsersInput,
+    @Query() input: GetUsersPageInput,
   ) {
     console.log('GET: getUsers');
     return await this.usersService.getUsers(input, authUser);

@@ -1,4 +1,5 @@
 import {
+  Equals,
   IsNotEmpty,
   IsString,
   IsOptional,
@@ -143,6 +144,12 @@ export class GetUsersInput extends PaginationQuery {
   @IsString()
   @MaxLength(80)
   text?: string;
+}
+
+export class GetUsersPageInput extends GetUsersInput {
+  @IsOptional()
+  @Equals('directory')
+  order?: 'directory';
 }
 
 export class GetPreRegistrationsInput extends PaginationQuery {

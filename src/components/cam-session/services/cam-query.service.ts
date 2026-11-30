@@ -9,6 +9,7 @@ import {
 import type { JwtPayload } from '../../../libs/dto/user/user';
 import { seoulDateOnly } from '../../../libs/seoul-time';
 import { managerBranchScope } from '../../auth/branch-scope';
+import { memberRosterOrder } from '../../users/member-roster-order';
 import { isMemberEligibleAt } from '../../membership/domain/member-eligibility';
 import { StudyStatisticsService } from '../../study-statistics/study-statistics.service';
 
@@ -165,11 +166,7 @@ export class CamQueryService {
         age: true,
         membershipEnd: true,
       },
-      orderBy: [
-        { displayOrder: { sort: 'asc', nulls: 'last' } },
-        { createdAt: 'asc' },
-        { id: 'asc' },
-      ],
+      orderBy: memberRosterOrder,
     });
   }
 
