@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { MemberStatus, Role, StudySessionEndReason } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { fenceMemberActivity } from '../../../database/member-activity-fence';
@@ -29,7 +29,7 @@ export class MemberAccessRevocationService {
     await this.liveKitReconciliation.revokeMemberAccess(userId);
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @Cron('20 * * * * *')
   public async reconcileBlockedStudyAccess(): Promise<void> {
     const openSessions = await this.prisma.studySession.findMany({
       where: {

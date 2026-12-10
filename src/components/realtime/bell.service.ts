@@ -64,14 +64,20 @@ export class BellService {
       orderBy: { slot: 'asc' },
     });
 
-    // Reconcile against the same timetable snapshot used for bell events so
-    // accounting and UI boundaries cannot observe different schedule rows.
-    await this.studyTime.syncScheduleState(timetable, now);
-
     const workdayStartWindow =
       hhmm === '09:00' ? resolveCurrentTimetableWindow(timetable, now) : null;
 
+    let syncedSlot: number | null = null;
+    let hasScheduleBoundary = hhmm === '22:00';
+
+    // Broadcast bell events immediately before running batch study-time
+    // reconciliation so clients hear the chime at :00 without waiting for
+    // per-member SERIALIZABLE DB transactions.
     for (const t of timetable) {
+      if (t.endTime === hhmm) {
+        hasScheduleBoundary = true;
+      }
+
       // 1 minute before a study period starts → countdown popup (screen 4)
       if (!t.isBreak && t.startTime === inOneMin) {
         this.events.broadcast('bell', {
@@ -85,6 +91,8 @@ export class BellService {
 
       // Exactly at a slot's start → a period or a break begins
       if (t.startTime === hhmm) {
+        syncedSlot = t.slot;
+        hasScheduleBoundary = true;
         const type = t.isBreak ? 'breakStart' : 'periodStart';
         const announcement =
           t === workdayStartWindow && isStudyTimetableWindow(workdayStartWindow)
@@ -107,6 +115,17 @@ export class BellService {
         announcement: workdayAnnouncement('WORKDAY_END', now),
       });
       this.logger.log('🔔 workdayEnd → overnight study window');
+    }
+
+    // Reconcile against the same timetable snapshot used for bell events so
+    // accounting and UI boundaries cannot observe different schedule rows.
+    await this.studyTime.syncScheduleState(timetable, now);
+
+    if (hasScheduleBoundary) {
+      this.events.broadcast('schedule:synced', {
+        at: now.toISOString(),
+        slot: syncedSlot,
+      });
     }
   }
 }

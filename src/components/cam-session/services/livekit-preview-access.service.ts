@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { MemberStatus, Role } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { isMemberEligibleAt } from '../../membership/domain/member-eligibility';
@@ -60,7 +60,7 @@ export class LiveKitPreviewAccessService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @Cron('50 * * * * *')
   public async reconcileActivePreviewAccess(): Promise<void> {
     if (this.scheduledReconciliationRunning) {
       this.logger.warn('Skipping overlapping LiveKit preview reconciliation.');

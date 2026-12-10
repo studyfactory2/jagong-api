@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import {
   WebSocketGateway,
   WebSocketServer,
@@ -70,7 +70,11 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         `[socket] + ${user.name} connected (online: ${this.online.size})`,
       );
 
-      client.emit('connected', { userId: user.userId, name: user.name });
+      client.emit('connected', {
+        userId: user.userId,
+        name: user.name,
+        serverNow: Date.now(),
+      });
       this.broadcastOnlineCount();
       this.broadcastWorkStatus();
     } catch {
@@ -116,7 +120,7 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     );
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @Cron('10 * * * * *')
   public async revalidateConnectedSockets(): Promise<void> {
     try {
       if (!this.server) return;

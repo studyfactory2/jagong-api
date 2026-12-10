@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import type { RoomServiceClient } from 'livekit-server-sdk';
 import { PrismaService } from '../../../database/prisma.service';
@@ -109,7 +109,7 @@ export class ClosedMemberCameraService {
     return true;
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @Cron('40 * * * * *')
   public async retryClosedCameras(): Promise<void> {
     if (this.retrying) return;
     this.retrying = true;
