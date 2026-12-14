@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import type { IncomingHttpHeaders } from 'node:http';
 import {
-  CheckoutInput,
-  ConfirmPaymentInput,
+  MemberTransferInput,
+  TransferInput,
+  ApproveTransferInput,
   ConsultationCheckoutInput,
   GetPaymentsInput,
   ManualPaymentInput,
@@ -14,7 +14,6 @@ import { ConsultationCheckoutService } from './services/consultation-checkout.se
 import { MemberMembershipService } from './services/member-membership.service';
 import { MembershipAdminService } from './services/membership-admin.service';
 import { MembershipExpirationService } from './services/membership-expiration.service';
-import { PaymentConfirmationService } from './services/payment-confirmation.service';
 import { MembershipTimelineService } from './services/membership-timeline.service';
 import { MembershipPeriodPreviewService } from './services/membership-period-preview.service';
 import { MembershipPeriodPreviewInput } from '../../libs/dto/membership/membership-period-preview.input';
@@ -36,7 +35,6 @@ export class MembershipService {
     private readonly consultationCheckout: ConsultationCheckoutService,
     private readonly membershipAdmin: MembershipAdminService,
     private readonly membershipExpiration: MembershipExpirationService,
-    private readonly paymentConfirmation: PaymentConfirmationService,
     private readonly membershipTimeline: MembershipTimelineService,
     private readonly membershipPeriodPreview: MembershipPeriodPreviewService,
     private readonly membershipPeriodApply: MembershipPeriodApplyService,
@@ -57,12 +55,16 @@ export class MembershipService {
     return await this.memberMembership.getMyPayments(userId);
   }
 
-  public async checkout(userId: string, input: CheckoutInput) {
-    return await this.memberMembership.checkout(userId, input);
+  requestTransfer(userId: string, input: MemberTransferInput) {
+    return this.memberMembership.requestTransfer(userId, input);
   }
 
-  public async confirmPayment(userId: string, input: ConfirmPaymentInput) {
-    return await this.memberMembership.confirmPayment(userId, input);
+  cancelTransfer(adminId: string, id: string) {
+    return this.membershipAdmin.cancelTransfer(adminId, id);
+  }
+
+  approveTransfer(adminId: string, id: string, input: ApproveTransferInput) {
+    return this.membershipAdmin.approveTransfer(adminId, id, input);
   }
 
   public async getPublicCheckout(paymentId: string, clientKey = 'unknown') {
@@ -72,24 +74,20 @@ export class MembershipService {
     );
   }
 
-  public async confirmPublicPayment(
-    input: ConfirmPaymentInput,
-    clientKey = 'unknown',
+  requestImmediateTransfer(
+    id: string,
+    input: MemberTransferInput,
+    clientKey: string,
   ) {
-    return await this.consultationCheckout.confirmPublicPayment(
+    return this.consultationCheckout.requestImmediateTransfer(
+      id,
       input,
       clientKey,
     );
   }
 
-  public async handlePortOneWebhook(
-    rawBody: string,
-    headers: IncomingHttpHeaders,
-  ) {
-    return await this.paymentConfirmation.handlePortOneWebhook(
-      rawBody,
-      headers,
-    );
+  requestPublicTransfer(id: string, input: TransferInput, clientKey: string) {
+    return this.consultationCheckout.requestTransfer(id, input, clientKey);
   }
 
   public async createConsultationCheckout(

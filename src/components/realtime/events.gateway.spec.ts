@@ -47,9 +47,9 @@ describe('EventsGateway', () => {
       join: jest.fn().mockResolvedValue(undefined),
       emit: jest.fn(),
       disconnect: jest.fn(),
-    } as unknown as Socket;
+    };
 
-    await gateway.handleConnection(client);
+    await gateway.handleConnection(client as unknown as Socket);
 
     expect(client.emit).toHaveBeenCalledWith('connected', {
       userId: 'user-1',

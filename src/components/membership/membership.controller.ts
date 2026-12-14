@@ -13,7 +13,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import type { RawBodyRequest } from '@nestjs/common';
+import { GoneException } from '@nestjs/common';
 import type { Request } from 'express';
 import { MembershipService } from './membership.service';
 import { MembershipPeriodPreviewInput } from '../../libs/dto/membership/membership-period-preview.input';
@@ -28,10 +28,11 @@ import { AuthUser } from '../auth/decorators/auth-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '@prisma/client';
 import {
-  CheckoutInput,
+  MemberTransferInput,
+  TransferInput,
+  ApproveTransferInput,
   ConsultationCheckoutInput,
   ReplaceConsultationCheckoutInput,
-  ConfirmPaymentInput,
   ManualPaymentInput,
   ManualAmountPaymentInput,
   ManualRefundInput,
@@ -56,7 +57,6 @@ export class MembershipController {
 
   // ════════════ MEMBER ════════════
 
-  @UseGuards(AuthGuard)
   @Get('plans')
   public async getPlans() {
     console.log('GET: getPlans');
@@ -77,24 +77,22 @@ export class MembershipController {
     return await this.membershipService.getMyPayments(userId);
   }
 
-  @UseGuards(AuthGuard)
-  @Post('checkout')
-  public async checkout(
-    @AuthUser('userId') userId: string,
-    @Body() input: CheckoutInput,
-  ) {
-    console.log('POST: checkout');
-    return await this.membershipService.checkout(userId, input);
+  // Reject every PG channel (including TEST) before any lookup or grant.
+  @Post(['checkout', 'confirm', 'public/confirm', 'webhooks/portone'])
+  rejectGateway(): never {
+    throw new GoneException(
+      '온라인 결제가 종료되었습니다. 계좌이체를 이용해주세요.',
+    );
   }
 
-  @UseGuards(AuthGuard)
-  @Post('confirm')
-  public async confirmPayment(
+  @Roles(Role.MEMBER)
+  @UseGuards(RolesGuard)
+  @Post('transfers')
+  requestTransfer(
     @AuthUser('userId') userId: string,
-    @Body() input: ConfirmPaymentInput,
+    @Body() input: MemberTransferInput,
   ) {
-    console.log('POST: confirmPayment');
-    return await this.membershipService.confirmPayment(userId, input);
+    return this.membershipService.requestTransfer(userId, input);
   }
 
   // ════════════ PUBLIC CHECKOUT (상담 중 결제 링크) ════════════
@@ -111,26 +109,51 @@ export class MembershipController {
     );
   }
 
-  @Post('public/confirm')
-  public async confirmPublicPayment(
-    @Body() input: ConfirmPaymentInput,
+  @Post('public/consultations/:id/transfer')
+  requestImmediateTransfer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: MemberTransferInput,
     @Req() request: Request,
   ) {
-    console.log('POST: confirmPublicPayment');
-    return await this.membershipService.confirmPublicPayment(
+    return this.membershipService.requestImmediateTransfer(
+      id,
       input,
       this.clientKey(request),
     );
   }
 
-  @Post('webhooks/portone')
-  public async handlePortOneWebhook(@Req() request: RawBodyRequest<Request>) {
-    console.log('POST: handlePortOneWebhook');
-    const rawBody = request.rawBody?.toString('utf8') ?? '';
-    return await this.membershipService.handlePortOneWebhook(
-      rawBody,
-      request.headers,
+  @Post('public/:id/transfer')
+  requestPublicTransfer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: TransferInput,
+    @Req() request: Request,
+  ) {
+    return this.membershipService.requestPublicTransfer(
+      id,
+      input,
+      this.clientKey(request),
     );
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('transfers/:id/cancel')
+  cancelTransfer(
+    @AuthUser('userId') adminId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.membershipService.cancelTransfer(adminId, id);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('transfers/:id/approve')
+  approveTransfer(
+    @AuthUser('userId') adminId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: ApproveTransferInput,
+  ) {
+    return this.membershipService.approveTransfer(adminId, id, input);
   }
 
   // ════════════ ADMIN / STAFF ════════════

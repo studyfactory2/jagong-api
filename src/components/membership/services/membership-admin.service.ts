@@ -15,12 +15,17 @@ import { fenceMemberActivity } from '../../../database/member-activity-fence';
 import { paginated, pagination } from '../../../libs/dto/common/pagination';
 import {
   GetPaymentsInput,
+  ApproveTransferInput,
   ManualPaymentInput,
   ManualAmountPaymentInput,
   ManualRefundInput,
 } from '../../../libs/dto/membership/membership.input';
 import { PLANS } from '../../../libs/dto/membership/plans';
-import { seoulDateOnly, startOfSeoulDay } from '../../../libs/seoul-time';
+import {
+  addSeoulMonths,
+  seoulDateOnly,
+  startOfSeoulDay,
+} from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
 import { EventsGateway } from '../../realtime/events.gateway';
 import { parseMembershipDateOnly } from '../domain/membership-date';
@@ -64,7 +69,11 @@ export class MembershipAdminService {
     const where: Prisma.PaymentWhereInput = {};
     if (input.status) where.status = input.status;
     if (input.userId) where.userId = input.userId;
-    if (input.text) {
+    if (input.text === '결제대기') {
+      where.status = 'PENDING';
+      where.method = 'TRANSFER';
+      where.depositorName = { not: null };
+    } else if (input.text) {
       where.OR = [
         { depositorName: { contains: input.text, mode: 'insensitive' } },
         { pgTxId: { contains: input.text, mode: 'insensitive' } },
@@ -90,7 +99,7 @@ export class MembershipAdminService {
           refundedBy: { select: { id: true, name: true } },
           consultation: { select: { id: true, name: true, phone: true } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { updatedAt: 'desc' },
         skip,
         take: limit,
       }),
@@ -101,9 +110,149 @@ export class MembershipAdminService {
     return paginated(list, total, page, limit);
   }
 
+  async cancelTransfer(adminId: string, id: string) {
+    return runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const actor = await tx.user.findFirst({
+          where: { id: adminId, role: 'ADMIN', isActive: true },
+          select: { id: true },
+        });
+        if (!actor) throw new ForbiddenException();
+        // Claim only a submitted request, never an unsubmitted checkout link.
+        const { count } = await tx.payment.updateMany({
+          where: {
+            id,
+            kind: 'MEMBERSHIP',
+            method: 'TRANSFER',
+            status: 'PENDING',
+            depositorName: { not: null },
+            NOT: { depositorName: '' },
+            pgTxId: null,
+          },
+          data: { status: 'CANCELLED' },
+        });
+        if (!count) {
+          throw new ConflictException(
+            '취소할 수 없는 송금 요청입니다. 결제 내역을 다시 확인해주세요.',
+          );
+        }
+        return { paymentId: id, status: 'CANCELLED' };
+      },
+      '송금 요청 상태를 다시 확인해주세요.',
+    );
+  }
+
+  async approveTransfer(
+    adminId: string,
+    id: string,
+    input: ApproveTransferInput,
+  ) {
+    const request = await this.prisma.payment.findUnique({
+      where: { id },
+      include: { consultation: { select: { userId: true } } },
+    });
+    if (
+      !request ||
+      request.kind !== 'MEMBERSHIP' ||
+      request.method !== 'TRANSFER' ||
+      !request.depositorName ||
+      !request.planMonths ||
+      request.pgTxId ||
+      request.status !== 'PENDING'
+    ) {
+      throw new ConflictException(
+        '처리할 수 없는 송금 요청입니다. 결제 내역을 새로고침해주세요.',
+      );
+    }
+    const userId = request.userId ?? request.consultation?.userId;
+    if (userId) {
+      if (!input.startDate)
+        throw new BadRequestException('시작일을 입력해주세요.');
+      return this.recordManualPayment(
+        adminId,
+        {
+          userId,
+          requestId: id,
+          planMonths: request.planMonths,
+          expectedAmount: request.amount,
+          depositorName: request.depositorName,
+          paidAt: input.paidAt,
+          startDate: input.startDate,
+          discountAmount: request.discountAmount,
+          discountReason: request.discountReason ?? undefined,
+        },
+        id,
+      );
+    }
+    // A guest's fixed period is linked by the existing preregistration transaction.
+    const paidAt = parseMembershipDateOnly(input.paidAt, '결제일');
+    if (paidAt > startOfSeoulDay())
+      throw new BadRequestException('결제일을 확인해주세요.');
+    return runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const actor = await tx.user.findFirst({
+          where: { id: adminId, role: 'ADMIN', isActive: true },
+        });
+        if (!actor) throw new ForbiddenException();
+        const current = await tx.payment.findUnique({
+          where: { id },
+          include: { consultation: true },
+        });
+        if (
+          !current?.consultation ||
+          current.consultation.userId ||
+          current.userId ||
+          current.status !== 'PENDING' ||
+          current.updatedAt.getTime() !== request.updatedAt.getTime() ||
+          current.consultation.status === 'CANCELLED' ||
+          (await tx.payment.findFirst({
+            where: {
+              consultationId: current.consultationId,
+              status: 'PAID',
+              kind: 'MEMBERSHIP',
+            },
+          }))
+        )
+          throw new ConflictException('상담 결제 내역을 다시 확인해주세요.');
+        if (
+          !current.periodStart &&
+          (!input.startDate || current.consultation.consultType !== 'IMMEDIATE')
+        )
+          throw new BadRequestException('이용 시작일을 확인해주세요.');
+        const periodStart =
+          current.periodStart && current.periodStart >= startOfSeoulDay()
+            ? current.periodStart
+            : parseMembershipDateOnly(input.startDate);
+        if (periodStart < startOfSeoulDay())
+          throw new BadRequestException('시작일은 오늘 이후로 선택해주세요.');
+        const periodEnd =
+          periodStart === current.periodStart && current.periodEnd
+            ? current.periodEnd
+            : addSeoulMonths(periodStart, current.planMonths);
+        return tx.payment.update({
+          where: { id, status: 'PENDING' },
+          data: {
+            status: 'PAID',
+            confirmedById: adminId,
+            paidAt,
+            periodStart,
+            periodEnd,
+            originalPeriodStart: periodStart,
+            originalPeriodEnd: periodEnd,
+            originalPeriodCapturedAt: new Date(),
+          },
+        });
+      },
+      '상담 결제 상태를 다시 확인해주세요.',
+    );
+  }
+
   public async recordManualPayment(
     confirmedById: string,
     input: ManualPaymentInput,
+    transferId?: string,
   ) {
     // Snapshot primitives before awaits/retries; never rebuild an uncertain request.
     input = { ...input };
@@ -240,11 +389,45 @@ export class MembershipAdminService {
             );
           }
 
-          const pricing = createManualPaymentPricing(
-            plan,
-            input,
-            confirmedById,
-          );
+          const pending = await tx.payment.findFirst({
+            where: {
+              kind: 'MEMBERSHIP',
+              method: 'TRANSFER',
+              status: 'PENDING',
+              depositorName: { not: null },
+              ...(transferId
+                ? { id: transferId }
+                : { userId: input.userId, consultationId: null }),
+            },
+            include: { consultation: { select: { userId: true } } },
+          });
+          if (
+            transferId &&
+            (!pending ||
+              (pending.userId ?? pending.consultation?.userId) !==
+                input.userId ||
+              pending.depositorName !== depositorName ||
+              pending.planMonths !== plan.months ||
+              pending.amount !== input.expectedAmount ||
+              pending.pgTxId ||
+              (pending.consultationId &&
+                (await tx.payment.findFirst({
+                  where: {
+                    consultationId: pending.consultationId,
+                    status: 'PAID',
+                    kind: 'MEMBERSHIP',
+                  },
+                }))))
+          ) {
+            throw new ConflictException('송금 요청 상태를 다시 확인해주세요.');
+          }
+          if (!transferId && pending)
+            throw new ConflictException(
+              '결제대기 내역에서 송금 요청을 확인하고 승인해주세요.',
+            );
+          const pricing = pending
+            ? { amount: pending.amount }
+            : createManualPaymentPricing(plan, input, confirmedById);
           assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
           const proposal = await this.paidFirst.evaluateInTransaction(
             tx,
@@ -256,6 +439,7 @@ export class MembershipAdminService {
                 .slice(0, 10),
             },
             new Date(),
+            transferId,
           );
           if (proposal.status === 'BLOCKED') {
             throw new ConflictException({
@@ -271,28 +455,37 @@ export class MembershipAdminService {
             throw paidFirstWriteConflict();
           const periodStart = new Date(proposal.newPaidPeriod.startAt);
           const periodEnd = new Date(proposal.newPaidPeriod.endAtExclusive);
-          const payment = await tx.payment.create({
-            data: {
-              userId: input.userId,
-              manualRequestId,
-              kind: PaymentKind.MEMBERSHIP,
-              planMonths: plan.months,
-              ...pricing,
-              method: 'TRANSFER',
-              status: 'PAID',
-              depositorName,
-              paidAt,
-              adminMemo,
-              confirmedById,
-              receiptUrl: input.receiptUrl ?? null,
-              periodStart,
-              periodEnd,
-              originalPeriodStart: periodStart,
-              originalPeriodEnd: periodEnd,
-              originalPeriodCapturedAt: occurredAt,
-              createdAt: occurredAt,
-            },
-          });
+          const data: Prisma.PaymentUncheckedCreateInput = {
+            userId: input.userId,
+            manualRequestId,
+            kind: PaymentKind.MEMBERSHIP,
+            planMonths: plan.months,
+            ...pricing,
+            method: 'TRANSFER',
+            status: 'PAID',
+            depositorName,
+            paidAt,
+            adminMemo,
+            confirmedById,
+            receiptUrl: input.receiptUrl ?? null,
+            periodStart,
+            periodEnd,
+            originalPeriodStart: periodStart,
+            originalPeriodEnd: periodEnd,
+            originalPeriodCapturedAt: occurredAt,
+          };
+          const payment = transferId
+            ? await tx.payment.update({
+                where: {
+                  id: transferId,
+                  status: 'PENDING',
+                  method: 'TRANSFER',
+                },
+                data,
+              })
+            : await tx.payment.create({
+                data: { ...data, createdAt: occurredAt },
+              });
 
           await writeManualPaymentGrantReflow(
             tx,

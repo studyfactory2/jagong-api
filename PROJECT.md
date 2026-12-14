@@ -22,7 +22,7 @@ Keep it open while working in the terminal.
 8. [Database schema](#8-database-schema)
 9. [Modules & endpoints](#9-modules--endpoints)
 10. [Confirmed business rules](#10-confirmed-business-rules)
-11. [External integrations (Kakao / PG / Storage)](#11-external-integrations)
+11. [External integrations (Kakao / Storage)](#11-external-integrations)
 12. [Setup & commands](#12-setup--commands)
 13. [Troubleshooting / common gotchas](#13-troubleshooting--common-gotchas)
 14. [Roadmap](#14-roadmap)
@@ -63,7 +63,7 @@ Supporting features: 휴가 신청 (월차/오전반차/오후반차), 1:1 상�
 | Real-time            | **Socket.IO** (`EventsGateway`)        | **built** — counts, 종, 공지/알림 push      |
 | Scheduling           | `@nestjs/schedule`                     | **built** — bell cron + membership cron     |
 | 알림톡 (예약확정)    | Kakao Alimtalk via **Solapi**          | **built, stub** (keys pending)              |
-| 결제 (PG)            | **토스페이먼츠**                       | **built, stub** (keys pending)              |
+| 결제 | 계좌이체 | 송금완료 신청 후 관리자 입금 확인 |
 | Storage (영수증)     | S3-compatible (Cloudflare R2 / NCP)    | **built, stub** (keys pending)              |
 | Video (study room)   | LiveKit                                | **built** — webhook-authoritative lifecycle |
 | Video (1:1 consult)  | 3rd-party link (Google Meet/Zoom)      | manager pastes link                         |
@@ -73,7 +73,7 @@ Supporting features: 휴가 신청 (월차/오전반차/오후반차), 1:1 상�
 Other config facts: `reflect-metadata` at top of `main.ts`; tsconfig `"module": "nodenext"`;
 Prettier `semi: true, singleQuote: true`; `npm install --legacy-peer-deps` if peer-dep conflicts.
 
-> **Stub pattern (important):** 알림톡 / PG / Storage all run in **stub mode** when their
+> **Stub pattern (important):** 알림톡 / Storage all run in **stub mode** when their
 > `.env` keys are empty — they log instead of calling the real service, so the whole flow is
 > testable today. Optional SDKs (`solapi`, `@aws-sdk/*`) are loaded via a **runtime dynamic
 > import with a `: string` specifier**, so the project builds even before they're installed.
@@ -108,7 +108,7 @@ jagong-api/
 │       ├── study-room-entry/  # current-period entry policy + LiveKit enforcement
 │       ├── notify/            # alimtalk.service.ts + notify.module.ts (알림톡)
 │       ├── notice/            # notice.{module,service,controller}.ts (공지/알림)
-│       ├── membership/        # membership.{module,service,controller}.ts + payment-gateway.service.ts + plans.ts
+│       ├── membership/        # membership.{module,service,controller}.ts + plans.ts
 │       └── storage/           # storage.{module,service}.ts (영수증 업로드)
 ├── .env                       # gitignored — never commit
 ```
@@ -1080,8 +1080,9 @@ this local slice.
 🔵 GET  /api/memberships/plans      [1개월/15만, 2개월/26만, 3개월/33만] (신규 결제)
 🔵 GET  /api/memberships/me         { membershipEnd, daysLeft, active, reEnrollPeriod }
 🔵 GET  /api/memberships/me/payments  이용내역 (+ receiptSignedUrl)
-🔵 POST /api/memberships/checkout   { planMonths } → PENDING 생성 (프론트가 토스 위젯 호출)
-🔵 POST /api/memberships/confirm    { paymentId, pgKey? } → PG 검증 → PAID → 멤버십 연장(누적)
+🔵 POST /api/memberships/transfers   { planMonths, expectedAmount, depositorName } → TRANSFER + PENDING
+🔴 POST /api/memberships/transfers/:id/approve   입금 확인 후 승인
+🔴 POST /api/memberships/transfers/:id/cancel    미승인 송금 요청 반려 → CANCELLED (환불 없음, 회원 재신청 가능)
 🔴 GET  /api/memberships            filter status/userId
 🔴 POST /api/memberships/manual     { requestId, userId, planMonths, paidAt, startDate, depositorName?, expectedAmount?, receiptUrl?, ... }  계좌이체 수동기록
 🔴 POST /api/memberships/:id/receipt  (multipart, field `file`) 영수증 사진 업로드(비공개 버킷)
@@ -2382,8 +2383,7 @@ These are 대표님-decided — build to them:
 - **미리보기:** 로그인=가상, 대기장=실제 랜덤. **"현재 N명" = 가입자 수.**
 - **Kakao:** 전화/화상 **예약확정 → 알림톡 자동발송**(Solapi); **질문하기/바로시작 → 카카오 채널 1:1 채팅** 링크. 1:1 화상상담 = 3rd-party 링크(관리자 붙여넣음).
 - **결제 (확정):**
-  - **카드만** 앱 내. 계좌이체는 앱 밖(계좌번호 전달)→**관리자 수동기록**. 카카오/네이버페이 ❌.
-  - **PG = 토스페이먼츠.** 선불 1회, 자동결제 없음.
+  - **계좌이체** 후 입금자명을 제출하고 관리자가 실제 입금을 확인해 승인한다. 자동결제 없음.
   - **환불 기능 종료:** 앱 내 환불 계산·신규 환불 등록은 제공하지 않는다. 기존 결제·환불 기록과 증빙은 보존하며, 이용기간 수정은 별도의 감사 기록이 남는 흐름으로 처리한다.
   - **현금영수증** 시스템 미포함(단말기 수동). **신규 결제 플랜:** 1/2/3개월 = 15/26/33만(기존 결제 금액 보존). **연장 누적.**
   - **영수증 사진 = 관리자 첨부.** 만료 **재등록기간 D-5**부터 회원 알림.
@@ -2398,14 +2398,12 @@ All three run in **stub mode** until `.env` keys exist (no code change to go liv
 | --------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | **Kakao 알림톡**      | `notify/alimtalk.service.ts`            | 카카오 채널 + Solapi 가입(사업자등록증) + 발신프로필 + **템플릿 승인** + `SOLAPI_*` 키. 템플릿 변수 `#{이름}#{날짜}#{시간}#{상담방식}`. |
 | **카카오 채널 채팅**  | (프론트 링크)                           | 채널 URL `pf.kakao.com/_xxxx`                                                                                                           |
-| **PG (토스페이먼츠)** | `membership/payment-gateway.service.ts` | 토스 가입(사업자등록증+정산계좌) + `PG_*` 키 + verify/cancel 실제 호출 채우기                                                           |
 | **Storage (영수증)**  | `storage/storage.service.ts`            | R2/NCP **비공개** 버킷 + `STORAGE_*` 5개 + `npm i @aws-sdk/client-s3 @aws-sdk/s3-request-presigner`. 5분 서명 URL로만 노출.             |
 
 `.env` additions (empty = stub):
 
 ```env
 SOLAPI_API_KEY=  SOLAPI_API_SECRET=  SOLAPI_PF_ID=  SOLAPI_TEMPLATE_CONFIRM=  SOLAPI_SENDER=
-PG_SECRET_KEY=  PG_CLIENT_KEY=
 STORAGE_ENDPOINT=  STORAGE_REGION=auto  STORAGE_BUCKET=  STORAGE_ACCESS_KEY=  STORAGE_SECRET_KEY=
 ```
 
@@ -2495,5 +2493,4 @@ Auth · Users (+**종설정/UserPref**) · Attendance · Branch · Leave · Time
 ### Pending on 대표님 / setup
 
 - 카카오 채널 생성 + URL, Solapi 가입 + 알림톡 템플릿 승인.
-- 토스페이먼츠 가입(사업자등록증+정산계좌) + PG 키.
 - Storage 버킷(R2/NCP, 비공개) + 키.

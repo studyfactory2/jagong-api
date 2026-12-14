@@ -39,16 +39,20 @@ describe('BellService', () => {
 
     const events = {
       broadcast: jest.fn(),
-    } as unknown as EventsGateway;
+    };
 
     const studyTime = {
       syncScheduleState: jest
         .fn()
-        .mockImplementation(syncImpl ?? (async () => undefined)),
-    } as unknown as StudyTimeService;
+        .mockImplementation(syncImpl ?? (() => Promise.resolve())),
+    };
 
     return {
-      service: new BellService(prisma, events, studyTime),
+      service: new BellService(
+        prisma,
+        events as unknown as EventsGateway,
+        studyTime as unknown as StudyTimeService,
+      ),
       prisma,
       events,
       studyTime,
@@ -72,7 +76,7 @@ describe('BellService', () => {
       callOrder.push('sync:end');
     });
 
-    (events.broadcast as jest.Mock).mockImplementation((event: string) => {
+    events.broadcast.mockImplementation((event: string) => {
       callOrder.push(`broadcast:${event}`);
     });
 
@@ -136,10 +140,11 @@ describe('BellService', () => {
     jest.setSystemTime(new Date('2026-12-10T13:00:00.000Z'));
 
     const callOrder: string[] = [];
-    const { service, events } = createService(async () => {
+    const { service, events } = createService(() => {
       callOrder.push('sync');
+      return Promise.resolve();
     });
-    (events.broadcast as jest.Mock).mockImplementation((event: string) => {
+    events.broadcast.mockImplementation((event: string) => {
       callOrder.push(`broadcast:${event}`);
     });
 

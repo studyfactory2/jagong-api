@@ -9,7 +9,8 @@ import { PaymentKind } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import {
-  ConfirmPaymentInput,
+  TransferInput,
+  MemberTransferInput,
   ConsultationCheckoutInput,
   ReplaceConsultationCheckoutInput,
 } from '../../../libs/dto/membership/membership.input';
@@ -30,8 +31,6 @@ import {
   normalizePaymentDiscount,
 } from '../domain/membership-pricing';
 import { resolvePaymentReplayPeriod } from '../domain/payment-period-replay';
-import { PaymentConfirmationService } from './payment-confirmation.service';
-import { PaymentGatewayService } from '../payments-gateway.service';
 import { assertMembershipPayment } from '../domain/payment-kind';
 
 type RateLimitEntry = { count: number; resetAt: number };
@@ -43,11 +42,7 @@ export class ConsultationCheckoutService {
   private readonly unavailablePublicCheckoutMessage =
     '사용할 수 없거나 만료된 결제 링크입니다. 관리자에게 새 링크를 요청해주세요.';
 
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly pg: PaymentGatewayService,
-    private readonly paymentConfirmation: PaymentConfirmationService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   public async getPublicCheckout(paymentId: string, clientKey = 'unknown') {
     console.log('get public checkout');
@@ -91,6 +86,8 @@ export class ConsultationCheckoutService {
       id: payment.id,
       planMonths: payment.planMonths,
       amount: payment.amount,
+      transferRequested:
+        payment.method === 'TRANSFER' && !!payment.depositorName,
       status: payment.status,
       periodStart: payment.periodStart,
       periodEnd: payment.periodEnd,
@@ -104,62 +101,113 @@ export class ConsultationCheckoutService {
     };
   }
 
-  public async confirmPublicPayment(
-    input: ConfirmPaymentInput,
-    clientKey = 'unknown',
+  async requestImmediateTransfer(
+    consultationId: string,
+    input: MemberTransferInput,
+    clientKey: string,
   ) {
-    console.log('confirm public payment');
     this.assertRateLimit(
       this.publicCheckoutConfirms,
-      `confirm:${clientKey}:${input.paymentId}`,
-      8,
-      10 * 60 * 1000,
-      '결제 확인 요청이 너무 많습니다. 잠시 후 다시 시도해주세요.',
+      clientKey,
+      15,
+      900000,
+      '잠시 후 다시 시도해주세요.',
     );
+    const plan = PLANS[input.planMonths];
+    if (!plan) throw new BadRequestException('이용권을 확인해주세요.');
+    const pricing = createPaymentPricing(plan);
+    assertPaymentPriceConfirmation(pricing.amount, input.expectedAmount);
+    return runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const guest = await tx.consultation.findFirst({
+          where: {
+            id: consultationId,
+            consultType: 'IMMEDIATE',
+            status: { in: ['PENDING', 'CONFIRMED'] },
+            userId: null,
+            createdAt: { gte: new Date(Date.now() - PENDING_CHECKOUT_TTL_MS) },
+          },
+        });
+        if (!guest) throw this.publicCheckoutUnavailable();
+        const existing = await tx.payment.findFirst({
+          where: {
+            consultationId,
+            kind: 'MEMBERSHIP',
+            status: { in: ['PAID', 'PENDING'] },
+          },
+        });
+        if (existing) {
+          if (
+            existing.status === 'PENDING' &&
+            existing.method === 'TRANSFER' &&
+            existing.depositorName === input.depositorName.trim() &&
+            existing.planMonths === plan.months &&
+            existing.amount === pricing.amount
+          )
+            return { paymentId: existing.id };
+          throw new ConflictException(
+            '기존 결제 요청이 있습니다. 관리자에게 문의해주세요.',
+          );
+        }
+        const payment = await tx.payment.create({
+          data: {
+            consultationId,
+            kind: 'MEMBERSHIP',
+            method: 'TRANSFER',
+            status: 'PENDING',
+            depositorName: input.depositorName.trim(),
+            planMonths: plan.months,
+            ...pricing,
+          },
+        });
+        return { paymentId: payment.id };
+      },
+      '송금 요청 상태를 다시 확인해주세요.',
+    );
+  }
 
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: input.paymentId },
-    });
-    if (
-      !payment ||
-      payment.kind !== PaymentKind.MEMBERSHIP ||
-      !payment.consultationId
-    ) {
-      throw this.publicCheckoutUnavailable();
-    }
-    assertMembershipPayment(payment);
-    if (payment.status === 'PAID') {
-      this.assertPublicPaymentResultVisible(payment);
-      return this.publicPaymentResult(payment);
-    }
-    const canReconcile =
-      payment.status === 'PENDING' ||
-      payment.status === 'SUPERSEDED' ||
-      payment.status === 'CANCELLED';
-    if (!canReconcile) {
-      throw this.publicCheckoutUnavailable();
-    }
-    const checkoutInactive =
-      payment.status !== 'PENDING' ||
-      this.isPendingCheckoutExpired(payment.checkoutExpiresAt);
-
-    const verified = await this.pg.verify({
-      pgKey: input.pgKey,
-      orderId: payment.id,
-      amount: payment.amount,
-    });
-    if (!verified.ok || verified.stub) {
-      if (checkoutInactive) throw this.publicCheckoutUnavailable();
-      throw new BadRequestException('결제 승인에 실패했습니다.');
-    }
-
-    const updated =
-      await this.paymentConfirmation.applyVerifiedConsultationPayment(
-        payment,
-        verified,
-        input.pgKey,
-      );
-    return this.publicPaymentResult(updated);
+  async requestTransfer(id: string, input: TransferInput, clientKey: string) {
+    this.assertRateLimit(
+      this.publicCheckoutConfirms,
+      clientKey,
+      15,
+      900000,
+      '잠시 후 다시 시도해주세요.',
+    );
+    return runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        const payment = await tx.payment.findUnique({ where: { id } });
+        if (
+          !payment?.consultationId ||
+          payment.kind !== 'MEMBERSHIP' ||
+          payment.status !== 'PENDING' ||
+          payment.supersededById ||
+          payment.pgTxId
+        )
+          throw this.publicCheckoutUnavailable();
+        this.assertPublicCheckoutVisible(payment);
+        assertPaymentPriceConfirmation(payment.amount, input.expectedAmount);
+        if (!payment.depositorName) {
+          const result = await tx.payment.updateMany({
+            where: {
+              id,
+              status: 'PENDING',
+              depositorName: null,
+              supersededById: null,
+            },
+            data: {
+              method: 'TRANSFER',
+              depositorName: input.depositorName.trim(),
+            },
+          });
+          if (result.count !== 1) throw this.publicCheckoutUnavailable();
+        }
+        return { paymentId: id };
+      },
+      '송금 요청 상태를 다시 확인해주세요.',
+    );
   }
 
   public async createConsultationCheckout(
@@ -214,6 +262,8 @@ export class ConsultationCheckoutService {
 
         let payment;
         if (pending) {
+          if (pending.depositorName)
+            throw new ConflictException('이미 송금 확인을 요청한 상담입니다.');
           this.assertSameConsultationCheckoutTerms(pending, {
             planMonths: plan.months,
             ...discount,
@@ -231,7 +281,7 @@ export class ConsultationCheckoutService {
               status: 'PENDING',
               supersededById: null,
             },
-            data: { checkoutIssuedAt, checkoutExpiresAt },
+            data: { method: 'TRANSFER', checkoutIssuedAt, checkoutExpiresAt },
           });
           if (refreshed.count !== 1) {
             throw new BadRequestException(
@@ -266,7 +316,7 @@ export class ConsultationCheckoutService {
               kind: PaymentKind.MEMBERSHIP,
               planMonths: plan.months,
               ...pricing,
-              method: 'CARD',
+              method: 'TRANSFER',
               status: 'PENDING',
               periodStart,
               periodEnd,
@@ -407,6 +457,7 @@ export class ConsultationCheckoutService {
           orderBy: { createdAt: 'desc' },
         });
         if (
+          target.depositorName ||
           target.status !== 'PENDING' ||
           target.supersededById ||
           latestPending?.id !== target.id
@@ -426,7 +477,7 @@ export class ConsultationCheckoutService {
             kind: PaymentKind.MEMBERSHIP,
             planMonths: plan.months,
             ...pricing,
-            method: 'CARD',
+            method: 'TRANSFER',
             status: 'PENDING',
             periodStart,
             periodEnd,
@@ -487,26 +538,6 @@ export class ConsultationCheckoutService {
     );
   }
 
-  private publicPaymentResult(payment: {
-    id: string;
-    kind: PaymentKind;
-    status: string;
-    amount: number;
-    planMonths: number | null;
-    periodStart: Date | null;
-    periodEnd: Date | null;
-  }) {
-    assertMembershipPayment(payment);
-    return {
-      id: payment.id,
-      status: payment.status,
-      amount: payment.amount,
-      planMonths: payment.planMonths,
-      periodStart: payment.periodStart,
-      periodEnd: payment.periodEnd,
-    };
-  }
-
   private assertSameConsultationCheckoutTerms(
     payment: {
       kind: PaymentKind;
@@ -562,27 +593,6 @@ export class ConsultationCheckoutService {
       payment.status === 'PAID' &&
       payment.paidAt &&
       now < payment.paidAt.getTime() + PAID_SUCCESS_VISIBILITY_MS
-    ) {
-      return;
-    }
-
-    throw this.publicCheckoutUnavailable();
-  }
-
-  private assertPublicPaymentResultVisible(payment: {
-    status: string;
-    checkoutExpiresAt: Date | null;
-    paidAt: Date | null;
-  }): void {
-    const now = Date.now();
-    const approvedResultExpiresAt = payment.paidAt
-      ? payment.paidAt.getTime() + PAID_SUCCESS_VISIBILITY_MS
-      : 0;
-    const reconciledResultExpiresAt = payment.checkoutExpiresAt?.getTime() ?? 0;
-
-    if (
-      payment.status === 'PAID' &&
-      now < Math.max(approvedResultExpiresAt, reconciledResultExpiresAt)
     ) {
       return;
     }

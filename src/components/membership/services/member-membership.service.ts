@@ -8,10 +8,7 @@ import { PaymentKind, PaymentStatus } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { runSerializableTransaction } from '../../../database/serializable-transaction';
 import { fenceMemberActivity } from '../../../database/member-activity-fence';
-import {
-  CheckoutInput,
-  ConfirmPaymentInput,
-} from '../../../libs/dto/membership/membership.input';
+import { MemberTransferInput } from '../../../libs/dto/membership/membership.input';
 import { DAY_MS, PLANS } from '../../../libs/dto/membership/plans';
 import { startOfSeoulDay } from '../../../libs/seoul-time';
 import { StorageService } from '../../storage/storage.service';
@@ -19,16 +16,12 @@ import {
   assertPaymentPriceConfirmation,
   createPaymentPricing,
 } from '../domain/membership-pricing';
-import { PaymentConfirmationService } from './payment-confirmation.service';
-import { PaymentGatewayService } from '../payments-gateway.service';
 import { assertMembershipPayment } from '../domain/payment-kind';
 
 @Injectable()
 export class MemberMembershipService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly pg: PaymentGatewayService,
-    private readonly paymentConfirmation: PaymentConfirmationService,
     private readonly storage: StorageService,
   ) {}
 
@@ -79,6 +72,8 @@ export class MemberMembershipService {
         baseAmount: true,
         extraAmount: true,
         status: true,
+        method: true,
+        depositorName: true,
         receiptUrl: true,
         reviewRequiredAt: true,
         periodStart: true,
@@ -92,8 +87,7 @@ export class MemberMembershipService {
     );
   }
 
-  public async checkout(userId: string, input: CheckoutInput) {
-    console.log('checkout');
+  public async requestTransfer(userId: string, input: MemberTransferInput) {
     const plan = PLANS[input.planMonths];
     if (!plan) throw new BadRequestException('유효하지 않은 플랜입니다.');
     const pricing = createPaymentPricing(plan);
@@ -102,9 +96,27 @@ export class MemberMembershipService {
     const payment = await runSerializableTransaction(
       this.prisma,
       async (tx) => {
-        // Coordinate new orders with the capture/review decision. Existing issued
-        // orders may still settle; their received funds must also be reconciled.
         await fenceMemberActivity(tx, userId);
+        const pending = await tx.payment.findFirst({
+          where: {
+            userId,
+            kind: 'MEMBERSHIP',
+            method: 'TRANSFER',
+            status: 'PENDING',
+            consultationId: null,
+          },
+        });
+        if (pending) {
+          if (
+            pending.planMonths === plan.months &&
+            pending.amount === pricing.amount &&
+            pending.depositorName === input.depositorName.trim()
+          )
+            return pending;
+          throw new ConflictException(
+            '이미 접수된 송금 요청이 있습니다. 관리자에게 문의해주세요.',
+          );
+        }
         const review = await tx.payment.findFirst({
           where: {
             userId,
@@ -130,7 +142,8 @@ export class MemberMembershipService {
             kind: PaymentKind.MEMBERSHIP,
             planMonths: plan.months,
             ...pricing,
-            method: 'CARD',
+            method: 'TRANSFER',
+            depositorName: input.depositorName.trim(),
             status: 'PENDING',
           },
         });
@@ -146,46 +159,6 @@ export class MemberMembershipService {
     };
   }
 
-  public async confirmPayment(userId: string, input: ConfirmPaymentInput) {
-    console.log('confirm payment');
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: input.paymentId },
-    });
-    if (!payment || payment.userId !== userId) {
-      throw new NotFoundException('결제 내역을 찾을 수 없습니다.');
-    }
-    assertMembershipPayment(payment);
-    if (payment.status === 'PAID') {
-      return await this.memberPaymentResult(payment);
-    }
-    if (payment.status !== 'PENDING') {
-      throw new BadRequestException('승인 가능한 결제가 아닙니다.');
-    }
-
-    const verified = await this.pg.verify({
-      pgKey: input.pgKey,
-      orderId: payment.id,
-      amount: payment.amount,
-    });
-    if (!verified.ok || verified.stub) {
-      throw new BadRequestException('결제 승인에 실패했습니다.');
-    }
-
-    // A linked consultation quote keeps its reserved dates even after the
-    // applicant becomes a member. Never reinterpret it as a direct purchase.
-    const updated = payment.consultationId
-      ? await this.paymentConfirmation.applyVerifiedConsultationPayment(
-          payment,
-          verified,
-          input.pgKey,
-        )
-      : await this.paymentConfirmation.applyVerifiedMemberPayment(
-          payment,
-          verified,
-        );
-    return await this.memberPaymentResult(updated);
-  }
-
   private async memberPaymentResult(payment: {
     id: string;
     kind: PaymentKind;
@@ -194,6 +167,8 @@ export class MemberMembershipService {
     baseAmount: number | null;
     extraAmount: number | null;
     status: PaymentStatus;
+    method: string | null;
+    depositorName: string | null;
     receiptUrl: string | null;
     reviewRequiredAt: Date | null;
     periodStart: Date | null;
@@ -222,6 +197,14 @@ export class MemberMembershipService {
       baseAmount: payment.baseAmount,
       extraAmount: payment.extraAmount,
       status: payment.status,
+      transferCancelled:
+        payment.method === 'TRANSFER' &&
+        !!payment.depositorName &&
+        payment.status === 'CANCELLED',
+      transferRequested:
+        payment.method === 'TRANSFER' &&
+        !!payment.depositorName &&
+        payment.status === 'PENDING',
       createdAt: payment.createdAt,
       receiptSignedUrl,
       reviewRequiredAt: payment.reviewRequiredAt,

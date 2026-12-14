@@ -104,8 +104,17 @@ export class MembershipPaidFirstPreviewService {
     userId: string,
     input: MembershipPaidFirstPreviewInput,
     referenceTime: Date,
+    transferId?: string,
   ): Promise<MembershipPaidFirstPreviewResponse> {
-    return await this.evaluate(tx, userId, input, referenceTime);
+    return await this.evaluate(
+      tx,
+      userId,
+      input,
+      referenceTime,
+      undefined,
+      undefined,
+      transferId,
+    );
   }
 
   /** Only a validated, database-read target from the same caller transaction.
@@ -141,6 +150,7 @@ export class MembershipPaidFirstPreviewService {
     referenceTime: Date,
     reviewTargetPaymentId?: string,
     captureSnapshot?: (snapshot: unknown) => void,
+    transferId?: string,
   ): Promise<MembershipPaidFirstPreviewResponse> {
     const { memberId, requested, preferredStart } = this.normalizeInput(
       userId,
@@ -261,6 +271,7 @@ export class MembershipPaidFirstPreviewService {
         // consultation but may leave sibling payments without a userId.
         where: {
           kind: 'MEMBERSHIP',
+          ...(transferId ? { id: { not: transferId } } : {}),
           consultationId: { not: null },
           status: { in: ['PENDING', 'SUPERSEDED', 'CANCELLED', 'PAID'] },
           OR: [

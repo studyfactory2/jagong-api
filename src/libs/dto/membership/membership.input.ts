@@ -4,7 +4,6 @@ import {
   IsEnum,
   IsIn,
   IsInt,
-  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -32,7 +31,18 @@ class PaymentPriceConfirmationInput {
   expectedAmount?: number;
 }
 
-export class CheckoutInput extends PaymentPriceConfirmationInput {
+export class TransferInput {
+  @IsString()
+  @Matches(/\S/, { message: '입금자명을 입력해주세요.' })
+  @MaxLength(30)
+  depositorName: string;
+
+  @IsInt()
+  @Min(1)
+  expectedAmount: number;
+}
+
+export class MemberTransferInput extends TransferInput {
   @IsInt()
   @IsIn([1, 2, 3], { message: '플랜은 1, 2, 3개월만 가능합니다.' })
   planMonths: number;
@@ -63,29 +73,14 @@ export class ReplaceConsultationCheckoutInput extends ConsultationCheckoutInput 
   paymentId: string;
 }
 
-export class ConfirmPaymentInput {
-  @IsString()
-  @IsUUID()
-  paymentId: string;
+export class ApproveTransferInput {
+  @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  paidAt: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(200)
-  pgKey?: string; // PG paymentKey / 거래 ID
-}
-
-export class PortOneWebhookInput {
-  @IsOptional()
-  @IsString()
-  type?: string;
-
-  @IsOptional()
-  @IsString()
-  paymentId?: string;
-
-  @IsOptional()
-  @IsObject()
-  data?: Record<string, unknown>;
+  @IsDateString()
+  startDate?: string;
 }
 
 // 관리자: 계좌이체 등 수동 결제 기록
