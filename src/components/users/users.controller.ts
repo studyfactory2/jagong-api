@@ -45,6 +45,8 @@ import { StaffAccessClosureService } from './staff-access-closure.service';
 import { MemberOrderSwapService } from './member-order-swap.service';
 import { MemberOrderSwapInput } from '../../libs/dto/user/member-order-swap.input';
 import {
+  ClosedMemberSearchInput,
+  RestoreMemberInput,
   CloseMemberAccessInput,
   CloseStaffAccessInput,
   PermanentMemberDeletionInput,
@@ -197,6 +199,28 @@ export class UsersController {
   ) {
     console.log('GET: getUsers');
     return await this.usersService.getUsers(input, authUser);
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/closed')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  closedMembers(@Body() input: ClosedMemberSearchInput) {
+    return this.usersService.closedMembers(input.name.trim());
+  }
+
+  @Roles(Role.ADMIN)
+  @UseGuards(RolesGuard)
+  @Post('members/:id/restore-access')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  restoreMember(
+    @AuthUser() actor: JwtPayload,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: RestoreMemberInput,
+  ) {
+    return this.usersService.restoreMember(actor, id, input);
   }
 
   @Roles(Role.ADMIN)

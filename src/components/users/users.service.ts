@@ -1,10 +1,13 @@
 import {
   Injectable,
+  Logger,
+  ForbiddenException,
   BadRequestException,
   ConflictException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import type { RestoreMemberInput } from '../../libs/dto/user/member-access-closure.input';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthService } from '../auth/auth.service';
 import { PolicyService } from '../policy/policy.service';
@@ -107,11 +110,12 @@ export class UsersService {
   private async assertPhoneAvailable(
     phone?: string | null,
     exceptUserId?: string,
+    db: Pick<Prisma.TransactionClient, 'user'> = this.prisma,
   ): Promise<void> {
     const normalized = this.normalizePhone(phone);
     if (!normalized) return;
 
-    const users = await this.prisma.user.findMany({
+    const users = await db.user.findMany({
       where: {
         id: exceptUserId ? { not: exceptUserId } : undefined,
         phone: { not: null },
@@ -444,6 +448,100 @@ export class UsersService {
   }
 
   /** ADMIN **/
+  public async closedMembers(name: string) {
+    const members = await this.prisma.user.findMany({
+      where: { role: Role.MEMBER, name, accessClosure: { isNot: null } },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        branch: { select: { name: true } },
+        accessClosure: { select: { closedAt: true } },
+      },
+      orderBy: { id: 'asc' },
+    });
+    return members
+      .filter((m) => m.accessClosure)
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        branch: m.branch?.name ?? null,
+        phoneEnding: this.normalizePhone(m.phone).slice(-4),
+        closedAt: m.accessClosure.closedAt,
+      }));
+  }
+
+  public async restoreMember(
+    actor: JwtPayload,
+    id: string,
+    input: RestoreMemberInput,
+  ) {
+    if (actor.role !== Role.ADMIN) throw new ForbiddenException();
+    if (
+      input.confirmedMemberId !== id ||
+      input.confirmation !== 'RESTORE_ACCESS'
+    )
+      throw new BadRequestException('복원할 회원을 확인해 주세요.');
+    const conflict = '종료 정보가 변경되었습니다. 회원을 다시 검색해 주세요.';
+    const result = await runSerializableTransaction(
+      this.prisma,
+      async (tx) => {
+        await lockUserAccessRow(tx, id);
+        const m = await tx.user.findUnique({
+          where: { id },
+          include: { accessClosure: true, branch: true },
+        });
+        if (
+          m?.role !== Role.MEMBER ||
+          !m.accessClosure ||
+          m.accessClosure.closedAt.toISOString() !== input.closedAt ||
+          m.isActive ||
+          m.memberStatus !== MemberStatus.BLOCKED
+        )
+          throw new ConflictException(conflict);
+        if (!m.branch?.isActive)
+          throw new ConflictException('지점 운영 상태를 확인해 주세요.');
+        if (
+          await tx.user.findFirst({
+            where: {
+              id: { not: id },
+              name: m.name,
+              branchId: m.branchId,
+              accessClosure: null,
+            },
+          })
+        )
+          throw new ConflictException(
+            '같은 지점에 동명이인이 있습니다. 회원 정보를 확인해 주세요.',
+          );
+        await this.assertPhoneAvailable(m.phone, id, tx);
+        await tx.memberAccessClosure.delete({ where: { memberId: id } });
+        const member = await tx.user.update({
+          where: { id },
+          data: {
+            isActive: Boolean(m.password),
+            memberStatus: MemberStatus.ACTIVE,
+            accessVersion: { increment: 1 },
+          },
+          select: { id: true, name: true, isActive: true },
+        });
+        return { member, closedById: m.accessClosure.closedById };
+      },
+      conflict,
+    );
+    Logger.log(
+      {
+        event: 'member_access_restored',
+        memberId: id,
+        actorId: actor.userId,
+        closedAt: input.closedAt,
+        closedById: result.closedById,
+      },
+      'UsersService',
+    );
+    return result.member;
+  }
+
   public async preRegister(input: PreRegisterInput): Promise<UserDto> {
     const {
       consultationId,
@@ -460,8 +558,14 @@ export class UsersService {
 
     const exists = await this.prisma.user.findFirst({
       where: { name, branchId },
+      select: { role: true, accessClosure: { select: { memberId: true } } },
     });
 
+    if (exists?.role === Role.MEMBER && exists.accessClosure) {
+      throw new ConflictException(
+        '이용 종료된 회원입니다. 결제 > 회원 선택에서 이름 전체를 검색하고 지점과 본인을 확인한 뒤 복원해 주세요.',
+      );
+    }
     if (exists) {
       throw new BadRequestException('이미 등록된 이름입니다');
     }

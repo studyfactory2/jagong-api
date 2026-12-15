@@ -78,7 +78,7 @@ export class PreRegisterInput {
   @IsOptional()
   @IsString()
   @MaxLength(30)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsString()

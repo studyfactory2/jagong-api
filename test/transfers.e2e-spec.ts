@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { App } from 'supertest/types';
@@ -59,6 +60,183 @@ const local =
   afterAll(async () => {
     await app.close();
   });
+  it('allows missing, blank and null phone with just name and branch', async () => {
+    const branch = await db.branch.create({ data: { name: 'local-phone' } });
+    for (const phone of [undefined, '   ', null, '010-1234-5678']) {
+      const name = randomUUID().slice(-12);
+      await request(app.getHttpServer())
+        .post('/users/pre-register')
+        .set('Authorization', 'Bearer ' + admin)
+        .send({ name, branchId: branch.id, phone })
+        .expect(201);
+      expect(await db.user.findFirst({ where: { name } })).toMatchObject({
+        phone: phone?.trim() || null,
+        isActive: false,
+        password: '',
+      });
+      if (phone === undefined) {
+        const account = { name, branchId: branch.id, password: '4321' };
+        await request(app.getHttpServer())
+          .post('/users/register')
+          .send({
+            ...account,
+            policyVersion: process.env.POLICY_VERSION,
+            termsAgreed: true,
+            privacyAgreed: true,
+            refundAgreed: true,
+            cameraAgreed: true,
+            operationAgreed: true,
+          })
+          .expect(201);
+        await request(app.getHttpServer())
+          .post('/users/login')
+          .send(account)
+          .expect(201);
+      }
+    }
+  });
+
+  it('restores only a confirmed closed member, invalidates old sessions and accepts payment on the same account', async () => {
+    const branch = await db.branch.create({ data: { name: 'local-return' } });
+    const auth = app.get(AuthService);
+    const data = { name: 'returning', branchId: branch.id };
+    const old = await db.user.create({
+      data: {
+        ...data,
+        password: await auth.hashPassword('1234'),
+        phone: '010-0000-7777',
+      },
+    });
+    const past = {
+      periodStart: new Date('2025-10-26T15:00:00Z'),
+      periodEnd: new Date('2025-11-26T15:00:00Z'),
+    };
+    const original = await db.payment.create({
+      data: {
+        userId: old.id,
+        kind: 'MEMBERSHIP',
+        status: 'PAID',
+        amount: terms.expectedAmount,
+        planMonths: 1,
+        paidAt: past.periodStart,
+        ...past,
+      },
+    });
+    const challenge = await db.studyChallenge.create({
+      data: {
+        userId: old.id,
+        eligibilityPaymentId: original.id,
+        startsAt: new Date('2025-11-02T15:00:00Z'),
+        endsAtExclusive: new Date('2025-11-30T15:00:00Z'),
+        status: 'FAILED',
+      },
+    });
+    const extension = await db.membershipGrant.create({
+      data: {
+        userId: old.id,
+        type: 'CHALLENGE_EXTENSION',
+        days: 3,
+        periodStart: past.periodEnd,
+        periodEnd: challenge.endsAtExclusive,
+        sourceChallengeId: challenge.id,
+        cancelledAt: new Date('2025-11-08T15:02:00Z'),
+      },
+    });
+    const stale = await auth.createToken(old);
+    const actor = await auth.verifyToken(admin);
+    const closure = await db.memberAccessClosure.create({
+      data: { memberId: old.id, closedById: actor.userId },
+    });
+    await db.user.update({
+      where: { id: old.id },
+      data: {
+        isActive: false,
+        memberStatus: 'BLOCKED',
+        startDate: past.periodStart,
+        membershipEnd: past.periodEnd,
+      },
+    });
+    const users = () => request(app.getHttpServer());
+    const bearer = 'Bearer ' + admin;
+    await users()
+      .post('/users/pre-register')
+      .set('Authorization', bearer)
+      .send(data)
+      .expect(409);
+    const path = '/users/members/closed';
+    await users()
+      .post(path)
+      .send({ name: data.name })
+      .set('Authorization', 'Bearer ' + member)
+      .expect(403);
+    const found = await users()
+      .post(path)
+      .send({ name: data.name })
+      .set('Authorization', bearer)
+      .expect(200);
+    expect(found.body).toEqual([
+      {
+        id: old.id,
+        name: old.name,
+        phoneEnding: '7777',
+        branch: branch.name,
+        closedAt: closure.closedAt.toISOString(),
+      },
+    ]);
+    const restore = (closedAt: string, token = bearer) =>
+      users()
+        .post('/users/members/' + old.id + '/restore-access')
+        .set('Authorization', token)
+        .send({
+          confirmedMemberId: old.id,
+          closedAt,
+          confirmation: 'RESTORE_ACCESS',
+        });
+    const stamp = closure.closedAt.toISOString();
+    await restore(stamp, 'Bearer ' + member).expect(403);
+    await restore(new Date(0).toISOString()).expect(409);
+    const conflict = await db.user.create({
+      data: { name: 'phone-conflict', password: '', phone: '01000007777' },
+    });
+    await restore(stamp).expect(400);
+    await db.user.delete({ where: { id: conflict.id } });
+    await restore(stamp).expect(200);
+    await restore(stamp).expect(409);
+    await expect(auth.verifyToken(stale)).rejects.toThrow();
+    const current = await db.user.findUniqueOrThrow({ where: { id: old.id } });
+    expect(current).toMatchObject({
+      isActive: true,
+      memberStatus: 'ACTIVE',
+      phone: old.phone,
+      password: old.password,
+    });
+    await expect(
+      auth.verifyToken(await auth.createToken(current)),
+    ).resolves.toMatchObject({ userId: old.id });
+    await post('manual', admin)
+      .send({
+        ...terms,
+        userId: old.id,
+        requestId: randomUUID(),
+        startDate: today,
+        paidAt: today,
+      })
+      .expect(201);
+    expect(
+      await db.payment.count({ where: { userId: old.id, status: 'PAID' } }),
+    ).toBe(2);
+    expect(
+      await db.membershipGrant.findUnique({ where: { id: extension.id } }),
+    ).toMatchObject({ cancelledAt: extension.cancelledAt });
+    expect(
+      await db.studyChallenge.findUnique({ where: { id: challenge.id } }),
+    ).toMatchObject({
+      userId: old.id,
+      status: 'FAILED',
+      eligibilityPaymentId: original.id,
+    });
+  });
+
   it.each(['checkout', 'confirm', 'public/confirm', 'webhooks/portone'])(
     'rejects legacy %s',
     async (path) => {

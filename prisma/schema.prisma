@@ -221,6 +221,7 @@ model User {
   phone         String?
   notes         String?
   isActive      Boolean      @default(true)
+  accessVersion Int          @default(0)
   memberStatus  MemberStatus @default(ACTIVE)
   startDate     DateTime?
   createdAt     DateTime     @default(now())

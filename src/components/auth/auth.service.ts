@@ -29,7 +29,8 @@ export class AuthService {
     user: Partial<User>,
     autoLogin?: boolean,
   ): Promise<string> {
-    const payload: JwtPayload = {
+    const payload = {
+      accessVersion: user.accessVersion ?? 0,
       userId: user.id,
       name: user.name,
       role: user.role,
@@ -41,18 +42,30 @@ export class AuthService {
   }
 
   public async verifyToken(token: string): Promise<JwtPayload> {
-    const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
-    return this.currentPrincipal(this.prisma, payload.userId);
+    const payload = await this.jwtService.verifyAsync<
+      JwtPayload & { accessVersion?: number }
+    >(token);
+    return this.currentPrincipal(
+      this.prisma,
+      payload.userId,
+      payload.accessVersion,
+    );
   }
 
   public async admitSocket(
     token: string,
     joinPrivateRoom: (user: JwtPayload) => Promise<void>,
   ): Promise<JwtPayload> {
-    const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
+    const payload = await this.jwtService.verifyAsync<
+      JwtPayload & { accessVersion?: number }
+    >(token);
     return this.prisma.$transaction(async (tx) => {
       await lockUserAccessRow(tx, payload.userId);
-      const user = await this.currentPrincipal(tx, payload.userId);
+      const user = await this.currentPrincipal(
+        tx,
+        payload.userId,
+        payload.accessVersion,
+      );
       await joinPrivateRoom(user);
       return user;
     });
@@ -61,6 +74,7 @@ export class AuthService {
   private async currentPrincipal(
     db: Pick<Prisma.TransactionClient, 'user'>,
     userId: string,
+    accessVersion = 0,
   ): Promise<JwtPayload> {
     const user = await db.user.findUnique({
       where: { id: userId, accessClosure: null },
@@ -71,11 +85,13 @@ export class AuthService {
         branchId: true,
         isActive: true,
         memberStatus: true,
+        accessVersion: true,
       },
     });
 
     if (
       !user?.isActive ||
+      user.accessVersion !== accessVersion ||
       (user.role === Role.MEMBER && user.memberStatus !== MemberStatus.ACTIVE)
     ) {
       throw new UnauthorizedException('Not Authenticated');
